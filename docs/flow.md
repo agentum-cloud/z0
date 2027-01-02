@@ -22,11 +22,11 @@ The state is looked at when the flow checks, so one that came and went in betwee
 
 **Use these steps** fills the definition. Create the version: its permission report says what the rules in force let the flow do, and leads to each step and to **Edit the rule**. There:
 
-- **Add a line**, for **A flow, by name**, that may Cancel. What it needs to see the invoice is chosen with it.
-- To keep invoices above 1,000 open, add a second line for the flow: it may not Cancel, above 1,000. The amount is checked at the write, even if it changed during the wait.
+- **Add a line**, press **A flow** and choose it, then **Cancel** and **Open**, for it has to see the invoice.
+- To keep invoices above 1,000 open, add a second line for the flow: **Refused**, **Cancel**, and an **Amount** above 1,000. The amount is checked at the write, even if it changed during the wait.
   A new version can name that line as the refusal that ends a run normally.
 
-The ready-made rules have a line **A person decides**, which refuses the steps of a record to every flow. To except one flow from it, open the line, press **Add a condition**, and say: who it is, is not, the flow.
+The ready-made rules have a line **A person decides**, which refuses the steps of a record to every flow. To except one flow from it, press the line, then **Except a flow**, and choose it.
 The flow may then take each step that another line gives to everybody, so its own lines should say what it may not.
 
 **Put in force** is a separate choice. A version with other steps keeps its original definition.

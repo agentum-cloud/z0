@@ -1064,7 +1064,7 @@ func TestWhatIsCountedIsWhatItsSentenceSays(t *testing.T) {
 	}
 }
 
-// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, makes one from questions and has a step wait for somebody's yes, and counts, and
+// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, makes new ones in the table and has a step wait for somebody's yes, and counts, and
 // those whom she lets in may then what the page said (web/e2e/lines.spec.ts, questions.spec.ts and counts.spec.ts, Playwright, each in a shop of its own). It is run as [TestARuleIsChosenInABrowser]
 // is. A separate shop tests the two steps of a flow (timed.spec.ts). Z0_WEB_E2E may be a part of the title of its tests, and with Z0_UI_PICTURES=<folder> it leaves a picture of what is open there on the way.
 //

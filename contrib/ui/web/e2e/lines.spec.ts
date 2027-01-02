@@ -5,7 +5,7 @@
 // and those whom she lets in may then what the page said, and nothing else. Each test puts a rule of its own in force, one after the other (TestALineIsChangedInABrowser).
 import type { Page } from '@playwright/test'
 import { go, looksRight, main, putInForce } from './choose'
-import { OWNERS, activeOf, as, asks, begin, box, choose, is, line, lines, look, people, row, take, turn } from './lines'
+import { OWNERS, activeOf, as, asks, begin, box, choose, is, line, lines, look, pick, people, press, row, said, take, turn } from './lines'
 import { call, expect, test } from './page'
 
 test.describe.configure({ mode: 'serial' })
@@ -38,18 +38,18 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(copy).toBeFocused()
     await copy.getByRole('textbox', { name: 'What this line is called' }).fill('Cara sees all')
     const hers = line(page, 'Cara sees all')
-    for (const name of ['Create', 'Edit', 'Delete']) await turn(page, 'What they do', name, false)
-    await expect(hers).toContainText('somebody asks to read an invoice')
+    for (const name of ['Create', 'Edit', 'Delete']) await turn(page, 'What', name, false)
+    await expect(said(page, 'Cara sees all')).toContainText('OpenList')
     await hers.getByRole('button', { name: /^Take this condition away: / }).press('Enter')
     await expect(hers).toContainText('Always, for everybody who signs in.')
-    await hers.getByRole('button', { name: 'Add a condition' }).press('Enter')
+    await hers.getByRole('button', { name: 'Advanced…' }).press('Enter')
     await expect(box(page)).toBeVisible()
     await expect(box(page).getByRole('combobox', { name: 'What is compared' })).toBeFocused()
     await looksRight(page)
     // Esc asks nothing where nothing was said yet, and the focus is on the button again
     await page.keyboard.press('Escape')
     await expect(box(page)).toHaveCount(0)
-    await expect(hers.getByRole('button', { name: 'Add a condition' })).toBeFocused()
+    await expect(hers.getByRole('button', { name: 'Advanced…' })).toBeFocused()
     await page.keyboard.press('Enter')
     await box(page).getByRole('textbox', { name: 'Find what it may read' }).fill('who it is')
     await box(page).getByRole('button', { name: /^Who it is/ }).press('Enter')
@@ -79,14 +79,15 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(box(page)).toContainText('the one who asks is Cara')
     await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
     await expect(box(page)).toHaveCount(0)
-    await expect(hers.getByRole('button', { name: 'Add a condition' })).toBeFocused()
-    await expect(hers).toContainText('Cara asks to read an invoice')
+    await expect(hers.getByRole('button', { name: 'Advanced…' })).toBeFocused()
+    await expect(said(page, 'Cara sees all').locator('[data-cell="who"]')).toContainText('Cara')
 
     // "Approve" goes out of a line, and what else it says stays; the amount is 500, or who asks is an owner
     const small = await choose(page, 'Small ones')
-    await turn(page, 'What they do', 'Approve', false)
-    await expect(small).toContainText('Bob asks to read an invoice whose amount is 100 or less')
-    await small.getByRole('button', { name: /^Change: its amount is 100 or less/ }).press('Enter')
+    await turn(page, 'What', 'Approve', false)
+    await expect(said(page, 'Small ones')).toContainText(/Bob.*OpenList.*Amount ≤ 100/)
+    await small.getByRole('button', { name: 'Advanced…' }).press('Enter')
+    await box(page).getByRole('button', { name: 'Take away: Something of this is still to be said.' }).press('Enter')
     await box(page).getByRole('button', { name: /^Or another: its amount/ }).press('Enter')
     await box(page).getByRole('combobox', { name: 'What is compared' }).selectOption({ label: 'Whether they are an owner' })
     await expect(box(page).getByRole('combobox', { name: 'How it is compared' }).locator('option:checked')).toHaveText('is an owner of the app')
@@ -107,23 +108,32 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(box(page).getByRole('button', { name: 'Put it in the line' })).toBeInViewport({ ratio: 1 })
     await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
     await expect(small).toContainText(/either its amount is 500 or less or the one who asks is an owner of the app/)
+    // (on the row it is behind a press, which says all of it)
+    await said(page, 'Small ones').getByRole('button', { name: /^Advanced: either its amount/ }).press('Enter')
+    await expect(page.getByRole('dialog', { name: 'Advanced' })).toContainText('either its amount is 500 or less or the one who asks is an owner of the app')
+    await look(page, 'advanced')
+    await page.keyboard.press('Escape')
 
     // the same for Dave: a copy, with somebody else in its condition
     await main(page).getByRole('button', { name: 'Copy this line' }).press('Enter')
     const daves = line(page, 'Small ones (copy)')
     await expect(daves).toBeFocused()
-    await daves.getByRole('button', { name: 'Change Bob' }).press('Enter')
-    await take(page, 'Dave')
-    await expect(daves).toContainText('Dave asks to read an invoice')
+    await press(page, 'Somebody')
+    await pick(page, 'Dave')
+    const bobs = daves.getByRole('option', { name: 'Bob', exact: true })
+    await daves.locator('[data-slot="command-input"]').fill('Bob')
+    await expect(bobs).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Enter') // (who is ticked, and goes)
+    await expect(said(page, 'Small ones (copy)').locator('[data-cell="who"]')).not.toContainText('Bob')
 
     // one goes, comes back, and goes
     await choose(page, 'Not needed')
     await main(page).getByRole('button', { name: 'Take this line away' }).press('Enter')
-    await expect(lines(page)).not.toContainText('Not needed')
+    await expect(said(page, 'Not needed')).toHaveCount(0)
     await main(page).getByRole('status').filter({ hasText: '“Not needed” was taken away.' }).getByRole('button', { name: 'Undo' }).press('Enter')
     await choose(page, 'Not needed')
     await main(page).getByRole('button', { name: 'Take this line away' }).press('Enter')
-    await expect(lines(page)).not.toContainText('Not needed')
+    await expect(said(page, 'Not needed')).toHaveCount(0)
 
     await main(page).getByRole('button', { name: 'Check', exact: true }).press('Enter')
     await expect(main(page)).toContainText('It can be saved. Read what it changes after that.')
@@ -183,7 +193,7 @@ test('Dave approves what is New: the page says that this never holds, and compar
 
   await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
   await choose(page, 'Dave approves')
-  await line(page, 'Dave approves').getByRole('button', { name: 'Add a condition' }).press('Enter')
+  await line(page, 'Dave approves').getByRole('button', { name: 'Advanced…' }).press('Enter')
   await box(page).getByRole('combobox', { name: 'What is compared' }).selectOption('status')
   await box(page).getByRole('combobox', { name: 'The value' }).selectOption({ label: 'New' })
   await expect(box(page).getByRole('note')).toContainText('Approve makes the status Approved, and a line has to be so before and after it: this is never so.')
@@ -198,7 +208,11 @@ test('Dave approves what is New: the page says that this never holds, and compar
 
   await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
   await choose(page, 'Dave approves')
-  await line(page, 'Dave approves').getByRole('button', { name: /^Change: its status is New/ }).press('Enter')
+  await expect(line(page, 'Dave approves').getByRole('note')).toContainText('this is never so')
+  await looksRight(page)
+  await look(page, 'never-card')
+  await line(page, 'Dave approves').getByRole('button', { name: 'Advanced…' }).press('Enter')
+  await box(page).getByRole('button', { name: 'Take away: Something of this is still to be said.' }).press('Enter')
   await box(page).getByRole('button', { name: 'Compare it before the change' }).press('Enter')
   await expect(box(page).getByRole('note')).toHaveCount(0)
   await expect(box(page)).toContainText('its status was New')
@@ -243,7 +257,7 @@ test('a resource with 27 fields and three steps of its own has all of them to ch
     await page.setViewportSize(size)
     await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
     await choose(page, 'Agents')
-    const does = main(page).getByRole('group', { name: 'What they do' })
+    const does = main(page).getByRole('group', { name: 'What' })
     await expect(does.getByRole('button', { pressed: true })).toHaveText(['Offer', 'Open', 'List'])
     await does.getByRole('button', { name: 'Anything' }).press('Enter')
     await expect(line(page, 'Agents')).toContainText('Also Offer, Reserve, Sell, and any step that the app gets later.')

@@ -7,16 +7,19 @@ import { t } from '../i18n'
 import { type Doc, canonicalJson } from '../sdk'
 import type { Names } from './actors'
 import { isTold, member, textOf } from './fields'
+import { type Cells, CELLS, cellsOf, saidOf, spelled } from './cells'
 import { type Leaf, exactly } from './exact'
 import { reveal } from './looks'
 import { type Pair, sideOf } from './shown'
-import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, isObject, outputsOf, rowsIn, tableWords } from './words'
+import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, isObject, outputsOf, placeIn, rowsIn, tableWords } from './words'
 
 export interface Changed {
   readonly key: string
   /** The row as it is now, and as it would be; one of them is absent of a row that is new or gone. */
   readonly before?: RowWords | undefined
   readonly after?: RowWords | undefined
+  /** Of a line of a permission, the same as the cells of the table. */
+  readonly cells?: { readonly before?: Cells | undefined; readonly after?: Cells | undefined } | undefined
   /** Where a new row stands, in a table where that matters: "before Large". */
   readonly place?: string | undefined
   /** What changes in it, from the row on, and in the inputs it reads. */
@@ -86,6 +89,7 @@ export function changeOf(now: unknown, then: unknown, resource: string | undefin
   const words = { before: tableWords(first, resource, terms), after: tableWords(after, resource, terms) }
   const row = (table: TableWords, key: string) => table.rows.find((one) => one.key === key)
   const keys = [...new Set([...was.keys(), ...will.keys()])]
+  const cells = (table: unknown, key: string): Cells | undefined => { const i = rowsIn(table).findIndex((one) => one['key'] === key); return i < 0 ? undefined : cellsOf(table, i, placeIn(table, resource, terms)) }
   const changed = keys.flatMap((key) => {
     const reads: ReadonlySet<unknown> = new Set([...(was.get(key) ?? []), ...(will.get(key) ?? [])])
     const mine = [...take(({ at }) => at[0] === 'rows' && at[1] === key).map((leaf) => ({ ...leaf, at: leaf.at.slice(2) })), ...take(({ at }) => at[0] === 'inputs' && reads.has(at[1]))]
@@ -113,7 +117,7 @@ export function changeOf(now: unknown, then: unknown, resource: string | undefin
   ]
   const other = leaves.filter((leaf) => !told.has(leaf))
   return {
-    rows: changed.map(({ key, leaves: mine }) => ({ key, before: row(words.before, key), after: row(words.after, key), place: matters ? placeOf(key) : undefined, leaves: mine })),
+    rows: changed.map(({ key, leaves: mine }) => ({ key, before: row(words.before, key), after: row(words.after, key), ...(resource === undefined ? {} : { cells: { before: cells(first, key), after: cells(after, key) } }), place: matters ? placeOf(key) : undefined, leaves: mine })),
     // (rows that have no key each cannot be told apart, and what changes in them is among the rest)
     same: other.some(({ at }) => at[0] === 'rows') ? 0 : keys.length - changed.length,
     rest: [...rest, ...differ('other', other, NONE, NONE)],
@@ -124,11 +128,19 @@ export function changeOf(now: unknown, then: unknown, resource: string | undefin
 /** Whether a line that was there before has another title, which is then said on each side beside its sentence. */
 export const isRenamed = (before: RowWords | undefined, after: RowWords | undefined): boolean => before !== undefined && after !== undefined && before.title !== after.title
 
+/** The cells of a line that do not say the same on both sides, as they are drawn. */
+export const changedCells = ({ cells }: Changed, names: Names): ReadonlySet<string> => {
+  const text = (of: Cells, cell: (typeof CELLS)[number]) => sideOf(saidOf(of[cell], names).map(spelled), names).text
+  const { before, after } = cells ?? {}
+  return new Set(before === undefined || after === undefined ? [] : CELLS.filter((cell) => text(before, cell) !== text(after, cell)))
+}
+
 /** What a line that changes says, side by side, for the one place that knows whether a person has been shown it (shown.ts): the row, and what each input in it is. */
-export function pairOf({ before, after, place, leaves }: Changed, names: Names): Pair {
+export function pairOf({ before, after, cells, place, leaves }: Changed, names: Names): Pair {
   const titled = isRenamed(before, after)
-  const side = (row: RowWords | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], ...(titled ? [[row.title ?? '']] : []), row.words, ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
-  return { now: side(before), after: side(after, place === undefined ? [] : [[place]]), leaves }
+  const said = (row: RowWords, of: Cells | undefined): readonly Phrase[] => (of === undefined ? [row.words] : CELLS.flatMap((cell) => saidOf(of[cell], names).map(spelled)))
+  const side = (row: RowWords | undefined, of: Cells | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], ...(titled ? [[row.title ?? '']] : []), ...said(row, of), ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
+  return { now: side(before, cells?.before), after: side(after, cells?.after, place === undefined ? [] : [[place]]), leaves }
 }
 /** The same of one of the rest. */
 export const pairOfRest = ({ before, after, leaves }: Rest, names: Names): Pair => ({ now: sideOf([before], names), after: sideOf([after], names), leaves })

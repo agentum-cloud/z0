@@ -130,7 +130,7 @@ Z0_WEB_E2E=1 Z0_WEB_SERVE=1 go test -count=1 -timeout 8h -run TestTheRulesInABro
 ```
 
 The certificate is one of the tests, so the browser warns. Everybody has the password `correct horse battery staple`. As owner@example.com, look at **Rules** in
-the group "System" of the menu: each case is decided there, in sentences, "Quote" and "Vendor bill" to begin with. Then sign in as kim@example.com, open the
+the group "System" of the menu: each case is decided there, in a table, "Quote" and "Vendor bill" to begin with. Then sign in as kim@example.com, open the
 quote "Two tables for the hall" and ask for its approval; then as lee@example.com, on a phone or in a private window, open Approvals and give it. The owners owner@example.com
 and bob@example.com do the same with a new version of a rule: there a rule is put in force by two of them (`web_test.go`).
 

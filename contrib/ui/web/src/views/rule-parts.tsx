@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the parts of the page on which a rule is changed are drawn with, and what each of them is given.
-import { ChevronRight, type LucideIcon, Plus } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { ChevronRight, type LucideIcon, Pencil, Plus, Trash2 } from 'lucide-react'
+import { type ReactNode, useId } from 'react'
 import { useNamed } from '../components/actor'
+import { Line } from '../components/sentence'
 import { Button } from '../components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { t } from '../i18n'
 import type { ResourcePage } from '../logic/catalogue'
-import type { Name } from '../logic/condition'
+import type { Piece } from '../logic/cells'
+import { type Name, emptiesIn, saidName } from '../logic/condition'
 import { who } from '../logic/actors'
 import { type Naming, statesOf } from '../logic/line-names'
-import type { Answers } from '../logic/questions'
-import { type Terms, actionWords, joined, plain } from '../logic/words'
+import type { Asked } from '../logic/questions'
+import { takeAt } from '../logic/rule-edit'
+import { type Place, type Terms, actionWords, joined, plain, sentence } from '../logic/words'
 
 export function Opens({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -48,12 +51,24 @@ export interface Changes {
   readonly nameOf: (key: string) => string
   /** The actions that a line may name. */
   readonly actions: readonly string[]
-  /** Another table; `line` is the one that is chosen then. */
-  readonly onTable: (table: unknown, line?: string) => void
+  /** What the cells of a line offer is made of this. */
+  readonly asked: Asked
+  /** The fields that the other lines show, where they do not show all: a new line that allows shows the same. */
+  readonly fields: readonly string[] | undefined
+  /** Another table. `typed`: the place where it was typed, which is one change however many letters it has. */
+  readonly onTable: (table: unknown, typed?: string) => void
+  /** The same of what was chosen in a cell of a line: a new one has what its first step brings. `isFlow`: it is for a flow. `isHow`: how they come was said. */
+  readonly onLine: (table: unknown, line: string, isFlow: boolean, isHow?: boolean) => void
+  /** Another table with a line more, which is opened. `beside`: the line it was made for, whose sight it is. */
+  readonly onMore: (table: unknown, line: string, beside?: string) => void
+  /** What a new line was made beside, and what is not new has none. */
+  readonly freshOf: (line: string) => { readonly beside?: string } | undefined
   /** The line is taken away: its key and its name. */
   readonly onTake: (table: unknown, key: string, name: string) => void
-  /** The questions of which a line is made are opened, with what is answered already. */
-  readonly onAsk: (begun?: Answers) => void
+  /** The line that is open is put away. */
+  readonly onDone: (line: string) => void
+  /** How often something was taken back: what was typed in a box goes with it. */
+  readonly turn: number
   /** The page is left for the draft of another rule, where a line was made ready. */
   readonly onAway: (to: string) => void
   /** Whom somebody chose for the yes that a line waits for: it stays chosen while other lines, and other rules, are open. */
@@ -68,12 +83,14 @@ export interface PartProps {
   i: number
 }
 
+/** A part of the line that is open. Its heading has the focus where what had it has gone. */
 export function Part({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId()
   return (
-    <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
-      <h3 className="font-medium">{title}</h3>
-      {children}
-    </div>
+    <section data-part aria-labelledby={id} className="grid min-w-0 gap-x-4 gap-y-2 border-t pt-4 @2xl:grid-cols-[6.5rem_minmax(0,1fr)]">
+      <h2 id={id} tabIndex={-1} className="font-medium outline-none">{title}</h2>
+      <div className="flex min-w-0 flex-col gap-2">{children}</div>
+    </section>
   )
 }
 export const Small = ({ id, children }: { id?: string; children: ReactNode }) => (
@@ -82,14 +99,59 @@ export const Small = ({ id, children }: { id?: string; children: ReactNode }) =>
   </p>
 )
 
-/** The way to one more line. */
-export const AddALine = ({ changes: { onAsk, names } }: Pick<PartProps, 'changes'>) =>
+/** The way to one more line, which then stands open in the table. */
+export const AddALine = ({ changes: { names }, onPress }: Pick<PartProps, 'changes'> & { onPress: () => void }) =>
   names === undefined ? <Small>{t('line.unread')}</Small> : (
-    <Button type="button" variant="outline" size="sm" className="self-start" data-ask onClick={() => { onAsk() }}>
+    <Button type="button" variant="outline" size="sm" className="self-start" data-add onClick={(event) => { if (event.detail < 2) onPress() }}>
       <Plus aria-hidden="true" />
-      {t('ask.title')}
+      {t('line.add')}
     </Button>
   )
+
+/** What no card says of a cell, each a whole sentence with the box that changes it. */
+export function Advanced({ changes: { names, onBox, onTable }, table, line, pieces, place, children }: { changes: Changes; table: unknown; line: string; pieces: readonly Piece[]; place: Place; children?: (piece: Piece) => ReactNode }) {
+  const called = useNamed()
+  if (pieces.length === 0) return null
+  return (
+    <ul aria-label={t('cell.advanced')} className="flex min-w-0 flex-col gap-2">
+      {pieces.map((piece) => {
+        const of = sentence(place, piece.node)
+        const said = plain(of, (id) => called(id).text)
+        return (
+          <li key={piece.at} data-piece={piece.at} className="flex min-w-0 flex-col gap-2 rounded-md border border-dashed bg-card px-3 py-2">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <div className="min-w-40 flex-1 leading-7 wrap-anywhere"><Line of={of} /></div>
+              <div className="flex gap-1">
+                {names !== undefined && (
+                  <Button type="button" variant="ghost" size="sm" data-condition={piece.at} aria-label={`${t('line.change')}: ${said}`} onClick={() => { onBox(line, piece.at) }}>
+                    <Pencil aria-hidden="true" />
+                    {t('line.change')}
+                  </Button>
+                )}
+                <TakeIt said={said} onPress={() => { onTable(takeAt(table, piece.at)) }} />
+              </div>
+            </div>
+            {children?.(piece)}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+/** The second press of a double one takes nothing: what it would be on has moved there under the hand. */
+export const TakeIt = ({ said, onPress }: { said: string; onPress: () => void }) => (
+  <Button type="button" variant="ghost" size="icon" className="size-8" title={t('line.take-condition')} aria-label={`${t('line.take-condition')}: ${said}`} onClick={(event) => { if (event.detail < 2) onPress() }}>
+    <Trash2 aria-hidden="true" />
+  </Button>
+)
+
+/** What is said of a value that may be empty, where a comparison reads one. A line that refuses counts what it cannot tell; one that allows does not, and neither does a group that says none. */
+export function Empties({ node, names, place, effect, isInNone = false }: { node: unknown; names: readonly Name[]; place: Place; effect: unknown; isInNone?: boolean }) {
+  const empty = effect === undefined ? [] : emptiesIn(node, names)
+  if (empty.length === 0) return null
+  const said = plain(joined(empty.map((name) => [saidName(place, name)]), 'or'))
+  return <p className="text-xs text-muted-foreground">{t(effect === 'deny' ? 'box.empty-deny' : isInNone ? 'box.empty-none' : 'box.empty', { name: said })}</p>
+}
 
 /** A line that may be missing beside this one, and the press that asks for it. */
 export function Missing({ says, makes, icon: Picture, onPress }: { says: string; makes: string; icon: LucideIcon; onPress?: (() => void) | undefined }) {

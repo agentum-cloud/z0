@@ -1,15 +1,16 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the page calls a line that was made from the answers to its questions, where nobody typed a name: "Bob: approve up to 100", "Bob sees up to 100", "Above 500 somebody else
-// says yes". Every condition of it has to be one that the answers write, and is then said: of any other line the page makes no name, for it could be false. Of a line that allows, two
+// What the page calls a line that was made in its cells, where nobody typed a name: "Bob: approve up to 100", "Bob sees up to 100", "Above 500 somebody else
+// says yes". Every condition of it has to be one that the cells write, and is then said: of any other line the page makes no name, for it could be false. Of a line that allows, two
 // are left out, which make it narrower than its name: that they come in person, and that it is not of their own.
-// So a name that the page made follows its line while the line is one of the questions, and goes when it is not (Naming, views/rule-edit.tsx).
+// So a name that the page made follows its line while every condition of it has words here, and goes when it is not (Naming, views/rule-edit.tsx).
 import { t } from '../i18n'
 import type { ResourcePage } from './catalogue'
 import { numberText, spaced, words } from './fields'
-import { roleIn, valuesOf } from './rule-also'
-import { ACTION, groupIn, isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, waitsIn } from './rule-edit'
+import { ALSO_AI, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, SIGNED_IN, WROTE, listIn } from './cells'
+import { roleIn } from './rule-also'
+import { ACTION, groupIn, isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, valuesOf, waitsIn } from './rule-edit'
 import { type Terms, actionWords, inputsIn, isObject, isNeutral, isWaiting, joined, plain, rowsIn } from './words'
 
 const MOST = 120
@@ -22,14 +23,11 @@ export interface Naming {
 export const statesOf = ({ operations }: ResourcePage): ReadonlySet<string> => new Set([...operations.values()].flatMap(({ sets }) => (sets === undefined ? [] : [sets])))
 const all = (names: readonly string[], how: 'and' | 'or'): string => plain(joined(names.map((name) => [name]), how))
 
-const ME = { ref: '$actor.id' }
-const WROTE = { field: '$request.writers', intersects: { set: [ME, { ref: '$actor.via' }] } }
-/** Conditions that the answers write of a line that allows, and a name leaves out: how they come, and that it is not of their own. */
-const LEFT_OUT = [{ field: '$request.kind', eq: 'person' }, { field: '$request.kind', in: ['person', 'agent'] }, { field: '$actor.present', eq: true }, { not: WROTE }, { field: 'created_by', ne: ME }]
-const MADE = { field: 'created_by', eq: ME }
+/** Conditions of a line that allows, which a name leaves out: how they come, and that it is not of their own. */
+const LEFT_OUT = [IN_PERSON, ALSO_AI, SIGNED_IN, NOT_WROTE, NOT_MADE]
 const isOneOf = (some: readonly unknown[], node: unknown): boolean => some.some((one) => sameTable(one, node))
 
-/** What a condition says of a line in its name; undefined for one that the questions do not write. */
+/** What a condition says of a line in its name; undefined for one that a name has no words for. */
 type Part = { readonly who: string; readonly isMany: boolean; readonly isName?: true } | { readonly much: string } | { readonly not: readonly string[] } | { readonly state: readonly string[] } | 'made' | 'wrote' | 'yes' | 'left'
 function partOf(table: unknown, node: unknown, { terms, called, states }: Naming): Part | undefined {
   if (isOneOf(LEFT_OUT, node)) return 'left'
@@ -54,14 +52,11 @@ function partOf(table: unknown, node: unknown, { terms, called, states }: Naming
     const names = values.map((id) => called(String(id)))
     return names.includes(undefined) ? undefined : { who: all(names as string[], 'and'), isMany: names.length > 1, isName: true }
   }
-  const read = field.startsWith('$input.') && op === 'gte' && values[0] === 1 ? inputsIn(table).get(field.slice('$input.'.length)) : undefined
-  const count = isObject(read) && isObject(read['count']) ? read['count'] : {}
-  const where = groupIn(count['where'])?.of ?? [count['where']]
-  const isList = where.filter((one) => isObject(one) && sameTable(one['eq'], ME)).length === 1 && where.every((one) => valuesOf(one) !== undefined || (isObject(one) && sameTable(one['eq'], ME)))
-  return typeof count['resource'] === 'string' && isList ? { who: t('name.list', { list: terms.many(count['resource']) }), isMany: true } : undefined
+  const list = listIn(table, node)
+  return list === undefined ? undefined : { who: t('name.list', { list: terms.many(list.resource) }), isMany: true }
 }
 
-/** What the `i`th line is called by what it says; undefined for one that the answers could not have made, that is not finished, or that names somebody whose name is not known. */
+/** What the `i`th line is called by what it says; undefined for one that a name could be false of, that is not finished, or that names somebody whose name is not known. */
 export function nameOfLine(table: unknown, i: number, naming: Naming): string | undefined {
   if (isUnsaid(literalAt(table, `${rowAt(i)}/when`))) return undefined
   const role = roleIn(table, i)
@@ -93,10 +88,6 @@ export function nameOfLine(table: unknown, i: number, naming: Naming): string | 
     : t(isDeny ? 'name.deny' : acts?.names.every((one) => one === 'get' || one === 'list') === true ? (isMany ? 'name.see' : 'name.sees') : 'name.allow', places)
   return cut((isName === true ? said : said.charAt(0).toLocaleUpperCase() + said.slice(1)) + which) // (a name or an address keeps its letters)
 }
-
-/** The table whose lines with these keys are called after what they say; one that is given a name keeps it. */
-export const namedLines = (table: unknown, keys: readonly string[], naming: Naming): unknown =>
-  rowsIn(table).reduce<unknown>((next, row, i) => (keys.includes(String(row['key'])) && row['title'] === undefined ? putAt(next, `${rowAt(i)}/title`, nameOfLine(table, i, naming)) : next), table)
 
 /** Each line with the name that the page gave it, which may be none; false for one that somebody else named. */
 export type Owned = ReadonlyMap<string, string | undefined | false>

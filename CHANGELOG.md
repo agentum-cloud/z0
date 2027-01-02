@@ -8,7 +8,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - On a new flow version, [build a wait and an action on timeout](docs/flow.md#set-up-a-wait-on-the-page): several states may end the wait, and the page names one from which the action could not start. Try a record, and follow the permission report to either step or to the page on which the rule is changed.
   **New version** on a flow opens the form with that flow chosen. The SDK reads and writes this pair with `inspectTimedCall` and `timedCallDefinition`.
-- A line of a rule can be for a flow: **Add a line**, **A flow, by name**.
+- A line of a rule can be for a flow, or leave one out: **Add a line**, **A flow**, and **Except a flow** in a line that refuses whoever is no person.
 - The catalogue says what a flow may do with each operation: `flow` (`Operation.Flow`) has `start` where a flow starts from it and `step` where a step may call it, by the check that the save makes.
 - A rule counts and adds up on its page. "Count or add up…" in the box of the conditions, and "What it counts" under the lines, say of which list, how many or the sum of a number, whose, and only which of them, and show the number for somebody and a record. Whose is never chosen for you.
   A number that a line reads is not taken away, and one that is changed says which lines change with it. What the box cannot say is read, and its numbers are changed by a press, those of a formula too.
@@ -17,13 +17,16 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- **z0 UI has the lines of a permission in a table**, on the page of a rule, of a version, in a difference and in an approval: who, whether they may, what, and when, in short cells. What no cell says for certain stands under "Advanced", which is pressed to read all of it. Press a line, and it is changed under its row ([docs/ui.md](docs/ui.md#how-a-rule-is-changed)).
+  It takes the place of the sentences there, and of the questions of "Add a line", which now puts an open line in the table.
 - z0 UI says a sum in the sentence of its line: "the invoices that the one who asks wrote add up to more than 500 in amount".
 - z0 UI: a line that waits for a yes, or that lets somebody take a step, says when it is taken away which lines were made with it and stay, and takes them along if you say so. Where its limit is changed, the line that opens the same records is changed with one press.
-- z0 UI: the questions that are opened beside a line of whoever comes in person begin with "In person alone", and whom you chose for a yes stays chosen while other lines are open.
+- z0 UI: whom you chose for a yes stays chosen while other lines are open, and one press makes the line by which whoever is held back does it with a yes.
 
 ### Fixed
 
-- z0 UI: a step that is given a number, in one line with a delete, opens the record before it has that number. Nobody could see it, so nobody could ask for the yes.
+- z0 UI: a line that refuses for a moment, or waits for a yes, and then allows again shows no field that it did not show before.
+- z0 UI says of a line for a flow that the flow has to see the record, where only people are let see it.
 
 ## v0.15.0 - 2027-01-01
 

@@ -1,56 +1,41 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The owner begins with a ready-made rule and lets others do more by answering questions, by the keyboard alone: who may approve, up to how much, who sees what, and what needs
+// The owner begins with a ready-made rule and lets others do more by lines of her own, made in the table by the keyboard alone: who may approve, up to how much, who sees what, and what needs
 // the yes of a second person. After each, those people ask the app, and may what the page said and nothing else (TestALineIsChangedInABrowser).
 import type { Browser, Page } from '@playwright/test'
 import { chooseFor, go, looksRight, main, putInForce, readIt, tick } from './choose'
-import { type Json, OWNERS, activeOf, addALine, answer, as, asks, begin, box, choose, dialog, edit, is, line, lines, look, people, press, putIn, row, save, soFar, take, turn } from './lines'
+import { type Json, OWNERS, activeOf, addALine, amount, as, asks, begin, box, choose, edit, is, line, lines, look, nameIt, opened, people, pick, press, row, said, save, take, turn } from './lines'
 import { call, expect, test } from './page'
 
 test.describe.configure({ mode: 'serial' })
 test.use({ actionTimeout: 10_000 })
 
-async function somebody(page: Page, ...names: readonly string[]) {
-  await answer(page, 'Who is it for?', 'Somebody, by name')
-  for (const name of names) {
-    await dialog(page).getByRole('combobox', { name: 'The value' }).press('ArrowDown')
-    await take(page, name)
-    await expect(soFar(page)).toContainText(name)
-  }
-}
-/** A button beside a line opens the questions: which records and up to how much is open there, and nothing goes in the rule before it is said. */
-async function beside(page: Page, button: string, ...says: readonly string[]) {
-  await main(page).getByRole('button', { name: button }).press('Enter')
-  for (const one of says) await expect(dialog(page).getByRole('region', { name: 'The line it is for' })).toContainText(one)
-  await expect(soFar(page)).toContainText('It is still to be said which records it is about.')
-  await dialog(page).getByRole('button', { name: /^Put (it|the \d lines) in the rule$/ }).press('Enter')
-  await expect(dialog(page)).toContainText('Something is still open. Say which records it is about, and up to how much.')
+/** One press makes the line by which the same people see the record: of which records is to be said there, and nothing is saved before it is. */
+async function see(page: Page, which: string | RegExp) {
+  await press(page, 'Let them see it too')
+  await expect(opened(page)).toContainText('It is still to be said which records it is about.')
+  await expect(opened(page).getByRole('button', { name: 'All of them' })).toBeFocused()
+  await expect(main(page).getByRole('button', { name: 'Save as a new version' })).toHaveAttribute('aria-disabled', 'true')
+  await press(page, which)
+  await expect(opened(page)).not.toContainText('still to be said')
 }
 const saveAndPutInForce = async (page: Page, isOwn = true) => {
   await save(page)
   await putInForce(page, isOwn)
 }
-/** Changes a number where it is read in the conditions of the line that is open. */
-async function change(page: Page, name: string, from: string, to: string, then = name) {
-  await line(page, name).getByRole('button', { name: `Change ${from}, the amount` }).press('Enter')
-  await page.getByRole('textbox', { name: `Instead of ${from}` }).fill(to)
-  await page.keyboard.press('Enter')
-  await expect(line(page, then)).toContainText(`amount is ${to} or less`)
-}
-
 /** Everybody of the shop, each with a page of their own. */
 async function everybody(page: Page, browser: Browser) {
   const [bob, cara, dave] = [await as(browser, 'bob'), await as(browser, 'cara'), await as(browser, 'dave')]
   /** (what somebody may not even see is not there for them) */
   const status = async (who: Page, method: string, path: string, data?: object, version?: number) => { const code = (await call(who, method, path, data, version)).status; return [403, 404].includes(code) ? 'no' : code }
-  const invoice = async (who: Page, amount: string, more: object = {}) => (await call(who, 'POST', '/invoices', { customer: `Of ${amount}`, amount, issued: '2026-12-01', ...more })).body as { id: string }
+  const invoice = async (who: Page, much: string, more: object = {}) => (await call(who, 'POST', '/invoices', { customer: `Of ${much}`, amount: much, issued: '2026-12-01', ...more })).body as { id: string }
   const approve = (who: Page, { id }: { id: string }, version = 1) => status(who, 'POST', `/invoices/${id}/approve`, {}, version)
   return { lan: page, bob, cara, dave, status, invoice, approve, leave: async () => { for (const one of [bob, cara, dave]) await one.context().close() } }
 }
 
 for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % zoom', { width: 640, height: 400 }]] as const) {
-  test(`from “Each their own”, by questions at ${where}: Bob approves up to 100 and then 200, Dave sees all, nobody sees the notes, and above 500 somebody else says yes`, async ({ page, browser, watch }) => {
+  test(`from “Each their own”, by lines of her own at ${where}: Bob approves up to 100 and then 200, Dave sees all, nobody sees the notes, and above 500 somebody else says yes`, async ({ page, browser, watch }) => {
     test.setTimeout(150_000)
     watch.forgive(/40[0349]|422/)
     await page.setViewportSize(size)
@@ -63,22 +48,23 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     const [small, middle, large, bobs] = [await invoice(cara, '80.00'), await invoice(cara, '150.00'), await invoice(cara, '250.00'), await invoice(bob, '50.00')]
     expect(await approve(bob, small)).toBe('no')
 
-    // Bob approves invoices of up to 100
+    // Bob approves invoices of up to 100, and sees them
     await edit(page, rule)
     await addALine(page)
     await looksRight(page)
-    await look(page, 'ask-empty')
-    await somebody(page, 'Bob')
+    await look(page, 'line-new')
+    await pick(page, 'Bob')
     await press(page, 'Approve')
-    await dialog(page).getByRole('textbox', { name: 'Amount up to' }).fill('100')
-    await expect(soFar(page)).toContainText('Bob, in person and not through an AI, asks to approve an invoice that they neither wrote nor had an agent write, whose amount is 100 or less')
-    await expect(soFar(page)).toContainText('Bob, in person and not through an AI, asks to read an invoice whose amount is 100 or less')
+    await amount(page, 'Amount', '100')
+    await expect(said(page, 'Bob: approve up to 100')).toContainText(/Bob.*In person alone.*Allowed.*Approve.*Not their own.*Amount ≤ 100/)
     await looksRight(page)
-    await look(page, 'ask-bob')
-    const bobApproves = await putIn(page, 'Bob approves')
-    await expect(bobApproves).not.toContainText('has to see')
+    await look(page, 'line-bob')
+    await see(page, /^The same as “Bob: approve up to 100”: its amount is 100 or less$/)
+    await expect(said(page, 'Bob sees up to 100')).toContainText(/Bob.*In person alone.*Allowed.*Open.*List.*Amount ≤ 100/)
     await looksRight(page)
-    await look(page, 'asked-line')
+    await look(page, 'line-sees')
+    await expect(await choose(page, 'Bob: approve up to 100')).not.toContainText('has to see')
+    await nameIt(page, 'Bob approves')
     await saveAndPutInForce(page)
     expect([await status(bob, 'GET', `/invoices/${small.id}`), await approve(bob, small)]).toEqual([200, 200])
     expect([await status(bob, 'GET', `/invoices/${middle.id}`), await approve(bob, middle), await approve(bob, bobs)]).toEqual(['no', 'no', 'no'])
@@ -90,10 +76,10 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     // and then up to 200: the line that lets him see them is changed with it, by one press
     await edit(page, rule)
     await choose(page, 'Bob approves')
-    await change(page, 'Bob approves', '100', '200')
+    await line(page, 'Bob approves').getByRole('textbox', { name: 'The value' }).fill('200')
     await expect(line(page, 'Bob approves')).toContainText('“Bob sees up to 100” lets them see the records of this line, and still says what this line said before.')
     await looksRight(page)
-    await look(page, 'asked-unseen')
+    await look(page, 'line-left')
     await line(page, 'Bob approves').getByRole('button', { name: 'Change that one too' }).press('Enter')
     await expect(lines(page)).toContainText('Bob sees up to 200') // (a name that the page made goes with its line)
     await expect(line(page, 'Bob approves')).not.toContainText('still says')
@@ -104,11 +90,10 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     // Dave sees every invoice, and changes none that is not his
     await edit(page, rule)
     await addALine(page)
-    await somebody(page, 'Dave')
+    await pick(page, 'Dave')
     await press(page, 'Open')
     await press(page, 'List')
-    await expect(soFar(page)).toContainText('Dave asks to read an invoice')
-    await putIn(page, 'Dave sees all')
+    await nameIt(page, 'Dave sees all')
     // and nobody of them sees the notes
     for (const name of ['Your own', 'Dave sees all', 'Bob sees up to 200']) {
       await choose(page, name)
@@ -129,18 +114,17 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     // above 500 somebody else has to say yes, to an owner too
     await edit(page, rule)
     await addALine(page)
-    await answer(page, 'Who is it for?', 'Everybody who signs in')
-    await answer(page, 'May they?', 'Only with somebody’s yes')
+    await press(page, 'Everybody')
+    await press(page, 'Needs a yes')
     await press(page, 'Approve')
-    await dialog(page).getByRole('textbox', { name: 'Amount above' }).fill('500')
-    await expect(soFar(page)).toContainText('somebody asks to approve an invoice whose amount is above 500, until 1 other person has said yes')
-    await looksRight(page)
-    await look(page, 'ask-yes')
-    const needs = await putIn(page, 'Above 500 somebody else says yes')
+    await amount(page, 'Amount', '500')
+    await expect(said(page, 'Above 500 somebody else says yes')).toContainText(/Everybody.*Needs a yes.*1 yes.*Approve.*Amount > 500/)
+    await expect(said(page, 'Above 500 somebody else says yes')).not.toContainText('In person') // (a refusal is not narrower for what its step brought)
+    const needs = line(page, 'Above 500 somebody else says yes')
     await expect(needs).toContainText('Everybody, an owner too.')
     await expect(needs).toContainText('Owners may ask for this yes and give it. Is it somebody else too?')
     await looksRight(page)
-    await look(page, 'asked-yes')
+    await look(page, 'line-yes')
     await save(page)
     await expect(main(page)).toContainText('By the rules in force owners alone may ask for it, and owners alone may give it.')
     await looksRight(page, true) // (the exact text of a line with several values is open on this page)
@@ -169,22 +153,21 @@ test('Bob asks for a yes, Cara gives it, and he approves once: the lines for bot
   const rule = await begin(page, 'invoice', template.rows)
   const { lan, bob, cara, dave, invoice, approve, leave } = await everybody(page, browser)
 
-  // what Bob is held back from, and that he may do it with a yes, are one answer more: the lines are made together, each called after what it says
+  // what Bob is held back from, and by one press more the line by which he does it with a yes, each called after what it says
   await edit(page, rule)
   await addALine(page)
-  await somebody(page, 'Bob')
-  await answer(page, 'May they?', 'Only with somebody’s yes')
+  await pick(page, 'Bob')
+  await press(page, 'Needs a yes')
   await press(page, 'Approve')
-  await dialog(page).getByRole('textbox', { name: 'Amount above' }).fill('500')
-  await expect(dialog(page)).toContainText('A no does not hold it back: what counts is the number of yeses.')
-  await expect(dialog(page).getByRole('textbox', { name: 'What this line is called' })).toHaveAttribute('placeholder', 'Bob: above 500 somebody else says yes')
-  await answer(page, 'Who may do it, once somebody has said yes?', 'The same people')
-  await expect(soFar(page)).toContainText('Bob, in person and not through an AI, asks to approve an invoice that they neither wrote nor had an agent write, whose amount is above 500')
-  await dialog(page).getByRole('button', { name: 'Put the 3 lines in the rule' }).press('Enter')
+  await amount(page, 'Amount', '500')
   const waits = 'Bob: above 500 somebody else says yes'
-  await expect(line(page, waits)).not.toContainText('Look whether another line')
-  await expect(lines(page)).toContainText('Bob: approve above 500')
-  await expect(lines(page)).toContainText('Bob sees above 500')
+  await expect(line(page, waits)).toContainText('A no does not hold it back: what counts is the number of yeses.')
+  await expect(line(page, waits)).toContainText('lets them approve what this one is about.')
+  await press(page, 'Let them: Approve, with a yes')
+  await expect(said(page, 'Bob: approve above 500')).toContainText(/Bob.*In person alone.*Allowed.*Approve.*Amount > 500.*Not their own/)
+  await see(page, /^The same as/)
+  await expect(said(page, 'Bob sees above 500')).toBeVisible()
+  await expect(await choose(page, waits)).not.toContainText('lets them approve')
 
   // who asks and who says yes: two lines in each of two other rules, and Cara has to see the invoice
   const yes = line(page, waits)
@@ -200,15 +183,10 @@ test('Bob asks for a yes, Cara gives it, and he approves once: the lines for bot
   await expect(yes).toContainText('Whoever says yes has to see the invoice. Look whether a line lets them.')
   await looksRight(page)
   await look(page, 'yes-who')
-  await beside(page, 'Let them see it too', 'Bob asks to approve an invoice whose amount is above 500')
-  await expect(soFar(page)).toContainText('Cara asks to read an invoice')
+  await see(page, 'All of them')
+  await expect(said(page, 'Cara sees')).toContainText(/Cara.*In person alone.*Allowed.*Open.*List.*Always/)
   await looksRight(page)
-  await look(page, 'ask-beside')
-  await answer(page, 'Which invoices?', 'All of them')
-  await press(page, 'No limit')
-  await dialog(page).getByRole('button', { name: 'Put it in the rule' }).press('Enter')
-  await expect(line(page, 'Cara sees')).toBeFocused()
-  await expect(line(page, 'Cara sees')).toContainText('Cara asks to read an invoice')
+  await look(page, 'line-cara')
   // (whom she chose stays chosen while another line is open)
   await choose(page, waits)
   for (const [group, name] of [['Who may ask for it too', 'Bob'], ['Who may say yes too', 'Cara']] as const) await expect(yes.getByRole('group', { name: group }).getByRole('combobox', { name: group })).toContainText(name)
@@ -217,14 +195,15 @@ test('Bob asks for a yes, Cara gives it, and he approves once: the lines for bot
   // one press makes the lines of both rules ready, and each page says what still waits and leads to it
   await yes.getByRole('button', { name: 'Read it in the rule “Approvals”' }).press('Enter')
   await expect(main(page)).toContainText('2 lines were made ready here. Read them, save them and put them in force: until then they do nothing.')
-  await expect(line(page, 'Bob asks for a yes: approve invoice')).toContainText('whose operation is “approve invoice”')
+  await expect(line(page, 'Bob asks for a yes: approve invoice')).toBeVisible()
+  await expect(said(page, 'Bob asks for a yes: approve invoice')).toContainText('Operation: “approve invoice”')
   await expect(main(page).getByRole('note').filter({ hasText: 'Changed in this tab and not saved yet:' }).getByRole('link')).toHaveText(['“Invoices”', '“Saying yes”'])
   await looksRight(page)
   await look(page, 'yes-asks')
   expect((await call(page, 'GET', '/decision_versions?limit=200')).body['items']).toHaveLength(before.length) // (nothing was saved for her)
   await saveAndPutInForce(page, false)
   await main(page).getByRole('link', { name: '“Saying yes”' }).press('Enter')
-  await expect(line(page, 'Cara says yes: approve invoice')).toBeVisible()
+  await expect(said(page, 'Cara says yes: approve invoice')).toBeVisible()
   await expect(lines(page)).toContainText('Bob hears what is said: approve invoice')
   await looksRight(page)
   await look(page, 'yes-gives')
@@ -298,16 +277,19 @@ test('the yes of the people in a list alone counts, and the page says that it is
   for (const resource of ['approval', 'approval_request']) await begin(page, resource, [{ key: 'all', when: { field: '$actor.present', eq: true }, then: { effect: 'allow' } }])
   await edit(page, rule)
   await addALine(page)
-  await answer(page, 'Who is it for?', 'Everybody who signs in')
-  await answer(page, 'May they?', 'Only with somebody’s yes')
+  await press(page, 'Everybody')
+  await press(page, 'Needs a yes')
   await press(page, 'Approve')
-  await answer(page, 'Of whom?', 'Of the people in a list alone')
-  await dialog(page).getByRole('combobox', { name: 'The list' }).selectOption({ label: 'Members' })
-  await dialog(page).getByRole('combobox', { name: 'Who of them' }).selectOption({ label: 'Position: Manager' })
-  await expect(soFar(page)).toContainText('that of people, not of an AI, who neither asked for it nor wrote the invoice, of those on the member list')
+  const alone = opened(page).getByRole('radio', { name: 'Of the people in a list alone' })
+  await alone.focus()
+  await page.keyboard.press('Space')
+  await expect(opened(page)).toContainText('No list is chosen yet, so the yes of anybody who may give one counts.')
+  await opened(page).getByRole('combobox', { name: 'The list' }).selectOption({ label: 'Members' })
+  await opened(page).getByRole('combobox', { name: 'Who of them' }).selectOption({ label: 'Position: Manager' })
+  await expect(opened(page)).toContainText('that of people, not of an AI, who neither asked for it nor wrote the invoice, of those on the member list')
   await looksRight(page)
-  await look(page, 'ask-list')
-  await putIn(page, 'A manager says yes')
+  await look(page, 'line-list')
+  await nameIt(page, 'A manager says yes')
   await saveAndPutInForce(page)
   const one = await invoice(lan, '10.00')
   const { body: { id: request } } = await asksFor(lan, one.id)
@@ -321,10 +303,10 @@ test('the yes of the people in a list alone counts, and the page says that it is
   await begin(page, 'invoice', [{ key: 'owners', title: 'Owners', when: { field: '$actor.owner', eq: true }, then: { effect: 'allow' } }, { key: 'makes', when: { field: '$request.action', in: ['create', 'get', 'list'] }, then: { effect: 'allow' } }])
   await edit(page, rule)
   await addALine(page)
-  await answer(page, 'Who is it for?', 'Everybody who signs in')
-  await answer(page, 'May they?', 'Only with somebody’s yes')
+  await press(page, 'Everybody')
+  await press(page, 'Needs a yes')
   await press(page, 'Approve')
-  await putIn(page, 'Somebody else says yes')
+  await nameIt(page, 'Somebody else says yes')
   await saveAndPutInForce(page)
   const bobs = await invoice(bob, '20.00')
   const again = String((await asksFor(lan, bobs.id)).body['id'])
@@ -338,7 +320,7 @@ test('the yes of the people in a list alone counts, and the page says that it is
   await leave()
 })
 
-test('whoever made an invoice has it approved by somebody else: a button beside the line opens nothing by itself, and what is answered there opens what it says', async ({ page, browser, watch }) => {
+test('whoever made an invoice has it approved by somebody else: the line that one press makes is for the same people and the same records, and opens nothing more', async ({ page, browser, watch }) => {
   test.setTimeout(120_000)
   watch.forgive(/40[0349]|422/)
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -346,24 +328,18 @@ test('whoever made an invoice has it approved by somebody else: a button beside 
   const { lan, bob, cara, dave, invoice, status, leave } = await everybody(page, browser)
   await edit(page, rule)
   await addALine(page)
-  await answer(page, 'Who is it for?', 'Whoever made the invoice')
-  await answer(page, 'May they?', 'Only with somebody’s yes')
+  await pick(page, 'Bob')
+  await press(page, 'Needs a yes')
   await press(page, 'Approve')
-  await dialog(page).getByRole('button', { name: 'Put it in the rule' }).press('Enter')
-  const waits = line(page, 'Whoever wrote it: somebody else says yes to approve')
-  await expect(waits).toContainText('Look whether another line lets them approve what this one is about.')
+  await press(page, 'Their own')
+  const waits = 'Bob: somebody else says yes to approve, if they wrote it'
+  await expect(line(page, waits)).toContainText('lets them approve what this one is about.')
   await looksRight(page)
-  await look(page, 'yes-maker')
-  // the button asks for whom, for the line names nobody: Bob approves what he made
-  await beside(page, 'Let them do it, with a yes', 'somebody asks to approve an invoice that they wrote')
-  await somebody(page, 'Bob')
-  await press(page, 'Open', false)
-  await press(page, 'List', false)
-  await press(page, 'Not what they wrote themselves', false)
-  await answer(page, 'Which invoices?', 'Those that they made')
-  await press(page, 'No limit')
-  await dialog(page).getByRole('button', { name: 'Put it in the rule' }).press('Enter')
-  await expect(line(page, 'Bob: approve, if they made it')).toContainText('asks to approve an invoice that they made')
+  await look(page, 'line-maker')
+  // what is his own he then does with a yes, and "not their own" is not brought to that
+  await press(page, 'Let them: Approve, with a yes')
+  await expect(opened(page)).toContainText('Their own')
+  await expect(opened(page)).not.toContainText('Not their own:')
   await saveAndPutInForce(page)
   const [bobs, caras] = [await invoice(bob, '20.00'), await invoice(cara, '30.00')]
   const request = String((await call(lan, 'POST', '/approval_requests', { operation: 'approve_invoice', record_id: bobs.id, input: {}, expires_at: new Date(Date.now() + 3600_000).toISOString() })).status)
@@ -384,16 +360,15 @@ test('a line that is made ready in a rule with changes of its own says so, and s
   await choose(page, 'Not needed')
   await main(page).getByRole('button', { name: 'Take this line away' }).press('Enter')
   await choose(page, 'Owners')
-  await line(page, 'Owners').getByRole('button', { name: 'Add a condition' }).press('Enter')
+  await line(page, 'Owners').getByRole('button', { name: 'Advanced…' }).press('Enter')
   await box(page).getByRole('button', { name: /^Whether they have signed in/ }).press('Enter')
   await expect(box(page)).toContainText('the one who asks has signed in')
 
   await edit(page, rule)
   await addALine(page)
-  await answer(page, 'Who is it for?', 'Everybody who signs in')
-  await answer(page, 'May they?', 'Only with somebody’s yes')
+  await press(page, 'Everybody')
+  await press(page, 'Needs a yes')
   await press(page, 'Approve')
-  await dialog(page).getByRole('button', { name: 'Put it in the rule' }).press('Enter')
   const waits = line(page, 'Somebody else says yes: approve')
   await waits.getByRole('group', { name: 'Who may ask for it too' }).getByRole('combobox', { name: 'Who may ask for it too' }).press('ArrowDown')
   await take(page, 'Bob')
@@ -415,6 +390,7 @@ test('a line that is made ready in a rule with changes of its own says so, and s
     await waits.getByRole('group', { name: group }).getByRole('combobox', { name: group }).press('ArrowDown')
     await take(page, name)
     await waits.getByRole('button', { name: 'Read it in the rule “Approvals”' }).press('Enter')
+    await expect(main(page).getByRole('heading', { level: 1 })).toContainText('Approvals')
     await expect(lines(page)).toContainText(`${name} `)
   }
   await again('Who may ask for it too', 'Dave')
@@ -435,7 +411,7 @@ test('a line that is made ready in a rule with changes of its own says so, and s
   await expect(lines(page)).not.toContainText('Bob')
   // one that she changed since is hers, and stays: and its name goes with the change
   await choose(page, 'Cara says yes: approve invoice')
-  await turn(page, 'What they do', 'Delete', false)
+  await turn(page, 'What', 'Delete', false)
   await expect(line(page, 'A line without a name')).toContainText('Changed: give it a name.')
   await again('Who may say yes too', 'Bob')
   await toTheOther()
@@ -443,7 +419,7 @@ test('a line that is made ready in a rule with changes of its own says so, and s
   await expect(lines(page)).toContainText('A line without a name')
 })
 
-test('beside a line whose yes stands in a group with an amount, a button opens nothing that its answers do not say', async ({ page, browser, watch }) => {
+test('beside a line whose yes stands in a group with an amount, the line that one press makes lets him do nothing without one', async ({ page, browser, watch }) => {
   test.setTimeout(120_000)
   watch.forgive(/40[0349]|422/)
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -457,18 +433,11 @@ test('beside a line whose yes stands in a group with an amount, a button opens n
 
   await edit(page, rule)
   await choose(page, 'Bob has to ask')
-  await beside(page, 'Let them do it, with a yes', 'whose amount is above 500')
-  await expect(soFar(page)).toContainText('Bob, in person')
-  // with no limit he would do it alone up to there, which is said; the first answer is where the yes is needed
-  await answer(page, 'Which invoices?', 'All of them')
-  await press(page, 'No limit')
-  await expect(dialog(page).getByRole('status')).toHaveText('This lets Bob approve up to 500 with nobody’s yes.')
-  await looksRight(page)
-  await press(page, 'Only where a yes is needed: above 500')
-  await expect(dialog(page).getByRole('status')).toHaveCount(0)
-  await expect(soFar(page)).toContainText('whose amount is above 500')
-  await dialog(page).getByRole('button', { name: 'Put the 2 lines in the rule' }).press('Enter')
-  await expect(line(page, 'Bob: approve above 500')).toBeVisible()
+  await expect(said(page, 'Bob has to ask')).toContainText(/Bob.*Needs a yes.*Approve.*Amount > 500/)
+  // the line that lets him is of what is held back, and of nothing below it
+  await press(page, 'Let them: Approve, with a yes')
+  await expect(said(page, 'Bob: approve above 500')).toBeVisible()
+  await see(page, /^The same as/)
   await look(page, 'beside-yes')
   await saveAndPutInForce(page)
   expect([await approve(bob, small), await approve(bob, large), await status(bob, 'GET', `/invoices/${small.id}`), await status(bob, 'GET', `/invoices/${large.id}`)]).toEqual(['no', 'no', 'no', 200])
@@ -488,17 +457,16 @@ test('a line that is made in a rule which shows some of the fields alone shows t
   for (const [every, note] of [[false, undefined], [true, 'pays late']] as const) {
     await edit(page, await first())
     await addALine(page)
-    await somebody(page, 'Bob')
+    await pick(page, 'Bob')
     await press(page, 'Approve')
-    await expect(dialog(page).getByRole('radio', { name: 'The same as the others see' })).toBeChecked()
-    await expect(dialog(page)).toContainText('As “Everybody sees some” gives them: customer, amount and status.')
-    await expect(dialog(page)).toContainText(/Also .*note.*, which that line does not show\./)
-    if (every) await answer(page, 'Which fields?', 'Every field')
-    else await expect(soFar(page)).toContainText('and only its')
+    await expect(said(page, 'Bob: approve')).toContainText('Only the fields customer, amount and status')
+    await addALine(page)
+    await pick(page, 'Bob')
+    await press(page, 'Open')
+    await expect(said(page, 'Bob sees')).toContainText('Only the fields customer, amount and status')
+    if (every) await press(page, 'Every field')
     await looksRight(page)
-    await look(page, every ? 'ask-every-field' : 'ask-fields')
-    await dialog(page).getByRole('button', { name: 'Put the 2 lines in the rule' }).press('Enter')
-    await expect(dialog(page)).toHaveCount(0)
+    await look(page, every ? 'line-every-field' : 'line-fields')
     await saveAndPutInForce(page)
     expect(await sees()).toEqual([200, 'Of 40.00', note])
   }

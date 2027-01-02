@@ -5,7 +5,7 @@
 // ask the app, and may what the page said and nothing else (TestALineIsChangedInABrowser).
 import type { Page } from '@playwright/test'
 import { chooseFor, go, looksRight, main, putInForce, readIt, tick } from './choose'
-import { type Json, OWNERS, as, asks, begin, box, choose, line, lines, look, people, row } from './lines'
+import { type Json, OWNERS, addALine, as, asks, begin, box, choose, line, lines, look, nameIt, people, press, row } from './lines'
 import { call, expect, test } from './page'
 
 test.describe.configure({ mode: 'serial' })
@@ -15,7 +15,6 @@ const counts = (page: Page) => page.getByRole('dialog', { name: 'Count or add up
 const sentence = (page: Page) => counts(page).locator('[data-sentence]')
 const answers = (page: Page) => counts(page).getByRole('region', { name: 'The number that comes out' })
 const part = (page: Page) => main(page).getByRole('region', { name: 'What it counts' })
-const ask = (page: Page) => page.getByRole('dialog', { name: 'Add a line' })
 
 /** Presses one of several that exclude each other, by the keyboard. */
 async function pick(page: Page, of: ReturnType<typeof counts>, name: string) {
@@ -101,21 +100,21 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
 
     // others approve too, but what they wrote themselves
     await edit(page, rule)
-    await main(page).getByRole('button', { name: 'Add a line' }).press('Enter')
-    await pick(page, ask(page), 'Everybody who signs in')
-    await ask(page).getByRole('button', { name: 'Approve', exact: true }).press('Enter')
-    await ask(page).getByRole('textbox', { name: 'What this line is called' }).fill('Others approve')
-    await ask(page).getByRole('button', { name: 'Put the 2 lines in the rule' }).press('Enter')
-    await expect(line(page, 'Others approve')).toBeFocused()
+    await addALine(page)
+    await press(page, 'Everybody')
+    await press(page, 'Approve')
+    await nameIt(page, 'Others approve')
+    await addALine(page)
+    await press(page, 'Everybody')
+    await press(page, 'Open')
 
     // and nobody but an owner where whoever made it has more than 3 warnings
-    await main(page).getByRole('button', { name: 'Add a line' }).press('Enter')
-    await pick(page, ask(page), 'Everybody who signs in')
-    await pick(page, ask(page), 'They may not')
-    await ask(page).getByRole('button', { name: 'Approve', exact: true }).press('Enter')
-    await pick(page, ask(page), 'Others: I say it in the box')
-    await ask(page).getByRole('textbox', { name: 'What this line is called' }).fill('Too many warnings')
-    await ask(page).getByRole('button', { name: 'Put it in the rule' }).press('Enter')
+    await addALine(page)
+    await press(page, 'Everybody')
+    await press(page, 'Refused')
+    await press(page, 'Approve')
+    await nameIt(page, 'Too many warnings')
+    await press(page, 'Advanced…')
     await expect(box(page)).toBeVisible()
     await box(page).getByRole('button', { name: /^Whether they are an owner/ }).press('Enter')
     await box(page).getByRole('combobox', { name: 'How it is compared' }).selectOption({ label: 'is not an owner of the app' })
@@ -148,7 +147,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await looksRight(page)
     await putInTheLine(page)
     const made = line(page, 'Too many warnings')
-    await expect(made).toContainText('somebody who is not an owner of the app asks to approve an invoice whose maker has more than 3 warnings')
+    await expect(made).toContainText('its maker has more than 3 warnings')
     await expect(part(page)).toContainText('how many warnings the one who made this invoice has')
     await expect(part(page)).toContainText('Read by “Too many warnings”.')
     await expect(part(page).getByRole('button', { name: 'Take away: warnings' })).toHaveAttribute('aria-disabled', 'true')
@@ -169,7 +168,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
 /** Opens the line by its name and counts for it, in its box: a new condition is begun by the number. */
 async function countFor(page: Page, name: string) {
   const made = await choose(page, name)
-  await made.getByRole('button', { name: 'Add a condition' }).press('Enter')
+  await made.getByRole('button', { name: 'Advanced…' }).press('Enter')
   await box(page).getByRole('button', { name: 'Count or add up…' }).press('Enter')
   await expect(counts(page)).toBeVisible()
 }
@@ -206,7 +205,7 @@ test('a sum, whose records with no number are left out by one press, and how man
   await expect(counts(page)).not.toContainText('has no points')
   await use(page, '4')
   await putInTheLine(page)
-  await expect(line(page, 'Points')).toContainText('and the warnings of the one who asks add up to more than 4 in points, of those that have one')
+  await expect(line(page, 'Points')).toContainText('the warnings of the one who asks add up to more than 4 in points, of those that have one')
 
   // how many there are at all, which has to be said as any other
   await countFor(page, 'Few warnings')
@@ -246,7 +245,7 @@ test('the lines of this deed, and the shifts of the same account as a member: an
     await expect(sentence(page)).toHaveText(/^how many deed lines of this deed$/i)
     await use(page, number)
     await putInTheLine(page)
-    await expect(line(page, name)).toContainText('with more than 1 deed lines of its own')
+    await expect(line(page, name)).toContainText('more than 1 deed lines')
   }
   // (a deed that is being made has no lines yet, so a line of that alone is not offered them)
   await countFor(page, 'Makes')
@@ -283,7 +282,7 @@ test('the lines of this deed, and the shifts of the same account as a member: an
   await expect(sentence(page)).toContainText('how many deed lines of this deed, whose amount is above 4')
   await counts(page).getByRole('button', { name: 'Change it' }).press('Enter')
   await expect(counts(page)).toHaveCount(0)
-  for (const name of ['Looks', 'Voids']) await expect(lines(page).getByRole('link', { name: new RegExp(`^${name}`) })).toContainText('whose amount is above 4')
+  for (const name of ['Looks', 'Voids']) await expect(await choose(page, name)).toContainText('whose amount is above 4')
   await saveAndPutInForce(page)
   const small = await deed()
   for (const amount of ['1.00', '2.00', '9.00']) await addLine(small, amount)

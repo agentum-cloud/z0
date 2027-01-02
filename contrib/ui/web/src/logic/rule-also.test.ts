@@ -1,18 +1,12 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the page finds beside a line and what it says it does not know; that the line which is made there is of the answers and of nothing that it read; and what it is called.
-// (e2e/offered.test.ts has the service judge the lines.)
+// What the page finds beside a line and what it says it does not know, and what a line is called.
 import { describe, expect, it } from 'vitest'
-import { type Json, isObject } from '../__fixtures__/grammar'
-import { documents } from '../__fixtures__/shipped'
-import { canonicalJson, parseJson } from '../sdk'
-import type { Operation } from './catalogue'
-import type { Name } from './condition'
+import { parseJson } from '../sdk'
 import { type Naming, nameOfLine, renamed } from './line-names'
-import { type Answers, type Asked, SIGHT, beginBeside, byState, linesOf } from './questions'
-import { blindIn, fieldsIn, freeIn, isInPerson, leftBehind, limitOf, madeWith, mayMake, namedIn, refusesAI, undoneIn, unseenIn, withRole, withoutLines } from './rule-also'
-import { isUnsaid, literalAt, ofLine, partsOfLine, putAt, waitsIn } from './rule-edit'
+import { blindIn, fieldsIn, leftBehind, madeWith, mayMake, refusesAI, undoneIn, unseenIn, withRole, withoutLines } from './rule-also'
+import { literalAt, ofLine, putAt, waitsIn } from './rule-edit'
 import { type Terms, rowsIn } from './words'
 
 const [BOB, KIM] = ['1a2b3c4d-0000-4000-8000-000000000000', '2a2b3c4d-0000-4000-8000-000000000000']
@@ -34,6 +28,10 @@ describe('a line by which somebody sees what they may take a step on', () => {
   const finds = (...sees: readonly unknown[]) => unseenIn(table(['allow', step], ['allow', sees]), 0, ACTIONS)
   it('is found where all that it asks follows from the line, whatever its words are', () => {
     for (const sees of [[], [asks('get')], [asks('get', 'list'), is(KIM, BOB)], [{ field: '$request.action', not_in: ['approve'] }], [{ field: 'amount', lt: 200 }], [{ field: 'amount', lte: 100 }, { field: '$actor.present', eq: true }], [{ field: 'status', in: ['new', 'approved'] }], [{ field: 'status', ne: 'approved' }], [{ field: 'amount', ne: null }], [{ any: [OWNER, is(BOB)] }], [{ field: '$request.kind', in: ['person', 'agent'] }]]) expect(finds(...sees), JSON.stringify(sees)).toBeUndefined()
+  })
+  it('is not that of people for a flow, which is none of them', () => {
+    const both = (...sees: readonly unknown[]) => [false, true].map((isFlow) => unseenIn(table(['allow', [asks('approve'), is(BOB)]], ['allow', [asks('get'), ...sees]]), 0, ACTIONS, isFlow))
+    expect([both({ field: '$request.kind', in: ['person', 'agent'] }), both(), both({ field: '$request.kind', eq: 'service' })]).toEqual([[undefined, 'none'], [undefined, undefined], ['none', undefined]])
   })
   it('is said to be missing only where every condition of the lines that allow it is read, and nothing is said of a line that needs none', () => {
     for (const sees of [[asks('list')], [{ field: '$request.action', not_in: ['get'] }], [is(KIM)], [{ field: 'amount', lte: 99 }], [{ field: 'amount', lt: 100 }], [{ field: 'amount', gte: 1 }], [{ field: 'status', eq: 'approved' }], [{ field: '$request.kind', eq: 'agent' }]]) expect(finds(...sees), JSON.stringify(sees)).toBe('none')
@@ -90,61 +88,10 @@ it('the lines that refuse steps to whoever is no person are found with those tha
   for (const line of [['allow', [asks('approve'), noPerson]], ['deny', [asks('patch'), noPerson]], ['deny', [asks('approve'), noPerson, OWNER]], ['deny', [asks('approve'), { field: '$request.kind', eq: 'service' }]]] as const) expect(refused(line)).toEqual([])
 })
 
-/** Every table of a permission that this repository ships. */
-const shipped = (value: unknown): Json[] => (Array.isArray(value) ? value.flatMap(shipped) : !isObject(value) ? [] : Array.isArray(value['rows']) && JSON.stringify(value['rows']).includes('"effect"') ? [value] : Object.values(value).flatMap(shipped))
 const TERMS: Terms = { one: 'invoice', oneOf: (name) => name, fieldsOf: () => [{ name: 'amount', type: 'decimal' }, { name: 'status', type: 'string', options: ['new', 'approved'] }], many: (name) => `${name}s`, listOf: () => undefined, at: () => undefined, acts: () => false }
-const named = (field: string, kind: string, cmps: readonly string[], among?: readonly string[]): Name => ({ field, from: field.startsWith('$') ? 'how' : 'record', kind, among, empty: false, cmps, refused: [] })
-const NAMES: readonly Name[] = [named('amount', 'decimal', ['eq', 'lte', 'gt']), named('status', 'string', ['eq', 'in'], ['new', 'approved']), named('created_by', 'uuid', ['eq', 'ne']), named('$request.writers', 'set', ['intersects'])]
-const step = (name: string): Operation => ({ id: `${name}_invoice`, name, sets: 'status', from: ['new'], takes: [] }) as unknown as Operation
 
-describe('a line that is made from the questions beside another', () => {
-  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([step('approve'), step('cancel')].map((one) => [one.name, one])), unknown: false, lists: false, flows: false }
-  const added = (answers: Answers, before: unknown) => { const { table: now, keys } = linesOf(answers, asked, before, 2); return rowsIn(now).filter(({ key }) => keys.includes(String(key))) }
-  const bare = (rows: readonly Json[]) => rows.map((row) => canonicalJson({ ...row, key: '' }))
-  it('is of the answers alone, whatever that one says, and is not finished before it is said of which records and up to how much', () => {
-    const empty = table()
-    const whiches: readonly Partial<Answers>[] = [{ which: 'all' }, { which: 'own' }, { which: byState('status'), states: ['new'] }]
-    let many = 0
-    for (const of of documents.flatMap(({ value }) => shipped(value))) for (const [i, row] of rowsIn(of).entries()) {
-      // (each line with one of the answers, in turn: what stands beside it is of no matter to the next)
-      const steps = (partsOfLine(of, i).acts?.names ?? []).filter((name) => asked.steps.includes(name))
-      const first = beginBeside(String(row['key']), i % 2 === 0 ? SIGHT : steps.length > 0 ? steps : ['approve'], i % 3 === 0 ? [KIM] : namedIn(of, i))
-      const [which, most] = [whiches[many % 3] ?? {}, many % 2 === 0 ? { unlimited: true } : { most: '5' }]
-      const answers: Answers = { ...first, ...which, ...most, who: first.who ?? 'owners' }
-      for (const open of [first, { ...answers, which: '' }, { ...answers, most: '', unlimited: false }]) expect(added(open, of).some(({ when }) => isUnsaid(when))).toBe(true)
-      const made = added(answers, of)
-      expect(made.some(({ when }) => isUnsaid(when))).toBe(false)
-      expect(bare(made)).toEqual(bare(added(answers, empty)))
-      many++
-    }
-    expect(many).toBeGreaterThan(100)
-  })
-})
-
-describe('what the questions ask of the lines that are there', () => {
-  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([['approve', step('approve')], ['cancel', step('cancel')]]), unknown: false, lists: false, flows: false }
-  const ABOVE = { field: 'amount', gt: 500 }
-  const waits = (...all: readonly unknown[]) => table(['deny', [asks('approve'), is(BOB), ...all, WAITS]])
-  const answers: Answers = { ...beginBeside('row-0', ['approve'], [BOB]), which: 'all', unlimited: true }
-  const free = (of: unknown, some: Partial<Answers>) => { const { table: now, keys } = linesOf({ ...answers, ...some }, asked, of); return freeIn(now, 0, keys, ['approve']) }
-  it('is where a yes is needed, of a line whose one limit is an amount, and what goes without one', () => {
-    const limit = limitOf(waits(ABOVE), 0, answers, asked)
-    expect(limit).toMatchObject({ n: 500, answer: { number: 'amount', most: '500', above: true } })
-    expect(free(waits(ABOVE), limit?.answer ?? {})).toBeUndefined()
-    expect([free(waits(ABOVE), {}), free(waits(ABOVE), { most: '100', unlimited: undefined }), free(waits(ABOVE), { which: 'box' }), free(waits(ABOVE), { which: '' }), free(waits(ABOVE), { people: [KIM] }), free(waits(ABOVE), { unlimited: undefined })]).toEqual([{ n: 500 }, { n: 100 }, 'rest', 'rest', 'rest', undefined])
-    expect(free(waits(), {})).toBeUndefined()
-    for (const all of [[ABOVE, { field: 'status', eq: 'new' }], [{ field: 'amount', gte: 500 }], [{ field: 'amount', lte: 5 }], [ABOVE, { field: 'amount', gt: 7 }], []]) expect(limitOf(waits(...all), 0, answers, asked), JSON.stringify(all)).toBeUndefined()
-    expect([free(waits(ABOVE, { field: 'status', eq: 'new' }), {}), free(waits({ field: 'amount', gte: 500 }), {})]).toEqual(['rest', 'rest'])
-    expect(limitOf(waits(ABOVE), 0, { ...answers, people: [KIM] }, asked)).toBeUndefined()
-    // an AI of theirs is held by no line that is of a person
-    expect([free(waits(PERSON, ABOVE), limit?.answer ?? {}), free(waits(PERSON, ABOVE), { ...limit?.answer, alone: false }), limitOf(waits(PERSON, ABOVE), 0, { ...answers, alone: false }, asked)]).toEqual([undefined, 'rest', undefined])
-  })
-  it('is the most that any of the lines lets go without one, where the answers make two', () => {
-    const mayBeNone: Asked = { ...asked, names: NAMES.map((one) => (one.field === 'amount' ? { ...one, empty: true } : one)), fields: ['amount'] }
-    const two = (most: string, ...all: readonly unknown[]) => { const { table: now, keys } = linesOf({ ...answers, unlimited: undefined, most, none: true }, mayBeNone, waits(...all)); return [keys.length, freeIn(now, 0, keys, ['approve'])] }
-    expect([two('100', ABOVE), two('900', ABOVE), two('100', { any: [{ field: 'amount', eq: null }, ABOVE] })]).toEqual([[4, { n: 100 }], [4, { n: 500 }], [4, { n: 100 }]])
-  })
-  it('is which fields, as the line gives them that lets the most people see, and every line that is made gives the same', () => {
+describe('the fields that a new line shows', () => {
+  it('are those of the line that lets the most people see, where none shows every one', () => {
     const lists = (...rows: readonly (readonly [readonly unknown[], readonly string[]])[]) => rows.reduce<unknown>((of, [, fields], i) => putAt(of, `/rows/${String(i)}/then/fields`, fields), table(...rows.map(([all]) => ['allow', all] as const)))
     const every = ['amount', 'status', 'note']
     const of = lists([[asks('get'), is(BOB)], ['amount', 'note']], [[asks('get', 'list'), is(BOB, KIM)], ['status']], [[asks('approve')], ['amount', 'status', 'note', 'secret']])
@@ -153,9 +100,6 @@ describe('what the questions ask of the lines that are there', () => {
     // (together they show every one, and no line does)
     expect(fieldsIn(lists([[asks('get'), is(BOB)], ['amount', 'status']], [[asks('get'), is(KIM)], ['note']]), every)).toEqual({ key: 'row-0', fields: ['amount', 'status'], more: ['note'] })
     expect([fieldsIn(table(['allow', [asks('get')]]), every), fieldsIn(lists([[asks('get')], every]), every)]).toEqual([undefined, undefined])
-    const fields = (some: Partial<Answers>) => rowsIn(linesOf({ ...answers, ...some }, { ...asked, fields: ['amount'] }, table()).table).map(({ then }) => then)
-    expect(fields({})).toEqual([{ effect: 'allow', fields: ['amount'] }, { effect: 'allow', fields: ['amount'] }])
-    expect([fields({ every: true })[1], fields({ does: 'deny' })]).toEqual([{ effect: 'allow' }, [{ effect: 'deny' }]])
   })
 })
 
@@ -163,7 +107,7 @@ describe('the name that the page gives a line', () => {
   const NAMING: Naming = { terms: TERMS, states: new Set(['status']), called: (id) => ({ [BOB]: 'Bob', [KIM]: 'Kim', ann: 'ann@example.test' })[id] }
   const LIMIT = { field: 'amount', lte: 100 }
   const name = (effect: string, ...all: readonly unknown[]) => nameOfLine(table([effect, all]), 0, NAMING)
-  it('is of a line that the answers can make, and of no other, for it could be false', () => {
+  it('is of a line whose every condition has words in a name, and of no other, for it could be false', () => {
     expect([name('allow', asks('approve'), PERSON, is(BOB), { not: WROTE }, LIMIT), name('allow', asks('get', 'list'), is(BOB, KIM), { field: 'status', eq: 'new' }), name('allow', asks('approve'), MADE), name('allow', asks('approve'), { field: '$input.people', gte: 1 })]).toEqual(['Bob: approve up to 100', 'Bob and Kim see, when New', 'Whoever made it: approve', 'People in members: approve'])
     // (whoever is refused reads the name, so nothing of the line is left out)
     expect([name('deny', asks('patch'), { field: 'status', in: ['approved', 'new'] }), name('deny', asks('approve'), is(BOB), WROTE), name('deny', asks('approve'), { any: [{ field: 'amount', eq: null }, { field: 'amount', gt: 5 }] }), name('deny', asks('approve'), is(BOB), PERSON)]).toEqual(['Everybody: may not edit, when Approved or New', 'Bob: may not approve, if they wrote it', 'Everybody: may not approve above 5 or with no amount', undefined])
@@ -174,7 +118,7 @@ describe('the name that the page gives a line', () => {
     const sees = withRole(table(), 'gives', KIM, ['approve_invoice']).table
     expect([waitsIn(sees, 0), nameOfLine(sees, 0, NAMING)]).toEqual([false, 'Kim says yes: approve invoice'])
   })
-  it('follows its line, goes where the line is none of the questions, and one that somebody typed stays', () => {
+  it('follows its line, goes where no name has words for it, and one that somebody typed stays', () => {
     const first = putAt(table(['allow', [asks('get'), is(BOB), LIMIT]]), '/rows/0/title', 'Bob sees up to 100')
     const change = (now: unknown, at: string, value: unknown, owned = renamed(first, first, new Map(), NAMING).owned, naming = NAMING) => renamed(putAt(now, `/rows/0/${at}`, value), first, owned, naming)
     const title = (of: unknown) => literalAt(of, '/rows/0/title')
@@ -225,16 +169,5 @@ describe('the lines that were made with another', () => {
     // (it is left alone once it says the same, where somebody has changed it already, and where a condition went)
     expect([leftBehind(before, 0, [before]), leftBehind(left?.table, 0, [raised, before]), leftBehind(putAt(raised, '/rows/1/when/all/3/lte', 150), 0, [before]), leftBehind(table(['allow', [asks('approve'), is(BOB)]], ['allow', [asks('get'), is(BOB), UP_TO(100)]]), 0, [before])]).toEqual([undefined, undefined, undefined, undefined])
     expect(JSON.stringify(leftBehind(putAt(before, '/rows/0/when/all/2/eq', KIM), 0, [before])?.table)).toContain(`"${KIM}"`)
-  })
-
-  it('a line of whoever comes in person has the questions begin so, and one of a step and a delete opens the record before there is a number', () => {
-    expect([isInPerson(table(DOES), 0), isInPerson(table(WAITING), 0), isInPerson(table(['allow', [{ field: '$request.kind', in: ['person', 'agent'] }]]), 0)]).toEqual([true, false, false])
-    expect([beginBeside('a', ['get'], [BOB], true).alone, beginBeside('a', ['get'], [BOB]).alone]).toEqual([true, undefined])
-    const credit: Name = { ...named('credit', 'decimal', ['eq', 'lte', 'gt']), empty: true }
-    const grant = { ...step('grant'), sets: undefined, from: undefined, takes: ['credit'] } as unknown as Operation
-    const asked: Asked = { resource: 'deed', names: [credit, ...NAMES.slice(2)], actions: ['grant', 'delete', 'get', 'list'], steps: ['grant'], operations: new Map([['grant', grant]]), unknown: false, lists: false, flows: false }
-    const { table: made } = linesOf({ ...beginBeside('', ['grant', 'delete'], [BOB]), which: 'all', does: 'yes', same: true, most: '100', unlimited: undefined }, asked, table(), 2)
-    const lines = rowsIn(made).map((row, i) => [partsOfLine(made, i).acts?.names, JSON.stringify(row['when']).includes('credit')])
-    expect(lines).toEqual([[['grant'], true], [['delete'], true], [['grant'], true], [['delete'], true], [['get', 'list'], false]])
   })
 })

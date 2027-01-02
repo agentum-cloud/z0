@@ -1,29 +1,27 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The page on which a rule is changed: the lines on the left, the one that is chosen on the right (rule-line.tsx), with the box of its conditions (condition-box.tsx) and
-// each value a button in its sentence. What comes of it is another version, which changes nothing until it is put in force on its own page. What was changed is kept in the tab until it is
+// The page on which a rule is changed: its lines in a table (rule-lines.tsx), of which one is open and changed under its row (rule-line.tsx), with the box of the conditions that no
+// card says (condition-box.tsx). What comes of it is another version, which changes nothing until it is put in force on its own page. What was changed is kept in the tab until it is
 // saved or thrown away (logic/drafts.ts).
-import { CircleAlert, CircleCheck, LoaderCircle, Lock, Save, Undo2, Users } from 'lucide-react'
-import { type RefObject, use, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { CircleAlert, LoaderCircle, Lock, Save, Undo2, Users } from 'lucide-react'
+import { type RefObject, use, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { Actors, Id } from '../components/actor'
 import { Fault } from '../components/fault'
 import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from '../components/form-notice'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
-import { ProblemPanel, ProblemScreen } from '../components/problem'
-import { Bars, Called, DifferenceOf, ICONS, Sentence, TONES, hashNow, onHash, rowId, useDifference, useTermsOf } from '../components/rule'
+import { ProblemScreen } from '../components/problem'
+import { Bars, DifferenceOf, useDifference, useTermsOf } from '../components/rule'
+import { hashNow, onHash, rowId } from '../components/sentence'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
-import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { Card, CardContent } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { timeText } from '../components/waits'
 import { t } from '../i18n'
-import { cn } from '../lib/cn'
 import { who } from '../logic/actors'
 import { type ResourcePage, useReadables, useResource } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
@@ -34,26 +32,25 @@ import { FactsContext, titleOfRule } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Owned, renamed } from '../logic/line-names'
-import { type Answers, BEGIN } from '../logic/questions'
-import { idsOfTable, warningsOf } from '../logic/rule'
-import { readyCount, readyIn } from '../logic/rule-also'
-import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, openIn, partsOfLine, putAt, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
+import { type Asked, type Fresh, freshened, openLine as withOpenLine } from '../logic/questions'
+import { idsOfTable } from '../logic/rule'
+import { fieldsIn, readyCount, readyIn } from '../logic/rule-also'
+import { addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, putAt, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
 import { wouldSave } from '../logic/rule-save'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
-import { HEADS, type RowWords, type TableWords, headOf, isObject, placesOf, plain, rowsIn, tableWords } from '../logic/words'
+import { HEADS, headOf, isObject, placesOf, rowsIn, tableWords } from '../logic/words'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { type Boxed, ConditionBox } from './condition-box'
 import { CountBox } from './count-box'
 import { useLeave } from './expression'
 import { New } from './record-form'
-import { Loading, Page, Warnings, titleOfVersion } from './rule'
-import { AddLine } from './rule-ask'
+import { Loading, Page, titleOfVersion } from './rule'
+import { type Aim, type Checked, Lines, Values, addressOf, openLine } from './rule-lines'
 import { StillWaiting } from './rule-yes'
-import { ChangingLine, Chosen } from './rule-line'
 import { WhatItCounts } from './rule-counts'
-import { AddALine, type AsksAndGives, type Changes, Opens, useNaming } from './rule-parts'
+import { type AsksAndGives, type Changes, Opens, useNaming } from './rule-parts'
 
 /** A new version of a rule: the rule that the address names, whose values are changed; with none, the form of a version. */
 export function RuleEdit(of: { plural: string; title: string; one: string }) {
@@ -138,15 +135,12 @@ function boxedIn(draft: RuleDraft | undefined, table: unknown): Boxed | undefine
   }
 }
 
-/** The answers of which a line was being made; undefined where there were none. */
-function askedIn(draft: RuleDraft | undefined): Answers | undefined {
-  if (draft?.asked === undefined) return undefined
-  const held = parseJson(draft.asked)
-  return isObject(held) ? { ...BEGIN, ...held } : undefined
+/** What is known of the lines that were made here and not saved yet, by their keys. */
+type FreshLines = Readonly<Record<string, Fresh>>
+function freshIn(draft: RuleDraft | undefined): FreshLines {
+  const held = draft?.fresh === undefined ? undefined : parseJson(draft.fresh)
+  return !isObject(held) ? {} : Object.fromEntries(Object.entries(held).map(([line, one]): [string, Fresh] => [line, { ...(isObject(one) && textOf(one, 'beside') !== '' ? { beside: textOf(one, 'beside') } : {}), ...(isObject(one) && one['brought'] === true ? { brought: true } : {}), ...(isObject(one) && one['how'] === true ? { how: true } : {}) }]))
 }
-
-/** The line that is chosen is the one the address names. */
-const toHash = (row: string) => { window.location.hash = encodeURIComponent(row) }
 
 type Yeses = Readonly<Record<string, AsksAndGives>>
 const NOBODY: AsksAndGives = { asker: '', giver: '' }
@@ -155,8 +149,6 @@ function yesesIn(draft: RuleDraft | undefined): Yeses {
   const held = draft?.yeses === undefined ? undefined : parseJson(draft.yeses)
   return !isObject(held) ? {} : Object.fromEntries(Object.entries(held).map(([line, one]) => [line, isObject(one) ? { asker: textOf(one, 'asker'), giver: textOf(one, 'giver') } : NOBODY]))
 }
-
-type Checked = { readonly state: 'busy' } | { readonly state: 'good'; readonly version: object } | { readonly state: 'bad'; readonly found: readonly Found[]; readonly rest: readonly string[] } | { readonly state: 'unknown'; readonly problem: Problem }
 
 interface EditorProps {
   read: RuleRead
@@ -170,7 +162,7 @@ interface EditorProps {
 
 const idOf = (version: Doc | undefined): string => (version === undefined ? '' : textOf(version, 'id'))
 
-function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
+function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps) {
   const hm = useHypermedia()
   const runner = runnerOf(hm)
   const prefix = use(PrefixContext)
@@ -178,18 +170,16 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const rule = textOf(read.rule, 'id')
   const resource = textOf(read.rule, 'resource') === '' ? undefined : textOf(read.rule, 'resource')
 
-  const [kept] = useState(() => restored(draft, docs, asked))
-  const [now, setNow] = useState<At>(() => kept ?? startOf(asked))
-  const [past, setPast] = useState<readonly At[]>([])
+  const [kept] = useState(() => restored(draft, docs, begins))
+  const [now, setNow] = useState<At>(() => kept ?? startOf(begins))
+  const [past, setPast] = useState<readonly (At & { readonly fresh: FreshLines })[]>([])
   const [typing, setTyping] = useState<Typing | undefined>(kept === undefined ? undefined : draft?.typing)
   const [box, setBox] = useState<Boxed | undefined>(() => (kept === undefined ? undefined : boxedIn(draft, kept.table)))
   /** What is counted, in the box that is open on the page itself, and what it was when it was opened. */
   const [counting, setCounting] = useState<Counting | undefined>(() => (kept === undefined ? undefined : countingIn(draft?.count)))
   const [counted, setCounted] = useState(counting)
   const [yeses, setYeses] = useState<Yeses>(() => yesesIn(draft))
-  const [answers, setAnswers] = useState<Answers | undefined>(() => (kept === undefined ? undefined : askedIn(draft)))
-  /** What was answered already when the questions were opened. */
-  const [begun, setBegun] = useState(BEGIN)
+  const [fresh, setFresh] = useState<FreshLines>(() => (kept === undefined ? {} : freshIn(draft)))
   const [reason, setReason] = useState(kept === undefined ? '' : (draft?.reason ?? ''))
   /** What is in force as far as this person has been told, and what it is by now when that is another. */
   const [told, setTold] = useState<Doc | undefined>(read.active?.doc)
@@ -202,11 +192,12 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const [notice, setNotice] = useState<FormNotice>()
   const [fault, setFault] = useState<string>()
   /** The line that was taken away last, until something else is done. */
-  const [gone, setGone] = useState<{ readonly key: string; readonly name: string }>()
+  const [gone, setGone] = useState<{ readonly key: string; readonly name: string; readonly before: string | undefined }>()
   /** What has the focus again when the box of the conditions is closed. */
   const pressed = useRef<Element | null>(null)
-  /** What has the focus when the questions are closed: their button, the line that was made of them, or the box that is opened at it. */
-  const after = useRef<'ask' | 'chosen' | 'box'>('ask')
+  const [aim, setAim] = useState<Aim>()
+  /** How often something was taken back. */
+  const [turn, setTurn] = useState(0)
 
   const base = useMemo(() => startOf(now.from).table, [now.from])
   const dirty = !sameTable(base, now.table)
@@ -215,8 +206,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const boxedAt = box === undefined ? -1 : rowsIn(now.table).findIndex((row) => row['key'] === box.line)
   const isBoxed = box !== undefined && ((box.count !== undefined && !sameTable(box.count, NO_COUNT)) || !sameTable(settled(box.table, now.table, boxedAt), settled(now.table, now.table, boxedAt)))
   const isCounted = counting !== undefined && !sameTable(counting, counted)
-  const isAnswered = answers !== undefined && !sameTable(answers, begun)
-  const holds = dirty || isTyped || isBoxed || isCounted || isAnswered
+  const holds = dirty || isTyped || isBoxed || isCounted
   /** Whether the storage of the tab has taken it, which it may refuse. */
   const keptRef = useRef(true)
   const { question, over: overRef } = useLeave(holds, () => keptRef.current)
@@ -227,7 +217,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const made = readyCount(readyIn(draft), now.table)
 
   /** What there is to keep, for a page that goes without a word. */
-  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table), ...(box.count === undefined ? {} : { count: textOfCounting(box.count) }) } } : {}), ...(isCounted ? { count: textOfCounting(counting) } : {}), ...(Object.keys(yeses).length === 0 ? {} : { yeses: JSON.stringify(yeses) }), ...(isAnswered ? { asked: canonicalJson(answers) } : {}), ...(ready === undefined ? {} : { ready }) }), [now, other, told, reason, typing, isTyped, box, isBoxed, counting, isCounted, yeses, answers, isAnswered, ready, name])
+  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table), ...(box.count === undefined ? {} : { count: textOfCounting(box.count) }) } } : {}), ...(isCounted ? { count: textOfCounting(counting) } : {}), ...(Object.keys(yeses).length === 0 ? {} : { yeses: JSON.stringify(yeses) }), ...(Object.keys(fresh).length === 0 ? {} : { fresh: JSON.stringify(fresh) }), ...(ready === undefined ? {} : { ready }) }), [now, other, told, reason, typing, isTyped, box, isBoxed, counting, isCounted, yeses, fresh, ready, name])
   const saved = useRef(false)
   const keep = (draftNow: RuleDraft) => {
     if (saved.current) return
@@ -257,12 +247,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
 
   const terms = useTermsOf(resource, now.table)
   const unfinished = useMemo(() => unfinishedIn(now.table), [now.table])
-  const words = useMemo(() => {
-    if (terms === undefined) return undefined
-    const all = tableWords(now.table, resource, terms, placesOf(now.table))
-    // (a line that is not finished says nothing yet)
-    return unfinished.length === 0 ? all : { ...all, rows: all.rows.map((row) => { const one = unfinished.find(({ key }) => key === row.key); return one === undefined ? row : { ...row, words: [t(one.needs.includes('does') ? 'line.nothing-yet' : one.needs.includes('who') ? 'line.nobody-yet' : 'line.not-yet')], notes: [] } }) }
-  }, [now.table, resource, terms, unfinished])
+  const words = useMemo(() => (terms === undefined ? undefined : tableWords(now.table, resource, terms, placesOf(now.table))), [now.table, resource, terms])
   const changed = useMemo(() => changedLines(base, now.table), [base, now.table])
   const others = useMemo(() => (other === undefined ? [] : [who(textOf(other.rule, 'updated_by'))]), [other])
   const ids = useMemo(() => [...others, ...(words === undefined ? [] : idsOfTable(words))], [others, words])
@@ -277,10 +262,10 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
 
   /** The place that was changed last: a title that is typed is one change, however many letters it has. */
   const last = useRef('')
-  const go = (next: At, at = '') => {
+  const go = (next: At, at = '', isOneMore = at.endsWith('/title')) => {
     if (saving) return
-    if (at === '' || at !== last.current) setPast([...past.slice(-49), now])
-    last.current = at.endsWith('/title') ? at : ''
+    if (at === '' || at !== last.current) setPast([...past.slice(-49), { ...now, fresh }])
+    last.current = isOneMore ? at : ''
     setNow(next)
     setTyping(undefined)
     setBox(undefined)
@@ -307,6 +292,9 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     navigate(toHref(prefix, to) ?? prefix)
   }
 
+  const { unknown } = use(FactsContext)
+  const asked = useMemo((): Asked => ({ names: names ?? NO_NAMES, actions, steps: page === undefined || page === 'failed' ? NONE : page.ruled.steps.map(({ name: step }) => step).filter((step) => actions.includes(step)), operations: page === undefined || page === 'failed' ? NO_OPERATIONS : page.operations, unknown }), [names, actions, page, unknown])
+  const fields = useMemo(() => (page === undefined || page === 'failed' ? undefined : fieldsIn(now.table, page.ruled.fields)?.fields), [now.table, page])
   const changes: Changes | undefined =
     resource === undefined || terms === undefined || page === undefined || page === 'failed' || readables === undefined
       ? undefined
@@ -317,29 +305,38 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
           names: readables === 'failed' ? undefined : names,
           actions,
           nameOf,
-          onTable: (table, line) => {
-            if (sameTable(table, now.table)) return
-            go({ ...now, table })
-            if (line !== undefined) toHash(line)
+          asked,
+          fields,
+          turn,
+          freshOf: (line) => fresh[line],
+          onTable: (table, typed = '') => {
+            if (!sameTable(table, now.table)) go({ ...now, table }, typed, typed !== '')
           },
+          onLine: (table, line, isFlow, isHow = false) => {
+            const mine = fresh[line]
+            const i = rowsIn(table).findIndex((row) => row['key'] === line)
+            const next = mine === undefined ? undefined : freshened(table, i, { ...mine, ...(isHow ? { how: true as const } : {}) }, asked, isFlow)
+            if (next !== undefined) setFresh({ ...fresh, [line]: next.fresh })
+            if (!sameTable(next?.table ?? table, now.table)) go({ ...now, table: next?.table ?? table })
+          },
+          onMore: (table, line, beside) => {
+            if (beside !== undefined) setFresh({ ...fresh, [line]: { beside } })
+            go({ ...now, table })
+            openLine(rowId(line))
+            setAim({ line, to: beside === undefined ? 'line' : 'open' })
+          },
+          onDone: (line) => { openLine(undefined); setAim({ line, to: 'button' }) },
           earlier: [...past.map(({ table }) => table).toReversed(), base],
-          onTake: (table, key, line) => {
-            // (the line that stood behind it is the next, and never the first of all under the same hand)
+          onTake: (table, key, called) => {
+            // (the line that stood behind it is the next)
             const drawn = HEADS.flatMap((head) => (words?.rows ?? []).filter((row) => headOf(row) === head).map((row) => row.key))
             const at = drawn.indexOf(key)
             const isThere = (one: string | undefined) => one !== undefined && one !== key && rowsIn(table).some((row) => row['key'] === one)
-            const next = drawn.slice(at + 1).find(isThere) ?? drawn.slice(0, Math.max(at, 0)).findLast(isThere)
+            const before = drawn.slice(at + 1).find(isThere)
             go({ ...now, table })
-            setGone({ key, name: line })
-            if (next !== undefined) toHash(rowId(next))
-          },
-          onAsk: (first = BEGIN) => {
-            if (saving) return
-            after.current = 'ask'
-            pressed.current = document.activeElement
-            setTyping(undefined)
-            setBegun(first)
-            setAnswers(first)
+            setGone({ key, name: called, before })
+            openLine(undefined)
+            setAim({ line: before ?? drawn.slice(0, Math.max(at, 0)).findLast(isThere), to: 'button' })
           },
           onAway: leaveFor,
           yeses: { of: (line) => yeses[line] ?? NOBODY, onPick: (line, they) => { setYeses((all) => ({ ...all, [line]: they })) } },
@@ -428,10 +425,12 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const undo = () => {
     const [before] = past.slice(-1)
     if (before === undefined || saving) return
-    if (gone !== undefined) toHash(rowId(gone.key)) // (it is there again)
+    if (gone !== undefined) setAim({ line: gone.key, to: 'button' }) // (it is there again)
     setGone(undefined)
     setPast(past.slice(0, -1))
-    setNow(before)
+    setNow({ table: before.table, from: before.from })
+    setFresh(before.fresh)
+    setTurn(turn + 1)
     setTyping(undefined)
     setChecked(undefined)
     last.current = ''
@@ -463,6 +462,15 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   }, [now.table, counts, actions])
   /** The line that is open, which the page of a trial leads back to. */
   const here = useSyncExternalStore(onHash, () => window.location.hash)
+  // (the way back from a sign-in names no line: the one in which something was typed is then open)
+  const startAt = useEffectEvent(() => {
+    const at = box === undefined ? typing?.at : rowAt(boxedAt)
+    if (at !== undefined && hashNow() === '') openLine(addressOf(now.table, at))
+  })
+  useEffect(() => {
+    startAt()
+  }, [])
+  const drawn = { table: now.table, base, changed, checked, onTitle: put, aim, onAim: setAim }
   const maySave = dirty && other === undefined && !saving && unfinished.length === 0
   const saying = notice ?? (seen ? undefined : opened)
   const versionName = (doc: Doc) => titleOfVersion(name, read.versions?.find(({ id }) => id === idOf(doc)))
@@ -508,13 +516,13 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             <AlertDescription className="text-foreground">{t(draft.made === 'new' ? 'yes.made' : 'yes.made-beside', { count: made })}</AlertDescription>
           </Alert>
         )}
-        {kept !== undefined && !seen && idOf(asked) !== idOf(now.from) && idOf(asked) !== idOf(told) && (
+        {kept !== undefined && !seen && idOf(begins) !== idOf(now.from) && idOf(begins) !== idOf(told) && (
           <Alert role="note">
             <CircleAlert aria-hidden="true" />
             <AlertTitle className="line-clamp-none">{t('edit.other-start', { version: versionName(now.from) })}</AlertTitle>
             <AlertDescription>
-              <Button variant="outline" size="sm" onClick={() => { go(startOf(asked)) }}>
-                {t('edit.start-from', { version: versionName(asked) })}
+              <Button variant="outline" size="sm" onClick={() => { go(startOf(begins)) }}>
+                {t('edit.start-from', { version: versionName(begins) })}
               </Button>
             </AlertDescription>
           </Alert>
@@ -539,7 +547,22 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
         ) : (
           <ChangingContext value={changing}>
             <div inert={saving} className="min-w-0">
-              <Lines words={words} table={now.table} base={base} changed={changed} checked={checked} typedAt={box === undefined ? typing?.at : rowAt(boxedAt)} onTitle={put} changes={changes} gone={gone?.name} onUndo={undo} />
+              {resource === undefined ? <Values {...drawn} words={words} /> : changes === undefined ? <Bars /> : (
+                <Lines
+                  {...drawn}
+                  words={words}
+                  changes={changes}
+                  gone={gone}
+                  onUndo={undo}
+                  onAdd={() => {
+                    const { table, key } = withOpenLine(now.table, fields)
+                    setFresh({ ...fresh, [key]: {} })
+                    go({ ...now, table })
+                    openLine(rowId(key))
+                    setAim({ line: key, to: 'line' })
+                  }}
+                />
+              )}
             </div>
             {resource !== undefined && (
               <div inert={saving} className="min-w-0">
@@ -550,7 +573,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
                   onTable={(table) => {
                     go({ ...now, table })
                     // (the button went with what it took away)
-                    setTimeout(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-counts], [data-chosen]')?.focus() })
+                    setTimeout(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-counts], [data-chosen], [data-add]')?.focus() })
                   }}
                   onOpen={(of) => {
                     if (saving) return
@@ -611,32 +634,6 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             }}
           />
         )}
-        {answers !== undefined && box === undefined && (
-          <AddLine
-            changes={changes}
-            table={now.table}
-            answers={answers}
-            begun={begun}
-            onAnswer={setAnswers}
-            onAdd={({ table, keys }) => {
-              setAnswers(undefined)
-              go({ ...now, table })
-              const [first = ''] = keys
-              toHash(rowId(first))
-              // (what was left for the box is said there at once)
-              const i = rowsIn(table).findIndex((row) => row['key'] === first)
-              const at = partsOfLine(table, i).conditions.find((one) => openIn(literalAt(table, one)) === 'which')
-              after.current = answers.which === 'box' && at !== undefined ? 'box' : 'chosen'
-              if (after.current === 'box') setBox({ line: first, table, at })
-            }}
-            onLeave={() => { setAnswers(undefined) }}
-            onClosed={() => {
-              const button = pressed.current
-              if (after.current === 'ask' && button instanceof HTMLButtonElement && button.isConnected) button.focus()
-              else if (after.current !== 'box') document.querySelector<HTMLElement>(`[data-${after.current}]`)?.focus()
-            }}
-          />
-        )}
       </Page>
       {question}
     </Actors>
@@ -647,7 +644,8 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
 function Names({ terms, page, table, base, onNamed }: Pick<Changes, 'terms' | 'page'> & { table: unknown; base: unknown; onNamed: (table: unknown) => void }) {
   const naming = useNaming({ terms, page })
   const owned = useRef<Owned>(new Map())
-  useEffect(() => {
+  // (before the next key that is typed: it would be of the table without the name)
+  useLayoutEffect(() => {
     const now = renamed(table, base, owned.current, naming)
     owned.current = now.owned
     if (now.table !== table) onNamed(now.table)
@@ -715,209 +713,4 @@ function PutInForce({ id, rule, version, was, name, resource, onGoOn, onAnew }: 
 function WhatIsDifferent(change: { before: unknown; after: unknown; resource: string | undefined }) {
   const of = useDifference(useMemo(() => ({ before: change.before, after: change.after, resource: change.resource }), [change.before, change.after, change.resource]))
   return <Opens label={t('edit.see-difference')}>{of === undefined ? <Bars /> : <DifferenceOf of={of} />}</Opens>
-}
-
-// ---- The lines, and the one that is chosen
-
-/** What a table of values gives where no line fits is chosen as a line is; no line has this address. */
-const OTHERWISE = 'otherwise'
-
-interface LinesProps {
-  words: TableWords
-  table: unknown
-  /** The table it began with. */
-  base: unknown
-  changed: ReadonlySet<string>
-  checked: Checked | undefined
-  /** Where something stands in an open box. */
-  typedAt: string | undefined
-  /** Another value at a place: a title, which is a member of its line. */
-  onTitle: (at: string, value: unknown) => void
-  /** Of a permission: what changes its lines. */
-  changes: Changes | undefined
-  /** The name of the line that was just taken away, and the way to have it again. */
-  gone: string | undefined
-  onUndo: () => void
-}
-
-/** The address of the line that a place is read in. */
-const addressOf = (table: unknown, at: string): string => {
-  const [line] = linesAt(table, at)
-  return at.startsWith('/default/') ? OTHERWISE : line === undefined ? '' : rowId(line)
-}
-
-function Lines({ words, table, base, changed, checked, typedAt, onTitle, changes, gone, onUndo }: LinesProps) {
-  // (the way back from a sign-in names no line: the page then begins where something was typed)
-  const [begun] = useState(() => (typedAt === undefined ? '' : addressOf(table, typedAt)))
-  const named = useSyncExternalStore(onHash, hashNow)
-  const here = named === '' ? begun : named
-  const drawn = HEADS.flatMap((head) => words.rows.filter((row) => headOf(row) === head))
-  const isLast = here === OTHERWISE && words.otherwise !== undefined
-  const chosen = isLast ? undefined : (drawn.find((row) => rowId(row.key) === here) ?? drawn[0])
-  const idle = checked?.state === 'good' ? warningsOf(checked.version).find((one) => one.idle !== undefined && one.row === chosen?.key) : undefined
-  const panel = useRef<HTMLElement>(null)
-  /** The place of the value that a fault leads to, for when its line is drawn. */
-  const aim = useRef<string>(undefined)
-  /** The line that was chosen, or the value in it, is where whoever uses the keyboard goes on; with one column it stands under the list. */
-  const point = () => {
-    const to = [...(panel.current?.querySelectorAll<HTMLElement>('[data-at]') ?? [])].find((one) => one.getAttribute('data-at') === aim.current) ?? panel.current
-    aim.current = undefined
-    to?.focus()
-  }
-  const pointNow = useEffectEvent(point)
-  const at = useRef(here)
-  useEffect(() => {
-    if (at.current === here) return
-    at.current = here
-    pointNow()
-  }, [here])
-  const was = useRef(table)
-  useEffect(() => {
-    if (was.current === table) return undefined
-    was.current = table
-    // (a value that is none of its sentence any more took its button with it)
-    const timer = setTimeout(() => {
-      if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
-    }, 100)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [table])
-  return (
-    <div className="@container flex min-w-0 flex-col gap-4">
-      {checked !== undefined && <Answer of={checked} words={words} onAim={({ line = '', spot, piece }) => { if (piece !== undefined && changes?.names !== undefined && isCondition(table, piece)) changes.onBox(line, piece); else { aim.current = spot; if (line === chosen?.key) point() } }} />}
-      <div className="grid min-w-0 items-start gap-4 @3xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-        <nav aria-label={t('edit.lines')} className="flex min-w-0 flex-col gap-4 text-sm">
-          {words.pick !== undefined && (
-            <p className="text-muted-foreground">
-              <Sentence of={words.pick} />
-            </p>
-          )}
-          {changes !== undefined && <AddALine changes={changes} />}
-          {HEADS.map((head) => (
-            <Group key={head} head={head} rows={words.rows.filter((row) => headOf(row) === head)} chosen={chosen?.key} changed={changed} onAgain={point} />
-          ))}
-          {words.otherwise === undefined ? (
-            <p className="text-muted-foreground">{t('rule.otherwise')}</p>
-          ) : (
-            <a href={`#${OTHERWISE}`} aria-current={isLast ? 'true' : undefined} className={LINE}>
-              {plain(words.otherwise)}
-            </a>
-          )}
-        </nav>
-        <div className="flex min-w-0 flex-col gap-4">
-          {gone !== undefined && (
-            <output className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-2 text-sm wrap-anywhere">
-              <bdi>{t('line.gone', { name: gone })}</bdi>
-              <Button type="button" variant="outline" size="sm" onClick={onUndo}>
-                <Undo2 aria-hidden="true" />
-                {t('expr.undo')}
-              </Button>
-            </output>
-          )}
-          <Card className="min-w-0 has-[>section:focus-visible]:ring-2 has-[>section:focus-visible]:ring-ring">
-            <section ref={panel} data-chosen tabIndex={-1} aria-label={chosen === undefined ? t(words.otherwise === undefined ? 'edit.lines' : 'rule.rest-default') : (chosen.title ?? chosen.name)} className="outline-none">
-              {chosen === undefined ? (
-                <CardContent className="text-sm">{words.otherwise !== undefined ? <ChangingLine of={words.otherwise} /> : <p>{t('line.none-left')}</p>}</CardContent>
-              ) : (
-                <Chosen key={chosen.key} row={chosen} table={table} base={base} onTitle={onTitle} idle={idle} changes={changes} />
-              )}
-            </section>
-          </Card>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/** Whether a condition stands in the box, and is not the list of the actions of its line. */
-function isCondition(table: unknown, at: string): boolean {
-  const i = Number(at.split('/')[2])
-  return partsOfLine(table, i).conditions.some((one) => at === one || at.startsWith(`${one}/`))
-}
-
-const LINE = 'flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2 wrap-anywhere hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-accent'
-
-function Group({ head, rows, chosen, changed, onAgain }: { head: (typeof HEADS)[number]; rows: readonly RowWords[]; chosen: string | undefined; changed: ReadonlySet<string>; /** The line that is open already is pressed: the address does not change then. */ onAgain: () => void }) {
-  const Icon = ICONS[head]
-  if (rows.length === 0) return null
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <h2 className="flex items-center gap-2 font-semibold">
-        <Icon aria-hidden="true" className={cn('size-4', TONES[head])} />
-        {t(`rule.${head}`)}
-      </h2>
-      <ul className="flex flex-col gap-2">
-        {rows.map((row) => (
-          <li key={row.key}>
-            <a href={`#${encodeURIComponent(rowId(row.key))}`} aria-current={row.key === chosen ? 'true' : undefined} className={LINE} onClick={() => { if (row.key === chosen) onAgain() }}>
-              <span className="font-medium">
-                <Called row={row}>{changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</Called>
-              </span>
-              {/* (its values are pressed in the line that is chosen, and not in a link) */}
-              <span className={cn('block text-muted-foreground', typeof row.words[0] === 'string' && 'first-letter:uppercase')}>
-                <ChangingContext value={undefined}>
-                  <Sentence of={row.words} />
-                </ChangingContext>
-              </span>
-            </a>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-/** What the service said of the table when it was asked, with nothing kept. It says that it can be saved, and never that it is right. */
-function Answer({ of, words, onAim }: { of: Checked; words: TableWords; /** A fault leads to its line and its value in it, or to its condition. */ onAim: (found: Found) => void }) {
-  if (of.state === 'busy') return <output className="text-sm text-muted-foreground">{t('edit.checking')}</output>
-  if (of.state === 'good') {
-    return (
-      <>
-        <output className="flex items-center gap-2 rounded-lg border px-4 py-3 text-sm font-medium">
-          <CircleCheck aria-hidden="true" className="size-4 shrink-0" />
-          {t('edit.can-be-saved')}
-        </output>
-        <Warnings version={of.version} />
-      </>
-    )
-  }
-  if (of.state === 'unknown') {
-    return (
-      <Alert role="alert">
-        <CircleAlert aria-hidden="true" />
-        <AlertTitle className="line-clamp-none">{t('edit.unchecked')}</AlertTitle>
-        <AlertDescription>
-          <ProblemPanel problem={of.problem} />
-        </AlertDescription>
-      </Alert>
-    )
-  }
-  return (
-    <Alert role="alert">
-      <CircleAlert aria-hidden="true" />
-      <AlertTitle className="line-clamp-none">{t('edit.cannot-be-saved')}</AlertTitle>
-      <AlertDescription className="wrap-anywhere">
-        <ul className="flex flex-col gap-1">
-          {of.found.map((found) => {
-            const { detail, line, spot, piece } = found
-            const row = words.rows.find(({ key }) => key === line)
-            return (
-              <li key={`${spot ?? piece ?? line ?? ''} ${detail}`}>
-                {row !== undefined && (
-                  <a href={`#${encodeURIComponent(rowId(row.key))}`} className="mr-2 inline-block py-0.5 font-medium underline underline-offset-4" onClick={() => { onAim(found) }}>
-                    <bdi>{row.title ?? row.name}</bdi>
-                  </a>
-                )}
-                <bdi>{detail}</bdi>
-              </li>
-            )
-          })}
-          {of.rest.map((detail) => (
-            <li key={detail}>{detail}</li>
-          ))}
-        </ul>
-      </AlertDescription>
-    </Alert>
-  )
 }

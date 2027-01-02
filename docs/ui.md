@@ -10,7 +10,7 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 | [a page of your own](#a-page-of-your-own), written in React with z0's own list, form and actions | a part of your own in the middle of one of z0's screens, or one of them replaced |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
 | the actions of a record, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | starting a flow by hand |
-| five rules to choose from for a new resource, the rules in sentences, their lines made and changed in the page, what a new version changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | asking for the approval of a new record or of an edit |
+| five rules to choose from for a new resource, the rules as a table, whose lines are made and changed in it, what a new version changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | asking for the approval of a new record or of an edit |
 | a form for a new record, for an edit and for what an action takes ([below](#the-forms)) | several records in one form (the lines of an order), a new customer from within the form of an order, opening a file |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
 | a desk and a phone, the keyboard, words for each thing that can go wrong | |
@@ -215,15 +215,24 @@ The page of anybody else asks for nothing and does not say that there is a trail
 The permission tables of the application are "Rules", in the group "System" of the menu, for whoever may read them (the owners, in core's first tables).
 First stand those with a version that waits to be put in force, then those of the application's own resources, which its menu has outside "System", then "The rest of the app".
 
-**A rule is read as sentences.** Its page says when it refuses, then what needs somebody's yes, then when it allows, and that everything else is refused.
+**A rule is read as a table.** Each line has its name, and four cells under it: who, whether they may, what, and when. What refuses stands first, then what needs somebody's yes, then what allows, and under the table the page says that everything else is refused.
 
-What needs a yes is each line that refuses until enough others have approved the [request](policy-reference.md#approvals) that a write cites, whoever wrote it and in whatever shape. One that no yes can lift, as "refused after a no", stands with the others that refuse.
+| Cell | What it says |
+|---|---|
+| **Who** | "Everybody", "Owners", somebody by name, a flow, or the people in a list. Small under it how they come, "In person alone" or "Also through an AI", and whom it leaves out, "But not the flow Late invoices" |
+| **May they?** | "Allowed", "Refused", or "Needs a yes", with how many yeses it takes |
+| **What** | the actions, or "Anything". Small under it the fields, where the line does not give all of them |
+| **When** | a card for each condition: "Amount > 1000", "Status before: New", "Their own", "Not their own". A number that may be missing is one card too, "Amount > 1000, or none". With no condition it says "Always" |
 
-The order of the rows in a table does not matter, because a refusal wins.
-A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, until 1 other person has said yes". A name, an address or an id that begins a sentence keeps its letters: "bob@example.com asks to approve a quote".
+- **No line looks simpler than it is.** What no card says for certain is a card "Advanced", in the cell it belongs to, which is pressed to read the whole of it as a sentence. So is a count, a comparison of two fields, and a condition with "or".
+- What needs a yes is each line that refuses until enough others have approved the [request](policy-reference.md#approvals) that a write cites, whoever wrote it and in whatever shape. One that no yes can lift, as "refused after a no", stands with the others that refuse.
+- The order of the rows in a table of a permission does not matter, because a refusal wins. On a small screen the cells of a line stand under each other, each with its word.
+- **What a version changes** is the line before and after, in the same cells. Each that says another thing is marked, and says "changed". Nothing is behind a press there, and where no cell tells what changes, the exact list is open.
+
+**A whole sentence** stands behind "Advanced", and in a flow, a trial and a table of values: "the one who asks is an owner of the app". A name, an address or an id that begins one keeps its letters.
 
 - **A count** of the records of who asks says what they are: "a person who is one of the staff members", with the field that names them in a line below. One of the records of the record says what it has: "with no quote line of its own".
-  What else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered.
+  What else an input is stands under the sentence that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the table it says what becomes of a line that cannot be answered.
 - **A count of whoever made the record** is theirs: "an invoice whose maker has more than 3 warnings", and a sum of who asks too: "the warnings of the one who asks add up to more than 4 in points". The box and "What it counts" name them in the same words.
 - **The words are made from the table by one grammar**, for every application alike: a field is called by its `Label`, a row and such an input by the name you gave them. So give them names that a person can read.
 - A condition the page has no words for is shown as it is written, and is never left out. A character that nobody sees (a mark of no width, a space of another kind) is written out by its number: "a⟨U+200B⟩b".
@@ -267,7 +276,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
   An AI that works for an owner may still write it there, and the page says that in place of its promise.
 - **Whoever approves what somebody else wrote changes nothing else in the same request.** An edit and the step in one `PATCH` is asked about as both, and the rule refuses the edit, an owner's too: who sends it is not among the writers yet.
 - **Every line names its operations**, but the one of the owners. So an action that you add to the resource later is the owners' until a rule gives it to others.
-- **The choice puts nothing in force.** It saves a version of the whole rule, as a program would, and leads to its page, which says it in sentences made from what was saved. "Put in force…" is there. Over a rule that is in force it is a whole new version: no line of the old one is kept in it.
+- **The choice puts nothing in force.** It saves a version of the whole rule, as a program would, and leads to its page, which has the table of what was saved. "Put in force…" is there. Over a rule that is in force it is a whole new version: no line of the old one is kept in it.
 - The page asks the [catalogue](policy-reference.md#a-ready-made-rule) which rules fit and what to ask.
   A version saved this way keeps the choice and its answers beside the whole table. The table alone decides.
   A version saved by an earlier page keeps its effect and loses the name of the choice. The page never guesses by the reason.
@@ -300,40 +309,31 @@ An AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application)
 A module whose release changes the rule of its own resource saves one too, at the next start.
 
 **A line is changed on the page of its rule.** "Edit the rule" stands on the page of a rule, and "Go on from this one" on that of a version that is not in force, for whoever may read the whole rule and write a version.
-Choose a line. Under its name and its sentence stands what makes it up:
+Press a line of the table, and it opens under its row. What is chosen in a cell takes the place of what that cell said, and of nothing else. The row above it says at once what the line says by now.
 
-- **What it does**: it allows, or it refuses. A refusal wins over every line that allows.
-- **What they do**: the actions, each a button that is on or off. "Anything" takes in every action there is, and each that the app gets later.
+- **Who**: somebody by name, one or several, a [flow](flow.md), everybody, the owners, or the people in a list, as [above](#choosing-who-may-use-a-resource). Of a line that lets people in: in person alone, or also through an AI. "Except somebody" and "Except a flow" leave those out.
+  A condition under "Advanced" that says who they are stays whomever you choose, and the page says so. A line with no name left in it is for nobody until you say for whom, and never for everybody.
+- **May they?**: allowed, refused, or only with somebody's yes. A refusal wins over every line that allows. A flow cannot ask for a yes, so the last is not offered for one.
+- **What**: the actions, each a button that is on or off. "Anything" takes in every action there is, and each that the app gets later. An action that a condition of the line cannot be read for takes no press, and the page says which condition that is.
 - **Which fields**, of a line that allows: every field, or only those that are chosen. By that line nobody sees or changes a field that is left out.
-- **When**: its conditions, one under the other. A line that says nobody is for everybody who signs in, and says so.
+- **When**: its cards, each with its boxes. Under them stands what the line can be given: their own, not their own, each field that is a state, each number, and **"Advanced…"**, the box of the conditions below.
+  A state is the one before a step, and a number that the step itself is given, as the credit of a grant, is compared as it will be.
+  Where a record may have no such number, a line that refuses or waits takes it too, and one that allows does not, unless you press otherwise.
+- **The name of the line** is over its cells. Whoever is refused reads it, so a new line that refuses is not saved without one. It takes any language and 120 characters. The page says where it still says an old number.
 - **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** is taken back by "Undo".
   Where another line was made with it, the page says so at the press and offers to take both: of a line that waits for a yes what it held back, which then goes with nobody's yes, and of a step the line that opens the record for it.
-- Whoever takes a step on a record has to see it. Where the page finds no line that lets them, or cannot tell, it says so and has **"Let them see it too"**, which opens the questions below.
-  It answers what they do, who where the line names people, and that they come in person where the line says so. Which records, and up to how much, you say there: nothing else of the line is taken over.
 
-**"Add a line" asks five questions.** What the line says so far stands at the top, in the words that it will have in the rule. An answer may wait: the line then says what is open, and nothing is saved before it is said.
+**"Add a line" puts an open line in the table.** It allows, and it is still to be said for whom and what. Nothing can be saved before it is.
 
-1. **Who is it for?** Somebody by name, a [flow](flow.md) by name, everybody who signs in, whoever made the record, the owners, or the people in a list, as [above](#choosing-who-may-use-a-resource).
-   Of a line that lets people in: in person alone, or also through an AI. In person alone is chosen with a step.
-2. **May they?** They may, they may not, or only with somebody's yes. A flow cannot ask for a yes, so the last is not offered for one.
-3. **What?** The actions. Seeing is chosen with a step, for they have to see the record to take it.
-4. **Which records?** All, those that they made, those in a state, or others, which you say in the box of the conditions. A state that a step itself changes is the one before the step.
-   "Not what they wrote themselves" is chosen with a step, where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record). Whoever may change an amount and then approve it has no limit.
-5. **Up to how much?** Empty is no limit. Of a refusal and of a yes it asks above how much. Where a record may have no such number the page asks about that too: it is not among those that they may, and it is among those that are refused or need a yes, unless you say otherwise.
-   A number that the step itself is given, as the credit of a grant, is compared as it will be.
-6. **Which fields?** This is asked only where another line shows some fields alone.
-   The same as the others see is chosen beforehand, as the line gives them that lets the most people see. "Every field" names what is then shown that this line does not show.
+- The first step you choose in it brings "In person alone" and, where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record), "Not their own". Each goes by a press. Whoever may change an amount and then approve it has no limit. A line that was there gets nothing that you did not choose.
+- Where other lines show some fields alone, the new one shows the same, until you press "Every field".
+- **Whoever takes a step on a record has to see it.** Where the page finds no line that lets them, or cannot tell, it says so and has **"Let them see it too"**.
+  That makes a line for the same people. Which records is still to be said there: all of them, the same as the line it was made for, or any condition.
+- A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". The name says all that the line asks, but that of a line that allows leaves out "in person" and "not their own".
+  It follows a later change. Where the line says what no name has words for, the name goes and the page asks for one. A name that you typed stays.
 
-What is made is one line, or two where the grammar takes two: who wrote a record is known of a step and not of whoever opens it, so a step "not of their own" stands beside the line that lets them see it.
-"Anything" is then anything with what they did not write, and beside it to see and to make.
-
-A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". The name says all that the line asks, but that of a line that allows leaves out "in person" and "not what they wrote themselves".
-It follows a later change. Where the line becomes one that the questions do not make, the name goes and the page asks for one.
-A name that you typed stays, and the page says where it still says the old number.
-
-**"Only with somebody's yes"** makes a line that refuses until enough others have said yes. It lets nobody in by itself: another line has to allow the step.
-"Who may do it, once somebody has said yes?" makes that line too, for the same people. Without it the page says where it finds none, and "Let them do it, with a yes" opens the questions.
-"Only where a yes is needed" is then the first answer to how much. The questions say what somebody may do with nobody's yes: "This lets Bob approve up to 500 with nobody's yes."
+**"Needs a yes"** makes a line that refuses until enough others have said yes. It lets nobody in by itself: another line has to allow the step.
+Where the page finds none, or cannot tell, one press makes it, "Let them: Approve, with a yes": for the same people, with the same conditions, in person and not of their own. The line that waits holds all of it, so nobody does any of it without a yes.
 
 - You say how many have to say yes. Of whoever asked none ever counts, nor of their AI. Of whoever wrote the record and of an AI none counts unless you say so. A no does not hold it back: what counts is the number of yeses.
 - The yes may be of the people in a list alone. The page of the record then does not offer to ask for it, for [the app does not tell](policy-reference.md#what-waits-for-the-approval-of-others-is-said) who is in the list. An AI or a program can ask.
@@ -345,9 +345,9 @@ A name that you typed stays, and the page says where it still says the old numbe
   - Whoever you name anew takes the place of whoever you named before, unless you changed that line.
 - The page of a version says it again while owners alone may ask or say yes.
 
-An action that the rule names in another place, as under a `not` or in a group, stands among the conditions and has no button.
+An action that the rule names in another place, as under a `not` or in a group, stands under "Advanced" and has no button.
 
-**The box of a condition** opens with "Change" and "Add a condition".
+**The box of a condition** opens with "Advanced…", and with "Change" at a condition that no card says. It has all the conditions of the line.
 
 - Under that list stands **"Count or add up…"**, for a number that the rule has to work out first ([below](#a-number-that-a-rule-counts)).
 - On the left stands what a condition may read, with a search: the record, as it is, before the change and after it; who asks, and how; and what the rule counts. What the actions of the line cannot read says so and takes no press.
@@ -382,10 +382,10 @@ The yeses that a line waits for are none of these: they belong to their line.
 
 #### A value, the check and the trial
 
-**A value is changed where it is read.** Press it in its condition: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
+**A value is changed in its card.** One that stands in a sentence, as under "Advanced", in what the rule counts or in a table of values, is pressed there: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
 
 - **A person or a record is chosen from its list**, and no id is typed. A value in something that several lines count with says so first: "This changes 3 lines", with their names.
-- **The box over the sentence is the name of the line.** Whoever a deny line refuses reads it. It takes any language and 120 characters, and the key stays as it was. It is not changed with a value: where it still says the old number, the page says that.
+- **The key of a line stays as it was**, whatever its name is by now.
 - **Nothing else of the rule is changed,** but that a number may lose the zeros at its end: 1.50 is 1.5, and says the same.
 - **What has no words is shown as it is written** and stays so. A formula is read here, and each number of it is changed by a press. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written: they have no box of conditions.
 - **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value, its condition or its line. A line that opens nothing says so where it stands, with the lines that are why. "It can be saved" says no more than that: read what it changes on the page of the version.

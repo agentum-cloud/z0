@@ -9,7 +9,7 @@ import { type StepWords, flowWords } from '../logic/flow-words'
 import { idsOfNotes } from '../logic/rule'
 import { Actors } from './actor'
 import { useComing } from './coming'
-import { Notes, Sentence } from './rule'
+import { Notes, Sentence } from './sentence'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
 

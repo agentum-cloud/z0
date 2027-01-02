@@ -4,7 +4,7 @@
 // An owner who writes no JSON has a flow wait and then act: from a ready-made rule, by what the screens offer, to a version in force (TestALineIsChangedInABrowser).
 import type { Locator, Page } from '@playwright/test'
 import { chooseFor, go, looksRight, main, putInForce, readIt, tick } from './choose'
-import { OWNERS, addALine, answer, begin, box, choose, dialog, line, lines, look, press, putIn, save, soFar, take } from './lines'
+import { OWNERS, addALine, amount, begin, choose, line, lines, look, nameIt, opened, pick, press, said, save } from './lines'
 import { call, expect, field, test } from './page'
 
 test.describe.configure({ mode: 'serial' })
@@ -116,42 +116,36 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   await expect(lines(page)).toBeVisible()
 
   // "A person decides" refuses every flow: this one is let out of it
-  const person = await choose(page, 'A person decides')
-  await person.getByRole('button', { name: 'Add a condition' }).press('Enter')
-  await box(page).getByRole('textbox', { name: 'Find what it may read' }).fill('who it is')
-  await box(page).getByRole('button', { name: /^Who it is/ }).press('Enter')
-  await box(page).getByRole('combobox', { name: 'How it is compared' }).selectOption({ label: 'is not …' })
-  await box(page).getByRole('combobox', { name: 'From the list' }).selectOption({ label: 'Flows' })
-  await box(page).getByRole('combobox', { name: 'The value', exact: true }).press('ArrowDown')
-  await take(page, 'Late invoices')
-  await expect(box(page)).toContainText('the one who asks is not the flow Late invoices')
-  await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
-  await expect(box(page)).toHaveCount(0)
+  await choose(page, 'A person decides')
+  await expect(said(page, 'A person decides').locator('[data-cell="who"]')).toContainText('Whoever is not a person')
+  await press(page, 'Except a flow')
+  await pick(page, 'Late invoices')
+  await expect(said(page, 'A person decides').locator('[data-cell="who"]')).toContainText('But not the flow Late invoices')
+  await looksAt(page, 'flow-except')
 
   // two lines for it: what it may, and what it may not
   const forTheFlow = async () => {
     await addALine(page)
-    await answer(page, 'Who is it for?', 'A flow, by name')
-    await expect(soFar(page)).toContainText('It is still to be said')
-    await dialog(page).getByRole('combobox', { name: 'Which flow' }).press('ArrowDown')
-    await take(page, 'Late invoices')
-    await expect(dialog(page)).not.toContainText('How they come to the app')
-    await expect(dialog(page).getByRole('group', { name: 'How they come to the app' })).toHaveCount(0)
+    await press(page, 'A flow')
+    await pick(page, 'Late invoices')
+    await expect(opened(page).getByRole('group', { name: 'How they come to the app' })).toHaveCount(0)
   }
   await forTheFlow()
   await press(page, 'Cancel')
-  await expect(soFar(page)).toContainText('The flow Late invoices asks to read or cancel an invoice')
-  await expect(dialog(page)).toContainText('Up to how much?')
-  await looksAt(page, 'ask-flow', dialog(page).getByRole('combobox', { name: 'Which flow' }))
-  await expect(dialog(page).getByRole('textbox', { name: 'What this line is called' })).toHaveAttribute('placeholder', /^The flow Late invoices: /)
-  await putIn(page, 'Late invoices are cancelled')
+  await expect(opened(page)).toContainText('Whoever does this has to see the invoice.')
+  await press(page, 'Open')
+  await expect(opened(page)).not.toContainText('has to see the invoice')
+  await expect(opened(page).getByRole('button', { name: 'Needs a yes' })).toHaveCount(0)
+  await expect(opened(page).getByRole('textbox', { name: 'What this line is called' })).toHaveValue(/^The flow Late invoices: /)
+  await looksAt(page, 'flow-line')
+  await nameIt(page, 'Late invoices are cancelled')
   await forTheFlow()
-  await answer(page, 'May they?', 'They may not')
+  await press(page, 'Refused')
   await press(page, 'Cancel')
-  await dialog(page).getByRole('textbox', { name: 'Amount above' }).fill('1000')
-  await expect(soFar(page)).toContainText('The flow Late invoices asks to cancel an invoice whose amount is above 1000')
-  await putIn(page, 'Never above 1,000')
-  await expect(line(page, 'Never above 1,000')).toContainText('above 1000')
+  await amount(page, 'Amount', '1000')
+  await nameIt(page, 'Never above 1,000')
+  await expect(said(page, 'Never above 1,000')).toContainText('Amount > 1000')
+  await expect(line(page, 'Never above 1,000')).toBeVisible()
   await save(page)
   await putInForce(page)
 

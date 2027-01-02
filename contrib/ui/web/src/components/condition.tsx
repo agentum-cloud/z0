@@ -13,7 +13,7 @@ import { type Place, besideOf, isObject, operand, plain } from '../logic/words'
 import { useNamed } from './actor'
 import { Several } from './choices'
 import { Fault } from './fault'
-import { Sentence } from './rule'
+import { Sentence } from './sentence'
 import { ChangingContext, RecordPicker, Typed, WhoPicker, inApp } from './rule-value'
 import { Button } from './ui/button'
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from './ui/native-select'
@@ -46,11 +46,11 @@ function TypedValue({ spot, value, label, onTake }: { spot: Value; value: unknow
   )
 }
 
-function OneValue({ name, spot, value, place, people = false, onTake }: { name: Name; spot: Value; value: unknown; place: Place; people?: boolean; onTake: (value: unknown) => void }) {
+function OneValue({ name, spot, value, place, onTake }: { name: Name; spot: Value; value: unknown; place: Place; onTake: (value: unknown) => void }) {
   const { lists } = use(MeContext)
   const label = t('box.value')
   const text = typeof value === 'string' ? value : ''
-  if (spot.is === 'who') return <WhoPicker value={text} label={label} people={people} onChange={onTake} />
+  if (spot.is === 'who') return <WhoPicker value={text} label={label} onChange={onTake} />
   if (spot.is === 'record') {
     const list = inApp(spot.list ?? '')
     return lists.has(list) ? <RecordPicker list={list} value={text} label={label} onChange={onTake} /> : <p className="text-sm">{t('edit.no-list')}</p>
@@ -65,7 +65,7 @@ function OneValue({ name, spot, value, place, people = false, onTake }: { name: 
 }
 
 /** Several values: of a closed list all are in sight, and of any other kind they are added one by one. */
-export function SomeValues({ name, spot, values, place, people = false, onTake }: { name: Name; spot: Value; values: readonly unknown[]; place: Place; /** Of those who act, people alone. */ people?: boolean; onTake: (values: readonly unknown[]) => void }) {
+function SomeValues({ name, spot, values, place, onTake }: { name: Name; spot: Value; values: readonly unknown[]; place: Place; onTake: (values: readonly unknown[]) => void }) {
   const [next, setNext] = useState<unknown>(UNSAID)
   const [turn, setTurn] = useState(0)
   const names = useNamed()
@@ -101,7 +101,7 @@ export function SomeValues({ name, spot, values, place, people = false, onTake }
         </ul>
       )}
       <form key={turn} noValidate className="flex min-w-0 items-start gap-2" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); add(next) }}>
-        <OneValue name={name} spot={spot} value={UNSAID} place={place} people={people} onTake={picked ? add : setNext} />
+        <OneValue name={name} spot={spot} value={UNSAID} place={place} onTake={picked ? add : setNext} />
         {!picked && (
           <Button type="submit" variant="outline">
             <Plus aria-hidden="true" />
@@ -121,11 +121,13 @@ interface OpenProps {
   mayRead: (name: Name) => boolean
   /** The line is about a change: the record is meant as it is and as it will be. */
   isOfChange: boolean
+  /** It stands under this name already: what is compared is then not chosen. */
+  called?: string
   /** `isTyped`: one more letter of a value. */
   onChange: (node: unknown, isTyped?: boolean) => void
 }
 
-function OtherSide({ of: { name, way, other, right }, names, place, onChange }: { of: Opened } & Omit<OpenProps, 'node' | 'mayRead' | 'isOfChange'>) {
+function OtherSide({ of: { name, way, other, right }, names, place, onChange }: { of: Opened } & Omit<OpenProps, 'node' | 'mayRead' | 'isOfChange' | 'called'>) {
   const spot = valueOf(name, place)
   const take = (value: unknown) => { onChange(atomWith(name.field, way.op, value), other !== 'values' && other !== 'name' && spot !== undefined && !['who', 'record', 'choice'].includes(spot.is)) }
   if (other === undefined) return null
@@ -144,7 +146,7 @@ function OtherSide({ of: { name, way, other, right }, names, place, onChange }: 
 }
 
 /** The boxes of a comparison: its name, how it is compared, and what with. One that has no name yet has the first alone. */
-export function OpenCondition({ node, names, place, mayRead, isOfChange, onChange }: OpenProps) {
+export function OpenCondition({ node, names, place, mayRead, isOfChange, called, onChange }: OpenProps) {
   const named = useNamed()
   const opened = openedOf(node, names, place)
   const compared = comparedIn(names, place)
@@ -166,7 +168,7 @@ export function OpenCondition({ node, names, place, mayRead, isOfChange, onChang
   return (
     <>
     <div className="flex min-w-0 flex-wrap items-start gap-2 *:max-w-full">
-      <NativeSelect
+      {called !== undefined ? <span className="flex min-h-9 items-center font-medium wrap-anywhere">{called}</span> : <NativeSelect
         data-compared
         aria-label={t('box.what')}
         value={opened?.name.field ?? ''}
@@ -184,13 +186,13 @@ export function OpenCondition({ node, names, place, mayRead, isOfChange, onChang
             </NativeSelectOptGroup>
           )
         })}
-      </NativeSelect>
+      </NativeSelect>}
       {opened !== undefined && (
         <>
           <NativeSelect data-way aria-label={t('box.way')} value={String(ways.findIndex((way) => isSameWay(way, opened.way)))} onChange={(event) => { const way = ways[Number(event.target.value)]; if (way !== undefined) turn(way) }}>
             {ways.map((way, i) => <NativeSelectOption key={`${way.op} ${JSON.stringify(way.whole)}`} value={String(i)}>{wayWords(place, opened.name, way)}</NativeSelectOption>)}
           </NativeSelect>
-          {others.length > 1 && (
+          {others.length > 1 && (called === undefined || (opened.other !== 'value' && opened.other !== 'values')) && (
             <NativeSelect aria-label={t('box.with')} value={opened.other} onChange={(event) => { const other = others.find((one) => one === event.target.value); if (other !== undefined) onChange(atomWith(opened.name.field, opened.way.op, beginWith(opened.name, opened.way.op, other, beside, place))) }}>
               {others.map((other) => <NativeSelectOption key={other} value={other}>{said(other)}</NativeSelectOption>)}
             </NativeSelect>

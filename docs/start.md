@@ -20,7 +20,7 @@ keeps no sign-in from `http://localhost`), give `owner@example.test`, and take t
 ends there, and none leaves your machine. Choose a password, and sign in. From then on the app is at <http://localhost:8080/app>.
 
 **Choose who may use the invoices.** Open **Invoices**: nobody may use them yet, not even you. Press **Choose who may use them**, pick **Each their own**, leave
-the answers that are ticked, and press **Next: read the rule**. The page says in sentences who may do what. Press **Put in force…**, and say yes.
+the answers that are ticked, and press **Next: read the rule**. The page has a table of who may do what. Press **Put in force…**, and say yes.
 
 Now create an invoice, and press **Approve**. At the foot of it, **What happened** says who did what, and when: the app keeps [a trail](audit.md),
 and you, its owner, may read it.

@@ -111,6 +111,28 @@ export function WhoPicker({ value, label, people = false, onChange }: { value: s
   )
 }
 
+/** Any number of those who act, each ticked in its list: the people, or the flows. */
+export function WhoList({ ids, label, isOfFlows = false, onChoose }: { ids: readonly string[]; label: string; isOfFlows?: boolean; onChoose: (ids: readonly string[]) => void }) {
+  const names = useNamed()
+  const { all, list: first, setPicked } = useListOf(ids[0] ?? '', true)
+  const list = isOfFlows ? FLOWS : first
+  const from = useMemo(() => ({ href: list ?? '', value: 'id' }), [list])
+  if (all === undefined) return <output className="text-sm text-muted-foreground">{t('list.loading')}</output>
+  if (list === undefined) return <p className="text-sm">{t('edit.no-list')}</p>
+  return (
+    <div data-who-list className="flex max-w-sm min-w-0 flex-col gap-2">
+      {!isOfFlows && all.length > 1 && (
+        <NativeSelect aria-label={t('edit.from-list')} value={list} onChange={(event) => { setPicked(event.target.value) }}>
+          {all.map(({ path, title }) => <NativeSelectOption key={path} value={path}>{title}</NativeSelectOption>)}
+        </NativeSelect>
+      )}
+      <div className="min-w-0 overflow-hidden rounded-md border bg-background">
+        <RefList key={list} label={label} from={from} chosen={ids} nameOf={(id) => names({ kind: 'who', text: id }).text} onChoose={onChoose} />
+      </div>
+    </div>
+  )
+}
+
 function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
   const id = useId()
   const { all, list, setPicked } = useListOf(String(of.literal))

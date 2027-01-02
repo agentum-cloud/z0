@@ -6,7 +6,7 @@
 import { Pencil, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Actors } from '../components/actor'
-import { Line } from '../components/rule'
+import { Line } from '../components/sentence'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'

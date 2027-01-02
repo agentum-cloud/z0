@@ -1,14 +1,14 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What is said of a line that holds something back until others have said yes: that it lets nobody in by itself, and who may ask for that yes and who may give it, which two
+// Of a line that waits until others have said yes: who may ask for that yes and who may give it, which two
 // other rules say. A line for somebody is made ready in the draft of those rules, and whoever presses for it reads it there, saves it and puts it in force: nothing here does.
-import { ArrowRight, Check, CircleAlert, Eye, FileClock } from 'lucide-react'
+import { ArrowRight, CircleAlert, Eye, FileClock } from 'lucide-react'
 import { Fragment, use, useMemo, useState } from 'react'
 import { Actors } from '../components/actor'
 import { useComing } from '../components/coming'
 import { Link } from '../components/link'
-import { rowId } from '../components/rule'
+import { rowId } from '../components/sentence'
 import { WhoPicker } from '../components/rule-value'
 import { Alert, AlertDescription } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
@@ -20,15 +20,15 @@ import { PersonContext, ruleDraftsBeside } from '../logic/drafts'
 import { FactsContext, oneOf, titleOf } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { SIGHT, beginBeside } from '../logic/questions'
-import { REQUEST, type Role, VOTE, blindIn, draftsInto, isInPerson, mayMake, namedIn, undoneIn, whatIs } from '../logic/rule-also'
+import { sightBeside } from '../logic/questions'
+import { REQUEST, type Role, VOTE, blindIn, draftsInto, mayMake, whatIs } from '../logic/rule-also'
 import { partsOfLine, waitsIn } from '../logic/rule-edit'
 import { RULES, editOfRule, readInForce } from '../logic/rule-read'
 import { anyOf, plain, rowsIn } from '../logic/words'
-import { Missing, Part, type PartProps, Small, doing, useNaming } from './rule-parts'
+import { Missing, type PartProps, Small, doing, useNaming } from './rule-parts'
 
 /** By what name a request calls these actions of a resource: `approve_invoice`. */
-const operationsOf = (page: ResourcePage, actions: readonly string[] | undefined): readonly string[] => [...page.operations.values()].filter(({ name }) => actions?.includes(name) === true).map(({ id }) => id)
+export const operationsOf = (page: ResourcePage, actions: readonly string[] | undefined): readonly string[] => [...page.operations.values()].filter(({ name }) => actions?.includes(name) === true).map(({ id }) => id)
 
 type May = 'owners' | 'others' | 'untold'
 /** Who may ask for a yes to these operations, and who may give one, by the rules in force, and the pages of those rules; undefined until they have been read. */
@@ -41,29 +41,6 @@ function useWhoMay(operations: readonly string[]) {
   return { asks: of(REQUEST), gives: of(VOTE), pages: { asks: pageOf(REQUEST), gives: pageOf(VOTE) } }
 }
 
-export function TheYes(props: PartProps) {
-  const { changes, table, i } = props
-  const { onAsk, page, names } = changes
-  const { acts } = partsOfLine(table, i)
-  const undone = undoneIn(table, i)
-  const does = acts?.names ?? []
-  return (
-    <Part title={t('line.does')}>
-      <p>{t('yes.what')}</p>
-      <Small>{t('yes.no-stops-nothing')}</Small>
-      {undone !== undefined && (
-        <Missing
-          says={t(`yes.undone-${undone.finds}`, { action: doing(undone.names) })}
-          makes={t('yes.do-too')}
-          icon={Check}
-          onPress={names === undefined ? undefined : () => { onAsk(beginBeside(String(rowsIn(table)[i]?.['key']), undone.names, namedIn(table, i), isInPerson(table, i))) }}
-        />
-      )}
-      <WhoElse {...props} does={does} operations={operationsOf(page, does)} />
-    </Part>
-  )
-}
-
 const Somebody = ({ label, value, onPick }: { label: string; value: string; onPick: (id: string) => void }) => (
   <fieldset className="flex min-w-0 flex-col gap-1">
     <legend className="pb-1">{label}</legend>
@@ -71,18 +48,17 @@ const Somebody = ({ label, value, onPick }: { label: string; value: string; onPi
   </fieldset>
 )
 
-type ElseProps = PartProps & { does: readonly string[]; operations: readonly string[] }
+type ElseProps = PartProps & { line: string; does: readonly string[]; operations: readonly string[] }
 /** Somebody else who may ask, and somebody else who may say yes: each a line in another rule, which is made ready there. */
-function WhoElse(props: ElseProps) {
+export function WhoElse(props: ElseProps) {
   const may = useWhoMay(props.operations)
-  const { changes: { yeses }, table, i } = props
-  const line = String(rowsIn(table)[i]?.['key'])
+  const { changes: { yeses }, line } = props
   const { asker, giver } = yeses.of(line)
   const ids = useMemo(() => [asker, giver].filter((id) => id !== '').map(who), [asker, giver])
   if (props.operations.length === 0) return null
   return (
     <div className="flex min-w-0 flex-col gap-3 pt-2">
-      <h4 className="font-medium">{t('yes.who-else')}</h4>
+      <h3 className="font-medium">{t('yes.who-else')}</h3>
       {may !== undefined && <p>{may.asks === 'owners' && may.gives === 'owners' ? t('yes.owners') : `${t(`yes.ask-${may.asks}`)} ${t(`yes.give-${may.gives}`)} ${t('yes.else')}`}</p>}
       <div className="grid min-w-0 gap-3 @lg:grid-cols-2">
         <Somebody label={t('yes.asker')} value={asker} onPick={(id) => { yeses.onPick(line, { asker: id, giver }) }} />
@@ -96,13 +72,12 @@ function WhoElse(props: ElseProps) {
 }
 
 /** The lines for those who were chosen, and the ways to the rules that they are in. The first press puts all of them in the drafts of both rules. */
-function Ready({ changes, table, i, does, operations, asker, giver }: ElseProps & { asker: string; giver: string }) {
+function Ready({ changes, table, i, line: key, does, operations, asker, giver }: ElseProps & { asker: string; giver: string }) {
   const hm = useHypermedia()
   const person = use(PersonContext)
   const facts = use(FactsContext)
-  const { resource, terms, names, actions, onAsk, onAway } = changes
+  const { resource, terms, names, actions, fields, onMore, onAway } = changes
   const { called } = useNaming(changes)
-  const key = String(rowsIn(table)[i]?.['key'])
   const [fault, setFault] = useState<string>()
   const [busy, setBusy] = useState(false)
   const one = terms.oneOf(resource)
@@ -141,7 +116,7 @@ function Ready({ changes, table, i, does, operations, asker, giver }: ElseProps 
         </div>
       ))}
       {rules.length > 0 && <Small>{t('yes.open-what')}</Small>}
-      {blind !== undefined && <Missing says={t(`yes.blind-${blind}`, what)} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { onAsk(beginBeside(key, SIGHT.filter((name) => actions.includes(name)), [giver])) }} />}
+      {blind !== undefined && <Missing says={t(`yes.blind-${blind}`, what)} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { const made = sightBeside(table, i, actions, fields, giver); onMore(made.table, made.key, key) }} />}
       {fault !== undefined && <p role="alert" className="text-destructive">{fault}</p>}
     </>
   )

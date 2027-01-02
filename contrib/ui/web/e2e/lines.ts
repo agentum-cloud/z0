@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the browser tests of the lines of a rule share (lines.spec.ts, questions.spec.ts): a rule that is put in force by the API, the people of the shop, and the ways about its page.
+// What the browser tests of the lines of a rule share (lines.spec.ts, questions.spec.ts): a rule that is put in force by the API, the people of the shop, and the ways about its table.
 import type { Browser, Page } from '@playwright/test'
 import { type Who, go, main } from './choose'
 import { call, expect } from './page'
@@ -41,12 +41,18 @@ export async function as(browser: Browser, who: Who): Promise<Page> {
   return page
 }
 
-export const lines = (page: Page) => main(page).getByRole('navigation', { name: 'The lines' })
+export const lines = (page: Page) => main(page).getByRole('table', { name: 'The lines' })
+/** The line in the table, as its cells say it. */
+export const said = (page: Page, name: string) => lines(page).locator('tr', { has: page.locator('[data-line]').filter({ hasText: new RegExp(`^${name.replace(/[()]/g, '\\$&')}`) }) })
 export const box = (page: Page) => page.getByRole('dialog', { name: /^When “/ })
+/** The line that is open, by its name; and the one that is open, whatever it is called by now. */
 export const line = (page: Page, name: string) => main(page).getByRole('region', { name, exact: true })
+export const opened = (page: Page) => main(page).locator('[data-chosen]')
 export async function choose(page: Page, name: string) {
-  await lines(page).getByRole('link', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}`) }).first().press('Enter')
-  await expect(line(page, name)).toBeFocused()
+  const button = said(page, name).locator('[data-line]')
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.press('Enter')
+  await expect(button).toHaveAttribute('aria-expanded', 'true')
+  await expect(line(page, name)).toBeVisible()
   return line(page, name)
 }
 /** Presses a button that is on or off, with the keyboard, and waits until it is. */
@@ -70,30 +76,36 @@ export const look = async (page: Page, name: string) => {
   if (folder !== undefined && page.context().browser()?.browserType().name() === 'chromium') await page.screenshot({ path: `${folder}/${name}-${String(page.viewportSize()?.width)}.png` })
 }
 
-/** The questions of which a line is made, and what it says so far. */
-export const dialog = (page: Page) => page.getByRole('dialog', { name: 'Add a line' })
-export const soFar = (page: Page) => dialog(page).getByRole('region', { name: 'What it says so far' })
-export async function answer(page: Page, question: string, name: string) {
-  const radio = dialog(page).getByRole('radiogroup', { name: question }).getByRole('radio', { name, exact: true })
-  await radio.focus()
-  await page.keyboard.press('Space')
-  await expect(radio).toBeChecked()
-}
-export async function press(page: Page, name: string, on = true) {
-  const button = dialog(page).getByRole('button', { name, exact: true })
-  await button.press('Enter')
-  await expect(button).toHaveAttribute('aria-pressed', String(on))
-}
+/** Adds a line, which stands open in the table then. */
 export async function addALine(page: Page) {
   await main(page).getByRole('button', { name: 'Add a line' }).press('Enter')
-  await expect(dialog(page).getByRole('radio', { name: 'Somebody, by name' })).toBeInViewport()
+  await expect(opened(page)).toBeFocused()
+  return opened(page)
 }
-/** Gives the line its name and puts it in the rule. */
-export async function putIn(page: Page, name: string) {
-  await dialog(page).getByRole('textbox', { name: 'What this line is called' }).fill(name)
-  await dialog(page).getByRole('button', { name: /^Put (it|the \d lines) in the rule$/ }).press('Enter')
-  await expect(dialog(page)).toHaveCount(0)
-  await expect(line(page, name)).toBeFocused()
+/** Presses a button of the line that is open. */
+export const press = async (page: Page, name: string | RegExp) => { await opened(page).getByRole('button', { name, exact: true }).press('Enter') }
+/** Ticks somebody in the list that is open in the line, by their name. */
+export async function pick(page: Page, name: string) {
+  const list = opened(page).locator('[data-who-list]')
+  const option = list.getByRole('option', { name, exact: true })
+  await expect(option).toBeVisible()
+  await list.locator('[data-slot="command-input"]').fill(name)
+  await expect(list.getByRole('listbox')).toHaveAttribute('aria-busy', 'false')
+  await expect(option).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect(lines(page).locator('tr', { has: page.locator('[aria-expanded="true"]') }).locator('[data-cell="who"]')).toContainText(name)
+}
+/** Puts a card in the cell of when, and types its number. */
+export async function amount(page: Page, name: string, number: string) {
+  await press(page, name)
+  const typed = opened(page).getByRole('group', { name, exact: true }).getByRole('textbox', { name: 'The value' })
+  await expect(typed).toBeFocused()
+  await page.keyboard.type(number)
+}
+/** Gives the line that is open its name. */
+export async function nameIt(page: Page, name: string) {
+  await opened(page).getByRole('textbox', { name: 'What this line is called' }).fill(name)
+  await expect(line(page, name)).toBeVisible()
   return line(page, name)
 }
 export const edit = async (page: Page, rule: string) => {

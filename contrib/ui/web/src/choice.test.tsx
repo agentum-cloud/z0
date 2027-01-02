@@ -240,7 +240,7 @@ describe('the choice of a rule', () => {
     ])
     // The name comes from the stored choice. The words are of the saved lines.
     await waitFor(() => { expect(main()).toContain('“Everybody reads, owners write”, one of the ready-made rules') })
-    expect(main()).toMatch(/a person or an AI asks to read an invoice/i)
+    expect(main()).toContain('EverybodyAlso through an AIMay they?AllowedWhatOpenListWhenAlways')
     expect(main()).not.toContain('that they made')
   })
 
@@ -263,7 +263,7 @@ describe('the choice of a rule', () => {
     fireEvent.click(await radio(/^Everybody reads, owners write/))
     next()
     await screen.findByRole('heading', { level: 1, name: 'Invoices, version 1' })
-    await waitFor(() => { expect(main()).toMatch(/a person or an AI asks to read an invoice/i) })
+    await waitFor(() => { expect(main()).toContain('EverybodyAlso through an AIMay they?AllowedWhatOpenListWhenAlways') })
     expect(main()).not.toContain('one of the ready-made rules')
   })
 

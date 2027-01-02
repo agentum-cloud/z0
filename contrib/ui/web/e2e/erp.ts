@@ -156,7 +156,7 @@ export const SCREENS: readonly Screen[] = [
     show: async (page) => {
       const { rulePath } = await newVersion(page, RULE, NOBODY, 'The auditors read the products')
       await open(page, 'owner', rulePath)
-      await expect(page.getByRole('heading', { name: 'Allowed when' })).toBeVisible()
+      await expect(page.getByRole('table', { name: 'The lines' })).toBeVisible()
     },
   },
   {

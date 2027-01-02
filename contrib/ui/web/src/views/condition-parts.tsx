@@ -7,7 +7,7 @@ import { Check, CircleHelp, Copy, FolderPlus, Lock, Minus, Pencil, Plus, Search,
 import { type ReactNode, createContext, use, useId, useState } from 'react'
 import { useNamed } from '../components/actor'
 import { OpenCondition } from '../components/condition'
-import { Line } from '../components/rule'
+import { Line } from '../components/sentence'
 import { ChangingContext } from '../components/rule-value'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -16,11 +16,12 @@ import { NativeSelect, NativeSelectOption } from '../components/ui/native-select
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { ResourcePage } from '../logic/catalogue'
-import { type Name, calledName, emptiesIn, neverIn, openedOf, saidName, sectionsOf } from '../logic/condition'
+import { type Name, calledName, neverIn, openedOf, sectionsOf } from '../logic/condition'
 import type { So } from '../logic/is-it-so'
 import { BLANK, type Together, copyCondition, groupIn, insertAt, isBlank, isUnsaid, literalAt, mayNest, putAt, regroupAt, takeAt, wrapAt } from '../logic/rule-edit'
 import { type Place, actionWords, joined, plain, sentence } from '../logic/words'
-import { NeverSo, isOfChange } from './rule-line'
+import { Empties } from './rule-parts'
+import { NeverSo, isOfChange } from './rule-when'
 
 /** What every piece of the box reads. */
 export interface Whole {
@@ -85,17 +86,8 @@ function Buttons({ at, said, children }: { at: string; said: string; children?: 
   )
 }
 
-/** What is said of a value that may be empty, where a comparison reads one. A line that refuses counts what it cannot tell; one that allows does not, and neither does a group that says none. */
-function Empties({ node, isInNone }: { node: unknown; isInNone: boolean }) {
-  const { names, place, effect } = useWhole()
-  const empty = effect === undefined ? [] : emptiesIn(node, names)
-  if (empty.length === 0) return null
-  const said = plain(joined(empty.map((name) => [saidName(place, name)]), 'or'))
-  return <p className="text-xs text-muted-foreground">{t(effect === 'deny' ? 'box.empty-deny' : isInNone ? 'box.empty-none' : 'box.empty', { name: said })}</p>
-}
-
 function Condition({ at, node, isInNone }: { at: string; node: unknown; isInNone: boolean }) {
-  const { table, i, place, names, open, so, mayRead, operations, actions, turn, onOpen, onTable } = useWhole()
+  const { table, i, place, names, effect, open, so, mayRead, operations, actions, turn, onOpen, onTable } = useWhole()
   const called = useNamed()
   const changing = use(ChangingContext)
   const isOpen = open === at
@@ -131,7 +123,7 @@ function Condition({ at, node, isInNone }: { at: string; node: unknown; isInNone
       {isOpen && mayOpen && <OpenCondition key={turn} node={node} names={names} place={place} mayRead={mayRead} isOfChange={isOfChange(table, i, actions)} onChange={(next, isTyped) => { onTable(putAt(table, at, next), undefined, isTyped === true ? at : undefined) }} />}
       {!isInNone && <NeverSo never={neverIn(node, table, i, actions, operations)} place={place} onBefore={(before) => { onTable(putAt(table, at, before)) }} />}
       {!mayOpen && <p className="text-xs text-muted-foreground">{t('box.closed')}</p>}
-      <Empties node={node} isInNone={isInNone} />
+      <Empties node={node} names={names} place={place} effect={effect} isInNone={isInNone} />
       {so !== undefined && (
         <div className="min-h-6">{/* (its place is kept while it is asked anew) */}
           <IsSo at={at} />

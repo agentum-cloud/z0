@@ -7,8 +7,8 @@
 import { t } from '../i18n'
 import { type FieldProblem, canonicalJson, parseJson } from '../sdk'
 import { numberText } from './fields'
-import { type Held, decimalOf, faultOf, read, slotOf, valuesOf } from './form'
-import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isObject, isWaiting, rowsIn, shape } from './words'
+import { type Held, decimalOf, faultOf, read, slotOf, valuesOf as heldIn } from './form'
+import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isNeutral, isObject, isWaiting, rowsIn, shape } from './words'
 
 const stepsOf = (at: string): readonly string[] => at.split('/').slice(1).map((step) => step.replaceAll('~1', '/').replaceAll('~0', '~'))
 
@@ -69,7 +69,7 @@ export function heldOf(spot: Spot, literal: unknown): string {
   if (spot.is === 'seconds') return String(Number(literal) * SPAN.s)
   if (typeof literal === 'string' && spot.is !== 'date' && spot.is !== 'time') return literal
   if (typeof literal !== 'string') return JSON.stringify(literal)
-  const held: Held | undefined = valuesOf([{ ...slotFor(spot), begins: literal }])['value']
+  const held: Held | undefined = heldIn([{ ...slotFor(spot), begins: literal }])['value']
   return typeof held === 'string' ? held : ''
 }
 
@@ -146,6 +146,20 @@ export function stillSaid(name: string, spots: readonly Spot[], before: unknown,
   return undefined
 }
 
+export interface Said {
+  readonly field: string
+  readonly op: string
+  readonly values: readonly unknown[]
+}
+/** A comparison with values that are written out: what it compares, whatever the time it speaks of, and with which. */
+export function valuesOf(node: unknown): Said | undefined {
+  const atom = shape(node)
+  if (atom === undefined || !('slot' in atom)) return undefined
+  const { slot, name, op, right } = atom
+  const values: readonly unknown[] = Array.isArray(right) ? (right as unknown[]) : [right]
+  return values.some((one) => isObject(one)) ? undefined : { field: ['', '$old', '$new'].includes(slot) ? name : `${slot}.${name}`, op: op === 'eq' ? 'in' : op === 'ne' ? 'not_in' : op, values }
+}
+
 // ---- The conditions of a line
 
 /** What stands together in a condition: all of it, any of it, or none, which the grammar writes as a `not` over an `any`. */
@@ -170,6 +184,7 @@ export function regroupAt(table: unknown, at: string, how: Together): unknown {
   const group = groupIn(literalAt(table, at))
   return group === undefined || group.how === how ? table : putAt(table, at, grouped(how, group.of))
 }
+const FIELDS = 'fields'
 /** A condition that is not written yet. */
 export const BLANK = {}
 export const isBlank = (node: unknown): boolean => isObject(node) && Object.keys(node).length === 0
@@ -254,6 +269,15 @@ function withoutUnread(table: unknown, before: unknown): unknown {
   const at = inputs.findIndex(([name]) => !reads.has(name) && !inputsIn(before).has(name))
   return at < 0 ? table : withoutUnread(inputs.length === 1 ? putAt(table, '/inputs', undefined) : takeAt(table, `/inputs/${String(at)}`), before)
 }
+/** The table without what was counted for these conditions alone, which no longer stand in it. */
+export function withoutLeft(table: unknown, gone: readonly unknown[], before: unknown): unknown {
+  const reads = new Set(inputsOf(inputsIn(table), rowsIn(table)))
+  const left = inputsOf(inputsIn(before), gone).filter((name) => !reads.has(name))
+  return left.reduce((next, name) => {
+    const at = listAt(next, '/inputs').findIndex((one) => isObject(one) && one['name'] === name)
+    return at < 0 ? next : listAt(next, '/inputs').length === 1 && literalAt(before, '/inputs') === undefined ? putAt(next, '/inputs', undefined) : takeAt(next, `/inputs/${String(at)}`)
+  }, table)
+}
 /** The table as its box leaves it, `before` being the one it began with: what stood there is there again where nothing came to it but what nobody has written, and a condition that stands alone has no group around it that was not there. */
 export function settled(table: unknown, before: unknown, i: number): unknown {
   const at = `${rowAt(i)}/when`
@@ -281,11 +305,12 @@ export function saysWho(table: unknown, i: number): boolean {
 /** Whether a line refuses until others have said yes. */
 export const waitsIn = (table: unknown, i: number): boolean => literalAt(table, `${rowAt(i)}/then/effect`) === 'deny' && isWaiting(inputsIn(table), literalAt(table, `${rowAt(i)}/when`))
 const partsIn = (node: unknown): readonly unknown[] => { const group = groupIn(node); return group?.how === 'all' ? group.of.flatMap(partsIn) : [node] }
+/** Whether a condition of a line that waits says nothing but whose yes it waits for. */
+export const isYes = (table: unknown, node: unknown): boolean => piecesIn(node, '').every((one) => groupIn(one.node) !== undefined || isWaiting(inputsIn(table), one.node))
 /** The conditions of a line, and of one that waits for the yes of others what else it says: a piece that says both stays. */
 export const ofLine = (table: unknown, i: number): readonly unknown[] => {
   const all = partsOfLine(table, i).conditions.flatMap((at) => partsIn(literalAt(table, at)))
-  const isYes = (node: unknown) => piecesIn(node, '').every((one) => groupIn(one.node) !== undefined || isWaiting(inputsIn(table), one.node))
-  return waitsIn(table, i) ? all.filter((node) => !isYes(node)) : all
+  return waitsIn(table, i) ? all.filter((node) => !isYes(table, node)) : all
 }
 
 // ---- The line itself
@@ -301,20 +326,22 @@ export function withActions(table: unknown, i: number, names: readonly string[] 
 
 /**
  * The table with a line that allows, or that refuses. A refusal has no list of fields, and lets no visitor in. `earlier` are the tables there were, the last first: a line that
- * refuses since one of them, and is otherwise as it was, allows again just what it allowed there.
+ * refused since one of them, and is otherwise as it was, allows again just what it allowed there; and one that is another by now gives no more fields than it gave, and no visitor anything.
  */
 export function withEffect(table: unknown, i: number, effect: 'allow' | 'deny', earlier: readonly unknown[] = []): unknown {
   const turned = putAt(table, `${rowAt(i)}/then/effect`, effect)
-  if (effect === 'deny') return putAt(putAt(turned, `${rowAt(i)}/then/fields`, undefined), `${rowAt(i)}/anonymous`, undefined)
+  if (effect === 'deny') return putAt(putAt(turned, `${rowAt(i)}/then/${FIELDS}`, undefined), `${rowAt(i)}/anonymous`, undefined)
   const row = literalAt(table, rowAt(i))
-  for (const before of earlier) {
-    const k = rowsIn(before).findIndex((one) => isObject(row) && one['key'] === row['key'])
-    if (k >= 0 && literalAt(before, `${rowAt(k)}/then/effect`) === 'allow' && sameTable(literalAt(withEffect(before, k, 'deny'), rowAt(k)), row)) return putAt(table, rowAt(i), again(literalAt(before, rowAt(k))))
-  }
-  return turned
+  if (!isObject(row) || literalAt(table, `${rowAt(i)}/then/effect`) === 'allow') return turned
+  // (its name follows what it says, and is of no matter)
+  const bare = (of: unknown, k: number) => literalAt(putAt(withEffect(of, k, 'deny'), `${rowAt(k)}/title`, undefined), rowAt(k))
+  const was = earlier.flatMap((before) => { const k = rowsIn(before).findIndex((one) => one['key'] === row['key']); return k >= 0 && literalAt(before, `${rowAt(k)}/then/effect`) === 'allow' ? [{ before, k }] : [] })
+  const same = was.find(({ before, k }) => sameTable(bare(before, k), bare(table, i)))
+  const [last] = was
+  if (same !== undefined) return putAt(table, rowAt(i), { ...(again(literalAt(same.before, rowAt(same.k))) as object), ...(row['title'] === undefined ? {} : { title: row['title'] }) })
+  return last === undefined ? turned : putAt(turned, `${rowAt(i)}/then/${FIELDS}`, again(literalAt(last.before, `${rowAt(last.k)}/then/${FIELDS}`) ?? null) ?? undefined)
 }
 
-const FIELDS = 'fields'
 /** The table with the fields that a line gives; undefined is every field. The first list of a table needs the output that says there may be one. */
 export function withFields(table: unknown, i: number, names: readonly string[] | undefined): unknown {
   const next = putAt(table, `${rowAt(i)}/then/${FIELDS}`, names)
@@ -349,17 +376,18 @@ export function withInput(table: unknown, value: unknown, [first = 'value', ...m
 }
 
 /** What of a condition is still to be said: who asks, which records, or something else of it; undefined for one that is whole. */
-export const openIn = (node: unknown): 'who' | 'which' | 'rest' | undefined => (!isUnsaid(node) ? undefined : isBlank(node) ? 'which' : isObject(node) && node['field'] === '$actor.id' ? 'who' : 'rest')
-/** A line of which something is still to be said: who it is for, what they do, with which records. */
+const openIn = (node: unknown): 'who' | 'which' | 'rest' | undefined => (!isUnsaid(node) ? undefined : isBlank(node) ? 'which' : isObject(node) && node['field'] === '$actor.id' ? 'who' : 'rest')
+/** A line of which something is still to be said: who it is for, what they do, with which records, and of a new one that refuses its name, which whoever is refused reads. */
 export interface Unfinished {
   readonly key: string
-  readonly needs: readonly ('who' | 'does' | 'which' | 'rest')[]
+  readonly needs: readonly ('who' | 'does' | 'which' | 'rest' | 'name')[]
 }
+const isNameless = ({ key, title = '', then }: Readonly<Record<string, unknown>>): boolean => isNeutral(String(key)) && title === '' && isObject(then) && then['effect'] === 'deny'
 export const unfinishedIn = (table: unknown): readonly Unfinished[] =>
   rowsIn(table).flatMap((row, i) => {
     const { acts, conditions } = partsOfLine(table, i)
     const open = new Set(conditions.map((at) => openIn(literalAt(table, at))))
-    const needs = (['who', 'does', 'which', 'rest'] as const).filter((one) => (one === 'does' ? acts?.names.length === 0 : open.has(one)))
+    const needs = (['who', 'does', 'which', 'rest', 'name'] as const).filter((one) => (one === 'does' ? acts?.names.length === 0 : one === 'name' ? isNameless(row) : open.has(one)))
     return needs.length === 0 ? [] : [{ key: String(row['key']), needs }]
   })
 export const stillToSay = ({ needs }: Unfinished): string => needs.map((one) => t(`line.needs-${one}`)).join(' ')

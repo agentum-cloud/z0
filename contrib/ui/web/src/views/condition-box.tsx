@@ -23,7 +23,7 @@ import { type Terms, actionWords, joined, placeIn, placesOf, plain, tableWords }
 import { type Control, type PermissionAnswer, type WriteMethod, canonicalJson } from '../sdk'
 import { Adds, IsSo, Names, Pieces, type Whole, WholeContext } from './condition-parts'
 import { CountBox } from './count-box'
-import { Everybody } from './rule-line'
+import { Everybody } from './rule-who'
 import { ThreeColumns, Under, Verdict } from './three-columns'
 import { NoAnswer, type Side, WhatIsTried, makeUp, useAsked, useTried } from './trial'
 

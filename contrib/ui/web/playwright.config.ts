@@ -58,7 +58,7 @@ export default defineConfig({
     // The lines of a rule and their conditions, changed on its page: TestALineIsChangedInABrowser of contrib/ui.
     { name: 'lines', testMatch: /\/lines\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'lines-webkit', testMatch: /\/lines\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
-    // A line made from questions, and the yes of somebody else, asked for and given: the same test, in a shop of its own.
+    // A new line made in its cells, and the yes of somebody else, asked for and given: the same test, in a shop of its own.
     { name: 'questions', testMatch: /\/questions\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'questions-webkit', testMatch: /\/questions\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     // What a rule counts and adds up: the same test, in a shop of its own.

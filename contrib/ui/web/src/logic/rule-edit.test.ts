@@ -313,13 +313,15 @@ describe('a line', () => {
     expect(literalAt(withEffect(denies, 0, 'allow'), '/rows/0/then')).toEqual({ effect: 'allow' })
   })
 
-  it('allows again just what it allowed before it refused, until something else of it is changed', () => {
+  it('allows again just what it allowed before it refused, and never a field more', () => {
     const [first, some] = [of, withFields(of, 0, ['amount'])]
     const denies = withEffect(some, 0, 'deny')
     expect(literalAt(withEffect(denies, 0, 'allow', [some, first]), '/rows/0')).toEqual(literalAt(some, '/rows/0'))
     expect(literalAt(withEffect(withEffect(first, 0, 'deny'), 0, 'allow', [first, some]), '/rows/0')).toEqual(literalAt(first, '/rows/0')) // (the last there was)
     const other = putAt(denies, '/rows/0/title', 'B')
-    expect(literalAt(withEffect(other, 0, 'allow', [some, first]), '/rows/0')).toEqual({ ...(literalAt(other, '/rows/0') as Json), then: { effect: 'allow' } })
+    expect(literalAt(withEffect(other, 0, 'allow', [some, first]), '/rows/0')).toEqual({ ...(literalAt(some, '/rows/0') as Json), title: 'B' }) // (its name follows what it says)
+    // one that says another thing by now gives no field more than it did
+    expect(literalAt(withEffect(putAt(denies, '/rows/0/when', { field: 'amount', gt: 7 }), 0, 'allow', [some, first]), '/rows/0/then')).toEqual({ effect: 'allow', fields: ['amount'] })
     expect(literalAt(withEffect(takeAt(denies, '/rows/1'), 0, 'allow', [putAt(some, '/rows/0/key', 'z')]), '/rows/0/then')).toEqual({ effect: 'allow' })
   })
 

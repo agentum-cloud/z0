@@ -154,8 +154,8 @@ export interface RuleDraft {
   readonly count?: string
   /** Whom somebody chose, by the line that waits for a yes: who may ask for it too, and who may give it. */
   readonly yeses?: string
-  /** The answers of which a line is to be made, while they are open. */
-  readonly asked?: string
+  /** What is known of the lines that were made here and not saved yet, by their keys. */
+  readonly fresh?: string
   /** Lines were put in it on the page of another rule, and nobody has seen them yet: alone, or beside what was changed there before. */
   readonly made?: 'new' | 'beside'
   /** The key of the first of them, which the way to the rule leads to. */
@@ -186,7 +186,7 @@ export function ruleDraftOf(person: string, rule: string): RuleDraft | undefined
   const typing = 'typing' in kept && typeof kept.typing === 'object' && kept.typing !== null ? { at: textIn(kept.typing, 'at'), held: textIn(kept.typing, 'held') } : undefined
   const box = 'box' in kept && typeof kept.box === 'object' && kept.box !== null ? { line: textIn(kept.box, 'line'), at: textIn(kept.box, 'at'), table: textIn(kept.box, 'table'), ...(textIn(kept.box, 'count') === '' ? {} : { count: textIn(kept.box, 'count') }) } : undefined
   const sent = 'sent' in kept ? sentIn(kept.sent) : undefined
-  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(textIn(kept, 'asked') === '' ? {} : { asked: textIn(kept, 'asked') }), ...(textIn(kept, 'count') === '' ? {} : { count: textIn(kept, 'count') }), ...(textIn(kept, 'yeses') === '' ? {} : { yeses: textIn(kept, 'yeses') }), ...(textIn(kept, 'made') === '' ? {} : { made: textIn(kept, 'made') === 'new' ? ('new' as const) : ('beside' as const) }), ...(textIn(kept, 'line') === '' ? {} : { line: textIn(kept, 'line') }), ...(textIn(kept, 'ready') === '' ? {} : { ready: textIn(kept, 'ready') }), ...(textIn(kept, 'name') === '' ? {} : { name: textIn(kept, 'name') }), ...(sent === undefined ? {} : { sent }) }
+  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(textIn(kept, 'fresh') === '' ? {} : { fresh: textIn(kept, 'fresh') }), ...(textIn(kept, 'count') === '' ? {} : { count: textIn(kept, 'count') }), ...(textIn(kept, 'yeses') === '' ? {} : { yeses: textIn(kept, 'yeses') }), ...(textIn(kept, 'made') === '' ? {} : { made: textIn(kept, 'made') === 'new' ? ('new' as const) : ('beside' as const) }), ...(textIn(kept, 'line') === '' ? {} : { line: textIn(kept, 'line') }), ...(textIn(kept, 'ready') === '' ? {} : { ready: textIn(kept, 'ready') }), ...(textIn(kept, 'name') === '' ? {} : { name: textIn(kept, 'name') }), ...(sent === undefined ? {} : { sent }) }
 }
 
 /** The rules that this person has changed in this tab and not saved, but this one, by what they are called. */

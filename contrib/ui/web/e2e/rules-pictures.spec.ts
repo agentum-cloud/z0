@@ -24,7 +24,7 @@ const asked = async (page: Page) => {
 async function ruleOf(page: Page, resource: string): Promise<void> {
   const { items } = await call(page, 'owner', 'GET', `/decisions?resource=${resource}`)
   await open(page, 'owner', `/decisions/${String((items as readonly { id: string }[])[0]?.id)}`)
-  await expect(page.getByRole('heading', { name: 'Allowed when' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'The lines' })).toBeVisible()
 }
 
 /** Something in the lists: contracts, bills and leads of a company that has been at work, made once whatever browser comes first. */
@@ -124,7 +124,7 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
   },
   rule: async (page) => {
     await open(page, 'owner', (await smallDiscounts(page)).rulePath)
-    await expect(page.getByRole('heading', { name: 'Allowed when' })).toBeVisible()
+    await expect(page.getByRole('table', { name: 'The lines' })).toBeVisible()
   },
   'rule-version': async (page) => {
     await open(page, 'owner', (await smallDiscounts(page)).path)

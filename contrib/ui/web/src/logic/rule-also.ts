@@ -4,37 +4,23 @@
 // What a line of a rule needs beside it: whoever may take a step has to see the record; a line that waits for the yes of others lets nobody in by itself; and a yes is asked for
 // and given by the rules of two other resources.
 //
-// What this finds is read from the conditions as they are written, and where one is not read the page says that it does not know. No line is made from what is read here: a line
-// comes from the answers to the questions (questions.ts), and those of the two other rules from whom the owner names.
+// What this finds is read from the conditions as they are written, and where one is not read the page says that it does not know. What a line that is made beside another takes of
+// it is said in questions.ts, and the lines of the two other rules come from whom the owner names.
 import type { Hypermedia } from '../sdk'
 import { canonicalJson, parseJson } from '../sdk'
 import { type RuleDraft, keepRuleDrafts, ruleDraftOf } from './drafts'
 import { type Facts, titleOfRule } from './facts'
 import { member, spaced, textOf } from './fields'
 import { writersOf } from './people'
-import { ACTION, addLine, changedLines, groupIn, insertAt, isBlank, isUnsaid, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, waitsIn, withInput } from './rule-edit'
-import { type Answers, type Asked, SIGHT, linesOf } from './questions'
+import { ACTION, type Said, addLine, changedLines, groupIn, insertAt, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, valuesOf, waitsIn, withInput } from './rule-edit'
+import { ALSO_AI, IN_PERSON, MADE, NOT_MADE, NOT_WROTE } from './cells'
+import { SIGHT } from './questions'
 import { editOfRule, mayEdit, pathOfRule, readRule } from './rule-read'
 import { inputsIn, isObject, joined, plain, rowsIn, shape } from './words'
 
-const ME = { ref: '$actor.id' }
-const MINE = { field: 'created_by', eq: ME }
-/** What a line that lets somebody take a step says of their own records, in the words of the questions. */
-const OF_OWN = [{ not: { field: '$request.writers', intersects: { set: [ME, { ref: '$actor.via' }] } } }, { field: 'created_by', ne: ME }, MINE]
+/** What a line that lets somebody take a step says of their own records, in the words of its cells. */
+const OF_OWN = [NOT_WROTE, NOT_MADE, MADE]
 
-interface Said {
-  readonly field: string
-  readonly op: string
-  readonly values: readonly unknown[]
-}
-/** A comparison with values that are written out: what it compares, whatever the time it speaks of, and with which. */
-export function valuesOf(node: unknown): Said | undefined {
-  const atom = shape(node)
-  if (atom === undefined || !('slot' in atom)) return undefined
-  const { slot, name, op, right } = atom
-  const values: readonly unknown[] = Array.isArray(right) ? (right as unknown[]) : [right]
-  return values.some((one) => isObject(one)) ? undefined : { field: ['', '$old', '$new'].includes(slot) ? name : `${slot}.${name}`, op: op === 'eq' ? 'in' : op === 'ne' ? 'not_in' : op, values }
-}
 const numberOf = (value: unknown): number => (typeof value === 'string' ? Number.NaN : Number(JSON.stringify(value)))
 const DOWN: ReadonlySet<string> = new Set(['lt', 'lte'])
 const UP: ReadonlySet<string> = new Set(['gt', 'gte'])
@@ -49,6 +35,8 @@ function holds({ op, values }: Said, value: unknown): boolean {
 }
 /** (who is no person, and who has not signed in, is none of whom a page speaks) */
 const ANYBODY: readonly Said[] = [{ field: '$request.kind', op: 'in', values: ['person'] }, { field: '$actor.present', op: 'in', values: [true] }]
+/** A flow is no person, and a line for people alone lets it do nothing. */
+const A_FLOW: readonly Said[] = [{ field: '$request.kind', op: 'in', values: ['service'] }, { field: '$actor.present', op: 'in', values: [true] }]
 /** Whether a condition of another line holds wherever those of this one do, as far as they say it. `taken`: what is taken for granted of whoever asks. */
 function follows(node: unknown, from: readonly unknown[], taken = ANYBODY): boolean {
   if (from.some((one) => sameTable(one, node))) return true
@@ -88,20 +76,20 @@ function asksOf(table: unknown, k: number, action: string): readonly unknown[] |
 /** That a line is missing beside another, as far as this page can tell: it finds `none`, or there are lines of which it does not know it. */
 export type Finds = 'none' | 'unsure'
 /** Whether a line lets whoever these conditions speak of do this, wherever they hold; undefined where one does. */
-function findsIn(table: unknown, from: readonly unknown[], action: string, but: readonly unknown[] = []): Finds | undefined {
+function findsIn(table: unknown, from: readonly unknown[], action: string, but: readonly unknown[] = [], taken = ANYBODY): Finds | undefined {
   const all = rowsIn(table).map((_, k) => {
     const asks = asksOf(table, k, action)
-    return asks === 'unsure' ? [{}] : asks?.filter((node) => !follows(node, from) && !but.some((one) => sameTable(one, node)))
+    return asks === 'unsure' ? [{}] : asks?.filter((node) => !follows(node, from, taken) && !but.some((one) => sameTable(one, node)))
   })
   if (all.some((open) => open?.length === 0)) return undefined
   return all.every((open) => open?.every(isRead) !== false) ? 'none' : 'unsure'
 }
 
-/** Whether a line lets somebody do something with a record that they have to see first, and no line is found that lets them see it. */
-export function unseenIn(table: unknown, i: number, actions: readonly string[]): Finds | undefined {
+/** Whether a line lets somebody, or a flow, do something with a record that they have to see first, and no line is found that lets them see it. */
+export function unseenIn(table: unknown, i: number, actions: readonly string[], isFlow = false): Finds | undefined {
   const { acts } = partsOfLine(table, i)
   if (!actions.includes('get') || acts === undefined || literalAt(table, `${rowAt(i)}/then/effect`) !== 'allow' || literalAt(table, `${rowAt(i)}/anonymous`) === true) return undefined
-  return acts.names.every((name) => [...SIGHT, 'create'].includes(name)) ? undefined : findsIn(table, ofLine(table, i), 'get')
+  return acts.names.every((name) => [...SIGHT, 'create'].includes(name)) ? undefined : findsIn(table, ofLine(table, i), 'get', [], isFlow ? A_FLOW : ANYBODY)
 }
 /** The same of somebody who is to say yes to what the `i`th line holds back. */
 export const blindIn = (table: unknown, i: number, id: string, actions: readonly string[]): Finds | undefined =>
@@ -114,17 +102,14 @@ export function undoneIn(table: unknown, i: number): { readonly names: readonly 
   return all.length === 0 ? undefined : { names: all.map(({ name }) => name), finds: all.every(({ finds }) => finds === 'none') ? 'none' : 'unsure' }
 }
 /** Whom a line names by their ids, in a condition that says nothing else. */
-export const namedIn = (table: unknown, i: number): readonly string[] => ofLine(table, i).map(valuesOf).find((one) => one?.field === '$actor.id' && one.op === 'in')?.values.map(String) ?? []
-
-/** Whether a line says that it is of whoever comes in person, and not through an AI or a program. */
-export const isInPerson = (table: unknown, i: number): boolean => ofLine(table, i).some((node) => { const is = valuesOf(node); return is?.field === '$request.kind' && is.op === 'in' && is.values.length === 1 && is.values[0] === 'person' })
+const namedIn = (table: unknown, i: number): readonly string[] => ofLine(table, i).map(valuesOf).find((one) => one?.field === '$actor.id' && one.op === 'in')?.values.map(String) ?? []
 
 // ---- The lines that were made with another
 
 /** A condition whatever time it speaks of: the line that opens a record compares it as it is, and that of a step as it was or will be. */
 const timeless = (node: unknown): string => canonicalJson(parseJson(JSON.stringify(node).replaceAll(/"\$(?:old|new)\./g, '"')))
 /** How they come, and that it is not of their own: a line that is made with another may say so and the other not. */
-const ASIDE = new Set([...[{ field: '$request.kind', eq: 'person' }, { field: '$request.kind', in: ['person', 'agent'] }], ...OF_OWN.slice(0, 2)].map(timeless))
+const ASIDE = new Set([IN_PERSON, ALSO_AI, NOT_WROTE, NOT_MADE].map(timeless))
 const isSight = (table: unknown, k: number): boolean => partsOfLine(table, k).acts?.names.every((name) => SIGHT.includes(name)) === true
 const isAllowing = (table: unknown, k: number): boolean => literalAt(table, `${rowAt(k)}/then/effect`) === 'allow'
 /** Whether the `k`th line says of whom and of which records nothing that the `i`th does not say too, and names somebody: what the one lets them do, the other is about. */
@@ -168,46 +153,6 @@ export function leftBehind(table: unknown, i: number, earlier: readonly unknown[
     }
   }
   return undefined
-}
-
-/** Where the amount begins that a condition is of, and whether what has none is of it too; undefined for any other condition. */
-function aboveIn(node: unknown): { readonly field: string; readonly n: unknown; readonly none: boolean } | undefined {
-  const group = groupIn(node)
-  const [nothing, is] = group?.how === 'any' && group.of.length === 2 ? group.of.map(valuesOf) : [undefined, valuesOf(node)]
-  if (is?.op !== 'gt' || is.field.startsWith('$') || !isKnown(is) || (group !== undefined && (nothing?.field !== is.field || nothing.op !== 'in' || nothing.values[0] !== null))) return undefined
-  return { field: is.field, n: is.values[0], none: group !== undefined }
-}
-/** The answer "only where a yes is needed" beside a line that waits: the one amount of it, where nothing else of it says of which records it is. */
-export function limitOf(table: unknown, i: number, answers: Answers, asked: Asked): { readonly answer: Partial<Answers>; readonly n: unknown } | undefined {
-  const all = ofLine(table, i)
-  const [above, ...more] = all.flatMap((node) => aboveIn(node) ?? [])
-  if (above === undefined || more.length > 0) return undefined
-  const answer = { number: above.field, most: JSON.stringify(above.n), none: above.none, above: true, unlimited: undefined }
-  const { table: made, keys } = linesOf({ ...answers, ...answer, which: 'all', states: [] }, asked, table)
-  return rowsIn(made).some((row, k) => keys.includes(String(row['key'])) && all.every((node) => follows(node, ofLine(made, k), []))) ? { answer, n: above.n } : undefined
-}
-/**
- * What the lines of these keys let somebody do of these actions where the `i`th, which waits, holds nothing back: up to an amount, the most of them, or `rest` for whatever it does
- * not hold; undefined where it holds all of it, and while it is still to be said of how much a line is. An AI is somebody too: what a line does not say, it does not hold.
- */
-export function freeIn(table: unknown, i: number, keys: readonly string[], actions: readonly string[]): Free | undefined {
-  const all = rowsIn(table).flatMap((row, k) => (keys.includes(String(row['key'])) && partsOfLine(table, k).acts?.names.some((name) => actions.includes(name)) !== false ? [freeOf(table, i, k, actions)] : []))
-  return all.reduce((most, one) => (most === undefined || one === 'rest' ? one : one === undefined || most === 'rest' || numberOf(one.n) < numberOf(most.n) ? most : one), undefined)
-}
-export type Free = { readonly n: unknown } | 'rest'
-function freeOf(table: unknown, i: number, k: number, actions: readonly string[]): Free | undefined {
-  const from = ofLine(table, k)
-  if (from.some((node) => isUnsaid(node) && !isBlank(node))) return undefined
-  const open = ofLine(table, i).filter((node) => !follows(node, from, []))
-  if (open.length === 0) return from.some(isBlank) ? 'rest' : undefined
-  const above = aboveIn(open[0])
-  const others = rowsIn(table).some((_, n) => n !== i && waitsIn(table, n) && (partsOfLine(table, n).acts?.names.some((name) => actions.includes(name)) ?? true))
-  if (above === undefined || open.length > 1 || others || from.some(isBlank)) return 'rest'
-  const limits = from.map(valuesOf).filter((one) => one?.field === above.field)
-  // (of one that has no number the line that waits cannot be told, and then it refuses)
-  if (limits.some((one) => one?.op === 'in' && one.values[0] === null)) return undefined
-  const most = limits.find((one) => one?.op === 'lte')?.values[0]
-  return { n: most !== undefined && numberOf(most) < numberOf(above.n) ? most : above.n }
 }
 
 /**
@@ -273,13 +218,13 @@ function forRole(role: Role, id: string, operations: readonly string[]): { reado
   const request = [{ field: 'id', eq: { ref: '$record.approval_request_id' } }, of]
   switch (role) {
     case 'asks':
-      return { when: [...does('get', 'list', 'create', 'cancel'), of, MINE] }
+      return { when: [...does('get', 'list', 'create', 'cancel'), of, MADE] }
     case 'sees':
       return { when: [...does(...SIGHT), of] }
     case 'gives':
-      return { when: [...does('get', 'list', 'create', 'delete'), { field: '$input.asked_for', gte: 1 }, MINE], counts: ['asked_for', request] }
+      return { when: [...does('get', 'list', 'create', 'delete'), { field: '$input.asked_for', gte: 1 }, MADE], counts: ['asked_for', request] }
     case 'hears':
-      return { when: [...does(...SIGHT), { field: '$input.asked_by_them', gte: 1 }], counts: ['asked_by_them', [...request, MINE]] }
+      return { when: [...does(...SIGHT), { field: '$input.asked_by_them', gte: 1 }], counts: ['asked_by_them', [...request, MADE]] }
   }
 }
 /** The table of one of the two rules with a line for somebody, and its key. One that is there already is not put there twice. */
@@ -359,7 +304,7 @@ export async function draftsInto(hm: Hypermedia, person: string, facts: Facts, o
     })
     const box = draft.box === undefined ? undefined : { ...draft.box, table: canonicalJson(withLines(boxed, table, keys)) }
     const own = new Set(Object.values(ready))
-    const isAlone = draft.from === active.id && draft.box === undefined && draft.typing === undefined && draft.asked === undefined && draft.reason === '' && [...changedLines(inForce, table)].every((key) => rowsIn(table).some((row) => row['key'] === key && own.has(canonicalJson(row))))
+    const isAlone = draft.from === active.id && draft.box === undefined && draft.typing === undefined && draft.fresh === undefined && draft.reason === '' && [...changedLines(inForce, table)].every((key) => rowsIn(table).some((row) => row['key'] === key && own.has(canonicalJson(row))))
     drafts.push({ id, resource, key: keys[0] ?? '', draft: { ...draft, ...(box === undefined ? {} : { box }), name: titleOfRule(rule, facts), table: canonicalJson(table), ready: canonicalJson(ready), made: isAlone ? 'new' : 'beside', line: keys[0] ?? '' } })
   }
   if (!keepRuleDrafts(person, new Map(drafts.map(({ id, draft }) => [id, draft])))) return { why: 'yes.not-kept', resource: drafts[0]?.resource ?? '' }

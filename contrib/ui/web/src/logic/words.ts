@@ -441,7 +441,7 @@ export function comparisonWords(place: Place, atom: Atom, type: string, whole: b
 const withItself = ({ slot, name, op, right }: Atom): boolean => ['intersects', 'apart'].includes(op) && refOf(right) === `${slot}.${name}`
 
 /** The caller's own ids: who asks, and what they act through. */
-function ownIds(right: unknown): 'id' | 'both' | undefined {
+export function ownIds(right: unknown): 'id' | 'both' | undefined {
   if (refOf(right) === '$actor.id') return 'id'
   const set = isObject(right) && Object.keys(right).length === 1 ? listOf(right['set']).map(refOf) : []
   return set.length === 2 && set.includes('$actor.id') && set.includes('$actor.via') ? 'both' : set.length === 1 && set[0] === '$actor.id' ? 'id' : undefined
@@ -836,6 +836,13 @@ function votesOrNone(place: Place, { op, of }: Group): Pick<Counted, 'after' | '
   return said?.wants === undefined ? said : { ...said, alone: yesWords(place, 'lacks', said.wants) }
 }
 
+/** How many have to say yes before a condition holds no more, where it says that and nothing else; undefined for any other. */
+export function wantsIn(place: Place, node: unknown): string | undefined {
+  const one = shape(node)
+  const wants = one === undefined ? undefined : 'slot' in one ? (one.op === 'lt' ? ofCount(place, one)?.wants : undefined) : votesOrNone(place, one)?.wants
+  return wants === undefined ? undefined : plain(wants.n)
+}
+
 /** "until 1 other person has said yes", or that they have not yet: whose yes it is stands in a note of that word. */
 function yesWords(place: Place, how: 'until' | 'lacks', { n, isOne, name }: NonNullable<Counted['wants']>): Phrase {
   const read = place.inputs.get(name)
@@ -1090,7 +1097,7 @@ function request(place: Place, when: unknown, waits: boolean): Phrase {
 }
 
 /** What each input is that the words call by its name, and then those that such a note calls by theirs. */
-function notesOf(place: Place, said: Phrase): readonly Note[] {
+export function notesOf(place: Place, said: Phrase): readonly Note[] {
   const notes = new Map<string, Note>()
   const visit = (of: Phrase) => {
     for (const part of of) {
@@ -1120,6 +1127,14 @@ const nameOfKey = (key: string): string => (isNeutral(key) ? t('rule.no-name') :
 export const calledIn = (table: unknown) => (key: string): string => {
   const title = rowsIn(table).find((row) => row['key'] === key)?.['title']
   return typeof title === 'string' && title !== '' ? reveal(title) : nameOfKey(key)
+}
+
+/** What a row of a permission has that no word and no cell is for, as it is written. */
+export function extrasIn({ title, then, anonymous, ...others }: Json): readonly Phrase[] {
+  const but = (of: Json, ...left: readonly string[]): Json => Object.fromEntries(Object.entries(of).filter(([name]) => !left.includes(name)))
+  const { fields, ...more } = isObject(then) ? then : {}
+  const own = { ...but(others, 'key', 'when'), ...(title === undefined || typeof title === 'string' ? {} : { title }), ...(anonymous === undefined || typeof anonymous === 'boolean' ? {} : { anonymous }) }
+  return [...(fields === undefined || Array.isArray(fields) ? [] : [raw(fields)]), ...[but(more, 'effect'), own].flatMap((one) => (Object.keys(one).length > 0 ? [raw(one)] : []))]
 }
 
 /** One row of a rule in words, with what the inputs are that it calls by their names. */

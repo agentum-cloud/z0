@@ -29,7 +29,7 @@ Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no `Secure` 
 **It is closed.** Nobody may use anything yet, not Alice either, until an owner has chosen who may do what. She is one (`Z0_OWNER`), so she chooses:
 
 1. "Customers" is in the menu, "not open yet". Open it, and press "Choose who may use them".
-2. Pick "Everybody together", and press "Next: read the rule". It says in sentences who may do what. Press "Put in force…", and "Put in force".
+2. Pick "Everybody together", and press "Next: read the rule". It has a table of who may do what. Press "Put in force…", and "Put in force".
 3. The same for "Orders", with one answer more: under "Who may pay?" pick "Somebody who did not write it".
 
 Make a customer, then an order for them: the order has no "Pay". Sign out at the foot of the menu, be Bob, and open the order: he has "Pay". (Products are still closed. Choose for them when you want some.)

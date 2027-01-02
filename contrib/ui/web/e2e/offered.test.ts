@@ -10,11 +10,12 @@ import { type Json, generator } from '../src/__fixtures__/grammar'
 import { type Catalogue, type Readable, catalogueOf, fieldsOf, manyOf, readablesOf } from '../src/logic/catalogue'
 import { type Name, comparedIn, nameTurned, namesIn, namesRead, wayTurned, openedOf, waysOf } from '../src/logic/condition'
 import { WHOLE, questionOf, soOf } from '../src/logic/is-it-so'
-import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, waitsIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
-import { freeIn, limitOf, namedIn } from '../src/logic/rule-also'
+import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, takeAt, waitsIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
+import { type Piece, leftOutBy, namedBy, piecesOf, withDoes, withHow, withMay, withSubject } from '../src/logic/cells'
 import { spaced } from '../src/logic/fields'
-import { type Answers, type Asked, BEGIN, type Does, type Offer, SIGHT, type Who, beginBeside, byState, linesOf, offerOf } from '../src/logic/questions'
-import { type Place, type Terms, placeIn } from '../src/logic/words'
+import { type Asked, type Fresh, type Listed, type Offer, ONE_YES, SIGHT, type Yes, countOf, freshened, idsOf, offersOf, openLine, sameFor, sightBeside, throughYes, waitingFor, withNone, withOffer } from '../src/logic/questions'
+import { undoneIn } from '../src/logic/rule-also'
+import { type Place, type Terms, placeIn, rowsIn } from '../src/logic/words'
 import { type PermissionAnswer, parseJson } from '../src/sdk'
 import { ID, made } from './offer'
 
@@ -212,60 +213,131 @@ describe.skipIf(url === '' || tried === undefined)('what “Is it so?” says', 
   })
 })
 
-// ---- A line that is made from questions
+// ---- A line that is made in its cells
 
 const [BOB, CARA, DAVE] = [process.env['Z0_E2E_BOB'] ?? ID, '2a2b3c4d-0000-4000-8000-000000000000', '3a2b3c4d-0000-4000-8000-000000000000']
-const askedOf = ({ resource, names, actions, catalogue, list }: Ruled): Asked => ({ resource, names, actions, steps: catalogue.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: catalogue.operations, unknown: false, lists: list !== undefined, flows: true })
+const askedOf = ({ names, actions, catalogue }: Ruled): Asked => ({ names, actions, steps: catalogue.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: catalogue.operations, unknown: false })
 /** The account of a flow: its run acts through whoever began it, who may have written the record. */
 const FLOW = 'robot'
 const empty = (rows: readonly unknown[] = []): unknown => parseJson(JSON.stringify({ hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows }))
 
-/** Every answer of the five questions beside every other, as far as they are offered together. `few`: of whom and of how they come only some. */
-function everyAnswer(of: Ruled, few: boolean): readonly Answers[] {
-  const asked = askedOf(of)
-  const [step, other] = asked.steps
-  const gives = asked.steps.find((name) => [...asked.operations.values()].some((one) => one.name === name && offerOf({ ...BEGIN, does: 'allow', actions: [name] }, asked).numbers.some(({ field }) => one.takes.includes(field))))
-  const some = (...names: readonly (string | undefined)[]) => { const all = names.filter((name) => name !== undefined && of.actions.includes(name)) as string[]; return all.length === 0 ? [] : [{ actions: all }] }
-  const does: readonly Partial<Answers>[] = [...some(step), ...some(step).map((one) => ({ ...one, out: ['get', 'list'] })), ...(other === undefined ? [] : some(step, other)), ...(gives === undefined ? [] : [...some(gives), ...some(gives, step)]), ...some(step, 'patch'), ...some('get', 'list'), ...some('create'), ...some('patch', 'delete'), { anything: true }]
-  const list = of.list === undefined ? undefined : { resource: of.list.resource, edge: of.list.edge, empty: [] }
-  const out: Answers[] = []
-  for (const effect of ['allow', 'deny', 'yes'] as const satisfies readonly Does[]) for (const what of does) for (const who of ['some', 'flow', 'all', 'maker', 'owners', 'list'] as const satisfies readonly Who[]) {
-    const first: Answers = { ...BEGIN, number: few ? (of.names.find(({ field, from, kind, empty: isNone }) => from === 'record' && kind === 'decimal' && isNone && field !== 'version')?.field ?? '') : '', does: effect, who, ...(who === 'flow' ? { flow: FLOW } : {}), people: who === 'some' ? [BOB, ...(what.actions?.length === 2 ? [DAVE] : [])] : [], list, ...what }
-    const offer = offerOf(first, asked)
-    if (!offer.whos.includes(who) || !offer.mays.includes(effect) || offer.chosen?.length === 0 || (few && who === 'owners')) continue
-    for (const which of ['all', ...(offer.own ? ['own'] : []), ...offer.states.flatMap(({ field, values }) => [[field, values.slice(0, 1)], [field, values]] as const).map(([field, values]) => [byState(field), values] as const)]) for (const alone of offer.kinds && !few ? [true, false] : [undefined]) {
-      const [by, states] = typeof which === 'string' ? [which, []] : which
-      const next: Answers = { ...first, which: by, states, ...(alone === undefined ? {} : { alone }) }
-      for (const own of offerOf(next, asked).notOwn ? [false, true] : [false]) for (const most of offer.number === undefined || offer.number.refused.some((name) => offer.chosen?.includes(name) !== false) ? [''] : ['', '7']) {
-        for (const yes of effect === 'yes' ? [{}, { votes: '2', writer: true }, { ai: true, ...(list === undefined ? {} : { ofList: true, voters: list }) }] : [{}]) for (const none of most !== '' && offer.number?.empty === true ? [{}, { none: effect === 'allow' }] : [{}]) out.push({ ...next, own, most, ...yes, ...none })
-      }
-    }
-  }
-  return out
+/** What a hand chooses for a new line, in words that know nothing of the table that comes of it: the judge is held against these. */
+interface Chosen {
+  readonly who: 'some' | 'flow' | 'all' | 'owners' | 'list'
+  readonly people: readonly string[]
+  readonly does: 'allow' | 'deny' | 'yes'
+  /** Undefined for anything. */
+  readonly actions: readonly string[] | undefined
+  /** How they come, where somebody presses it. */
+  readonly how?: 'alone' | 'also' | undefined
+  /** Their own alone; or that it is not their own, which a step brings, is taken away. */
+  readonly own?: 'own' | 'any' | undefined
+  readonly state?: { readonly field: string; readonly values: readonly string[] } | undefined
+  /** On one side of 7, and whether one that has none is turned over from what it is at first. */
+  readonly number?: { readonly field: string; readonly turned: boolean } | undefined
+  readonly yes?: Yes | undefined
+  /** Whoever it is for is chosen last. */
+  readonly last?: true
 }
+interface Line {
+  readonly of: Ruled
+  readonly is: Chosen
+  /** The table with it, and the lines beside it. */
+  readonly table: unknown
+}
+const bare = (field: string) => field.replace(/^\$(?:old|new)\./, '')
+const offerIn = (of: Ruled, table: unknown, i: number, is: Chosen, which: (offer: Offer) => boolean): Offer | undefined => offersOf(table, i, askedOf(of), is.who === 'flow').find((one) => which(one) && one.refused.length === 0 && one.isGiven !== true)
+
+/** Presses what is chosen, in the cells of a new line; undefined where the line does not offer some of it. */
+function pressed(of: Ruled, is: Chosen, before: unknown, fields?: readonly string[]): unknown {
+  const asked = askedOf(of)
+  const i = rowsIn(before).length
+  const list: Listed | undefined = of.list === undefined ? undefined : { resource: of.list.resource, edge: of.list.edge, empty: [] }
+  let [table, fresh]: [unknown, Fresh] = [openLine(before, fields).table, {}]
+  const press = (next: unknown, isHow = false) => { ({ table, fresh } = freshened(next, i, isHow ? { ...fresh, how: true } : fresh, asked, namedBy(piecesOf(next, i)).includes(FLOW))) }
+  const subject = () => { press(withSubject(table, i, is.who === 'all' || is.who === 'owners' ? is.who : is.who === 'list' ? { count: countOf(list ?? { resource: '', edge: '', empty: [] }) } : { ids: is.people, isFlow: is.who === 'flow' })) }
+  const steps = [subject, () => { press(withDoes(table, i, is.actions)) }, () => { press(is.does === 'yes' ? waitingFor(table, i, is.yes ?? ONE_YES, asked) : withMay(table, i, is.does, [])) }]
+  for (const step of is.last === true ? steps.toReversed() : steps) step()
+  if (is.how !== undefined) press(withHow(table, i, is.how === 'alone'), true)
+  if (is.own !== undefined) for (const one of piecesOf(table, i).filter((piece) => piece.is === 'not-own')) table = takeAt(table, one.at)
+  if (is.own === 'own') {
+    const own = offerIn(of, table, i, is, (one) => one.is === 'own')
+    if (own === undefined) return undefined
+    table = withOffer(table, i, own.node).table
+  }
+  if (is.state !== undefined) {
+    const { field, values } = is.state
+    const state = offerIn(of, table, i, is, (one) => one.is === 'state' && bare(one.name.field) === field)
+    if (state === undefined) return undefined
+    table = withOffer(table, i, { ...(state.node as object), in: values }).table
+  }
+  if (is.number !== undefined) {
+    const { field, turned } = is.number
+    const number = offerIn(of, table, i, is, (one) => one.is === 'number' && bare(one.name.field) === field)
+    if (number === undefined) return undefined
+    const put = withOffer(table, i, parseJson(JSON.stringify(number.node).replace('{}', '7')))
+    const card = piecesOf(put.table, i).find(({ at }) => at === put.at) as Piece
+    table = turned ? withNone(put.table, i, card, 'field' in (card.node as object)) : put.table
+    if (!mayNest(put.table, table, i)) return undefined
+  }
+  return table
+}
+
 const inTurn = async <T, R>(all: readonly T[], at: number, run: (one: T) => Promise<R>): Promise<readonly R[]> => {
   const out: R[] = []
   let next = 0
   await Promise.all(Array.from({ length: at }, async () => { for (let i = next++; i < all.length; i = next++) out.push(await run(all[i] as T)) }))
   return out
 }
+/** Every choice of a cell beside every choice of the others, as far as a line offers them together. `few`: of whom and of how they come only some. */
+function everyLine(of: Ruled, few: boolean, before: (is: Chosen) => unknown = () => empty(), fields?: readonly string[]): readonly Line[] {
+  const { steps, operations } = askedOf(of)
+  const [step, other] = steps
+  const numbers = of.names.filter(({ field, from, kind, cmps }) => from === 'record' && field !== 'version' && ['int', 'decimal'].includes(kind) && cmps.includes('lte'))
+  const number = (few ? numbers.find((one) => one.empty) : undefined) ?? numbers[0]
+  const gives = steps.find((name) => numbers.some(({ field }) => isTaken(of, name, field)))
+  const states = [...new Set([...operations.values()].flatMap(({ sets }) => (sets === undefined ? [] : [sets])))].flatMap((field) => { const among = of.names.find((one) => one.field === field)?.among; return among === undefined ? [] : [{ field, values: among.slice(0, 1) }, { field, values: among.slice(0, 2) }] })
+  const some = (...names: readonly (string | undefined)[]) => { const all = [...new Set(names)].filter((name) => name !== undefined && of.actions.includes(name)) as string[]; return all.length === 0 ? [] : [all] }
+  const whats: readonly (readonly string[] | undefined)[] = [...some(step), ...(other === undefined ? [] : some(step, other)), ...(gives === undefined ? [] : [...some(gives), ...some(gives, 'get')]), ...some(step, 'patch'), ...some(step, 'get'), ...some('get', 'list'), ...some('create'), ...some('patch', 'delete'), undefined]
+  const voters = of.list === undefined ? {} : { voters: idsOf({ resource: of.list.resource, edge: of.list.edge, empty: [] }) }
+  const out: Line[] = []
+  let turn = 0
+  for (const does of ['allow', 'deny', 'yes'] as const) for (const actions of whats) for (const who of ['some', 'flow', 'all', 'owners', 'list'] as const) {
+    // (the pages ask for a yes to a step and to a delete, and a flow asks for none)
+    if ((who === 'list' && of.list === undefined) || (few && who === 'owners') || (does === 'yes' && (who === 'flow' || actions?.every((name) => steps.includes(name)) !== true))) continue
+    const people = who === 'flow' ? [FLOW] : who === 'some' ? [BOB, ...(actions?.length === 2 ? [DAVE] : [])] : []
+    for (const state of [undefined, ...states]) for (const own of [undefined, 'own', 'any'] as const) for (const limit of number === undefined ? [undefined] : [undefined, { field: number.field, turned: false }, ...(number.empty ? [{ field: number.field, turned: true }] : [])]) {
+      for (const how of does === 'allow' && who !== 'flow' && !few ? ([undefined, 'alone', 'also'] as const) : [undefined]) for (const yes of does === 'yes' ? [ONE_YES, { n: 2, writer: true, ai: false }, { n: 1, writer: false, ai: true, ...voters }] : [undefined]) {
+        // (by turns whom it is for is chosen first and last, and the rarer choices stand beside each other in some of the lines alone)
+        turn++
+        if (Number(state !== undefined) + Number(own !== undefined) + Number(how !== undefined) > 1 && turn % 5 !== 0) continue
+        const is: Chosen = { who, people, does, actions, how, own, state, number: limit, yes, ...(turn % 2 === 0 ? { last: true } : {}) }
+        const table = pressed(of, is, before(is), fields)
+        if (table !== undefined) out.push({ of, is, table })
+      }
+    }
+  }
+  return out
+}
+const isTaken = (of: Ruled, action: string, field: string | undefined): boolean => field !== undefined && [...of.catalogue.operations.values()].some((one) => one.name === action && one.takes.includes(field))
 
 /** Beside the one that is tried: one whose step is given a number, and one whose number may be empty. */
 const TRIED_TOO: readonly string[] = ['deed', 'estate']
 
-describe.skipIf(url === '')('a line that is made from the answers of five questions', async () => {
+describe.skipIf(url === '')('a line that is made in its cells', async () => {
   const rules = url === '' ? [] : (await rulesOf()).filter(({ names }) => names.some(({ from }) => from === 'record'))
-  it.each(rules.map((one) => [one.resource, one] as const))('is saved for %s whatever is answered, and never as one that opens nothing', { timeout: 120_000 }, async (_, of) => {
-    const all = everyAnswer(of, of.resource !== tried)
+  it.each(rules.map((one) => [one.resource, one] as const))('is saved for %s whatever is chosen, and never as one that opens nothing', { timeout: 120_000 }, async (_, of) => {
+    const all = everyLine(of, of.resource !== tried)
     expect(all.length).toBeGreaterThan(20)
+    for (const { table, is } of all) expect(isUnsaid(literalAt(table, '/rows/0/when')), JSON.stringify(is)).toBe(false)
     // (beside a line that shows some of the fields alone, too: the new ones then list the same)
     const fields = of.catalogue.ruled.fields.slice(0, 2)
     const lists = { ...(empty([{ key: 'some', when: { field: '$request.action', in: of.actions.filter((name) => SIGHT.includes(name)) }, then: { effect: 'allow', fields } }]) as Json), outputs: [{ name: 'effect', values: ['deny', 'allow'] }, { name: 'fields', type: 'list' }] }
-    const both = all.flatMap((answers) => [linesOf(answers, askedOf(of), empty(), 2).table, ...(answers.does === 'allow' ? [linesOf(answers, { ...askedOf(of), fields }, lists, 2).table] : [])])
+    const both = [...all, ...everyLine(of, of.resource !== tried, () => lists, fields).filter(({ is }) => is.does === 'allow')].map(({ table }) => table)
     const groups = Array.from({ length: Math.ceil(both.length / 25) }, (__, i) => both.slice(i * 25, i * 25 + 25))
     const faults = await inTurn(groups, 6, async (tables) => {
       const { status, body } = await call('POST', '/batch', { dry_run: true, operations: tables.map((table) => ({ resource: 'decision_versions', op: 'create', body: { decision_id: of.decision, table } })) })
-      if (status !== 200) return [JSON.stringify(body)]
+      if (status !== 200) return [`${JSON.stringify(body)} ${JSON.stringify(tables[(body['errors'] as { index?: number }[] | undefined)?.[0]?.index ?? 0])}`]
       return (body['results'] as { record: { warnings?: { code: string }[] } }[]).flatMap(({ record }, i) => (record.warnings?.some(({ code }) => code === 'row_idle') === true ? [`it opens nothing: ${JSON.stringify(tables[i])}`] : []))
     })
     expect(faults.flat().slice(0, 3)).toEqual([])
@@ -277,47 +349,52 @@ describe.skipIf(url === '')('a line that is made from the answers of five questi
       const { active_version_id: id } = await got(`/decisions/${of.decision}`)
       if (typeof id !== 'string') continue
       const before = parseJson(JSON.stringify((await got(`/decision_versions/${id}`))['table'])) as Json
-      const { table } = linesOf({ ...BEGIN, who: 'some', people: [BOB], actions: of.actions.slice(0, 1), votes: '2', does: 'yes' }, askedOf(of), linesOf({ ...BEGIN, who: 'some', people: [BOB], actions: of.actions.slice(0, 1) }, askedOf(of), before).table) as { table: Json }
+      const some: Chosen = { who: 'some', people: [BOB], does: 'allow', actions: of.actions.slice(0, 1) }
+      const table = pressed(of, { ...some, does: 'yes', yes: { ...ONE_YES, n: 2 } }, pressed(of, some, before)) as Json
       const first = (name: string) => (Array.isArray(before[name]) ? (table[name] as unknown[]).slice(0, (before[name] as unknown[]).length) : [])
       expect([first('rows'), first('inputs')]).toEqual([before['rows'], before['inputs'] ?? []])
-      if (isUnsaid((table['rows'] as Json[]).at(-1)?.['when'])) continue // (nothing of it waits for a yes)
       const { status, body } = await dryRun(of.decision, table)
       expect(status, `${of.resource}: ${JSON.stringify(body)}`).toBe(200)
     }
   })
 })
 
-/** What a person who reads the answers expects of a request: whether the line that they make speaks of it. */
+/** A request on a record, as a person tells it. */
 interface Asks {
   readonly who: { readonly id: string; readonly owner: boolean; readonly kind: 'person' | 'agent' | 'service'; readonly via: readonly string[] }
   readonly action: string
-  /** The states by their fields, and the number that the questions are of, which a record may not have; `brings`: what the step is given in its place. */
+  /** The states by their fields, and the number that the line is of, which a record may not have; `brings`: what the step is given in its place. */
   readonly record: { readonly created_by: string; readonly states: Readonly<Record<string, string>>; readonly number: number | null }
   readonly brings: number | null | undefined
   readonly writers: readonly string[]
 }
-/** What opens or makes a record: who wrote it is not asked of that. */
-const LOOSE = ['get', 'list', 'create']
-function speaksOf(answers: Answers, offer: Offer, steps: readonly string[], members: readonly string[], { who, action, record, brings, writers }: Asks): boolean {
-  const isAllow = answers.does === 'allow'
+/** Whether the line that was chosen speaks of a request: what somebody expects who made these choices and never saw the table. */
+function speaksOf(of: Ruled, is: Chosen, members: readonly string[], { who, action, record, brings, writers }: Asks): boolean {
+  const { steps, operations } = askedOf(of)
+  const isAllow = is.does === 'allow'
+  const all = is.actions ?? of.actions
+  const isOfSteps = is.actions?.every((name) => steps.includes(name)) === true
+  const hasStep = all.some((name) => steps.includes(name))
   const isMaker = action === 'create' || record.created_by === who.id
   const wrote = writers.includes(who.id) || who.via.some((id) => writers.includes(id))
-  const isStep = steps.includes(action)
-  const mine = isStep && !isAllow && offer.writers ? wrote : isMaker
-  const isThem = { flow: who.id === answers.flow, some: answers.people.includes(who.id), all: true, maker: mine, owners: who.owner, list: members.includes(who.id) }[answers.who ?? 'all']
-  const comes = !isAllow || (offer.alone ? who.kind === 'person' : answers.who === 'some' || answers.who === 'flow' || answers.who === 'owners' || who.kind !== 'service')
-  const [, field = ''] = answers.which.split(':')
-  const isOne = answers.which === 'own' ? mine : !answers.which.startsWith('state:') || answers.states.includes(record.states[field] ?? '')
-  // (of anything, a change of any kind is not of what they wrote)
-  const isAsked = isStep || (offer.chosen === undefined && !LOOSE.includes(action))
-  const isApart = !offer.notOwn || answers.own || !isAsked || (offer.writers ? !wrote : !isMaker)
-  const number = brings === undefined ? record.number : brings
-  // (before the step gives it there is no number: what opens the record has no limit then)
-  const isSight = offer.isGiven && SEEN.includes(action) && (isAllow || (offer.chosen ?? []).every((name) => steps.includes(name) || SEEN.includes(name)))
-  const fits = answers.most === '' || isSight || (number === null ? (answers.none ?? !isAllow) : isAllow ? number <= Number(answers.most) : number > Number(answers.most))
-  return isThem && comes && (offer.chosen === undefined || offer.chosen.includes(action)) && isOne && isApart && fits
+  const writersName = of.names.find(({ field }) => field === '$request.writers')
+  const isThem = { flow: who.id === FLOW, some: is.people.includes(who.id), all: true, owners: who.owner, list: members.includes(who.id) }[is.who]
+  // nobody opens a step to an AI who did not press for it, and everybody is people and an AI of theirs
+  const comes = !isAllow || is.who === 'flow' || (is.how === 'alone' || (is.how === undefined && hasStep) ? who.kind === 'person' : is.how === 'also' || is.who === 'all' ? who.kind !== 'service' : true)
+  // (who wrote it is known of a change alone; a refusal of a step is of all who wrote it, through an agent too)
+  const isOwn = is.own !== 'own' || (isOfSteps && !isAllow && writersName !== undefined ? wrote : isMaker)
+  const isApart = is.own !== undefined || !isAllow || is.who === 'flow' || !hasStep || (writersName !== undefined ? all.some((name) => ['get', 'list', 'create'].includes(name)) || !wrote : !isMaker)
+  const op = [...operations.values()].find(({ name }) => name === action)
+  const inState = (value: string | undefined) => is.state?.values.includes(value ?? '') === true
+  const before = is.state === undefined || inState(record.states[is.state.field])
+  const after = is.state === undefined || inState(op?.sets === is.state.field ? op.to : record.states[is.state.field])
+  // a step is judged on the state before it; any other on both, where a line that allows has to fit both and one that refuses one of them
+  const isState = isOfSteps ? before : isAllow ? before && after : before || after
+  const number = isOfSteps && brings !== undefined ? brings : record.number
+  const isNone = is.number?.turned === true ? isAllow : !isAllow
+  const fits = is.number === undefined || (number === null ? isNone : isAllow ? number <= 7 : number > 7)
+  return all.includes(action) && isThem && comes && isOwn && isApart && isState && fits
 }
-const SEEN = ['get', 'list']
 
 describe.skipIf(url === '')('the judge', async () => {
   const rules = url === '' ? [] : (await rulesOf()).filter(({ names }) => names.some(({ from }) => from === 'record'))
@@ -355,136 +432,134 @@ describe.skipIf(url === '')('the judge', async () => {
     }
     return expect.fail(`the service asks for what it was told: ${[...said].join(', ')} ${action} ${JSON.stringify(counted)}`)
   }
-  const isTaken = (of: Ruled, action: string, field: string | undefined): boolean => field !== undefined && [...of.catalogue.operations.values()].some((one) => one.name === action && one.takes.includes(field))
   const { pick } = generator(20261)
-  /** A request that an answer may speak of, or not: on either side of the number that was typed, on one that has none, by anybody, in any state. */
-  const request = (of: Ruled, answers: Answers, offer: Offer): Asks => {
-    const asked = askedOf(of)
-    const action = pick([...(offer.chosen ?? []), ...(offer.chosen ?? []), ...asked.steps, 'get', 'patch', 'create'].filter((name) => name !== 'list' && of.actions.includes(name)))
+  /** A request that a line may speak of, or not: on either side of the number that was typed, on one that has none, by anybody, in any state. */
+  const request = (of: Ruled, is: Chosen): Asks => {
+    const { steps, operations } = askedOf(of)
+    const mine = is.actions ?? steps
+    const action = pick([...mine, ...mine, ...steps, 'get', 'patch', 'create'].filter((name) => name !== 'list' && of.actions.includes(name)))
     const created_by = pick([BOB, CARA])
-    const isNone = offer.number?.empty === true
+    const field = is.number?.field
+    const isNone = of.names.find((one) => one.field === field)?.empty === true
     const some = () => pick([7, 7.01, 1, ...(isNone ? [null, null] : [])])
-    const isGiven = asked.steps.includes(action) && isTaken(of, action, offer.number?.field)
     // (a new record begins in the first state, and has no number that a step alone gives)
-    const strict = offer.number !== undefined && fieldsOf(of.catalogue).find(({ name }) => name === offer.number?.field)?.strict === true
+    const strict = field !== undefined && fieldsOf(of.catalogue).find(({ name }) => name === field)?.strict === true
     const number = action === 'create' && strict ? null : some()
-    const brings = isGiven ? some() : undefined
-    return { who: pick([...whos, ...whos.slice(0, 3), ...whos.slice(0, 1)]), action, record: { created_by, number, states: Object.fromEntries(offer.states.map(({ field }) => { const among = of.names.find((name) => name.field === field)?.among ?? []; return [field, action === 'create' ? (among[0] ?? '') : pick([...among.slice(0, 2), ...answers.states, among[0] ?? ''])] })) }, brings: brings === null ? number : brings, writers: pick([[created_by], [created_by, 'an-ai'], [CARA, created_by], [BOB, CARA]]) }
+    const brings = steps.includes(action) && isTaken(of, action, field) ? some() : undefined
+    const fields = [...new Set([...operations.values()].flatMap(({ sets }) => (sets === undefined ? [] : [sets])))]
+    return { who: pick([...whos, ...whos.slice(0, 3), ...whos.slice(0, 1)]), action, record: { created_by, number, states: Object.fromEntries(fields.flatMap((name) => { const among = of.names.find((one) => one.field === name)?.among; return among === undefined ? [] : [[name, action === 'create' ? (among[0] ?? '') : pick([...among.slice(0, 2), ...(is.state?.values ?? []), among[0] ?? ''])]] })) }, brings: brings === null ? number : brings, writers: pick([[created_by], [created_by, 'an-ai'], [CARA, created_by], [BOB, CARA]]) }
   }
 
-  it.each(all.map((of) => [of.resource, of] as const))('lets in exactly whom the answers about %s name, holds back exactly whom they name, and says that a yes would help', { timeout: 120_000 }, async (_, of) => {
-    const asked = askedOf(of)
+  it.each(all.map((of) => [of.resource, of] as const))('lets in exactly whom the choices about %s name, holds back exactly whom they name, and says that a yes would help', { timeout: 120_000 }, async (_, of) => {
     const seen = { spoken: 0, not: 0 }
     const isFew = of.resource !== tried
-    const cases = everyAnswer(of, isFew).flatMap((answers) => {
-      const isAllow = answers.does === 'allow'
-      const { table } = linesOf(answers, asked, empty(isAllow ? [] : [ALL]), 2)
-      const offer = offerOf(answers, asked)
-      return Array.from({ length: isAllow && !isFew ? 4 : 2 }, () => ({ answers, offer, table, is: request(of, answers, offer) }))
-    })
-    await inTurn(cases, 8, async ({ answers, offer, table, is }) => {
-      const answer = await ask(of, table, is, offer.number?.field)
-      const isSpokenOf = speaksOf(answers, offer, asked.steps, [BOB], is)
-      const why = `${JSON.stringify(answers)}\n${JSON.stringify(is)}\n${JSON.stringify(table)}`
-      expect(answer.effect, why).toBe((answers.does === 'allow') === isSpokenOf ? 'allow' : 'deny')
+    const cases = everyLine(of, isFew, ({ does }) => empty(does === 'allow' ? [] : [ALL])).flatMap((line) => Array.from({ length: line.is.does === 'allow' && !isFew ? 4 : 2 }, () => ({ ...line, asks: request(of, line.is) })))
+    await inTurn(cases, 8, async ({ is, table, asks }) => {
+      const answer = await ask(of, table, asks, is.number?.field)
+      const isSpokenOf = speaksOf(of, is, [BOB], asks)
+      const why = `${JSON.stringify(is)}\n${JSON.stringify(asks)}\n${JSON.stringify(table)}`
+      expect(answer.effect, why).toBe((is.does === 'allow') === isSpokenOf ? 'allow' : 'deny')
       // (a list of whose yes counts is told to nobody, so neither is that a yes would do)
-      if (answers.does === 'yes' && isSpokenOf && !isFew) expect(answer.approvable === true, why).toBe(!answers.ofList)
+      if (is.does === 'yes' && isSpokenOf && !isFew) expect(answer.approvable === true, why).toBe(is.yes?.voters === undefined)
       seen[isSpokenOf ? 'spoken' : 'not']++
     })
     expect(Math.min(seen.spoken, seen.not), JSON.stringify(seen)).toBeGreaterThan(150)
   })
 
-  it.each(all.map((of) => [of.resource, of] as const))('lets the same people about %s do it with a yes and not without, where that is the answer, and nobody sees what the line does not speak of', { timeout: 120_000 }, async (_, of) => {
-    const asked = askedOf(of)
-    const seen = { sees: 0, passes: 0, held: 0 }
-    const cases = everyAnswer(of, of.resource !== tried).filter(({ does }) => does === 'yes').flatMap((one) => {
-      const answers: Answers = { ...one, same: true }
-      const offer = offerOf(answers, asked)
-      const { table } = linesOf(answers, asked, empty(), 2)
-      return offer.steps.length === 0 ? [] : Array.from({ length: 4 }, () => ({ answers, offer, table, is: request(of, answers, offer) }))
+  it.each(all.map((of) => [of.resource, of] as const))('lets the same people about %s do it with a yes and not without, by the line that one press makes', { timeout: 120_000 }, async (_, of) => {
+    const seen = { passes: 0, held: 0 }
+    const cases = everyLine(of, of.resource !== tried).filter(({ is }) => is.does === 'yes').flatMap((line) => {
+      const undone = undoneIn(line.table, 0)
+      const through = throughYes(line.table, 0, undone?.names ?? line.is.actions ?? [], askedOf(of), undefined).table
+      expect(undoneIn(through, 0), 'it is not said to be missing any more').toBeUndefined()
+      return Array.from({ length: 4 }, () => ({ ...line, table: through, asks: request(of, line.is) }))
     })
-    await inTurn(cases, 8, async ({ answers, offer, table, is }) => {
-      const why = `${JSON.stringify(answers)}\n${JSON.stringify(is)}\n${JSON.stringify(table)}`
-      const [step = ''] = offer.steps
-      const now = { ...is, action: step, brings: isTaken(of, step, offer.number?.field) ? (is.brings ?? is.record.number) : undefined }
-      const isOwn = answers.who === 'maker' || answers.which === 'own'
-      const wrote = is.writers.includes(is.who.id) || is.who.via.some((id) => is.writers.includes(id))
-      const may = speaksOf(answers, offer, asked.steps, [BOB], now) && is.who.kind === 'person' && (isOwn ? is.record.created_by === is.who.id : !(offer.writers ? wrote : is.record.created_by === is.who.id))
-      expect((await ask(of, table, now, offer.number?.field)).effect, `${why} with no yes`).toBe('deny')
-      expect((await ask(of, table, now, offer.number?.field, true)).effect, `${why} with a yes`).toBe(may ? 'allow' : 'deny')
+    await inTurn(cases, 8, async ({ is, table, asks }) => {
+      const why = `${JSON.stringify(is)}\n${JSON.stringify(asks)}\n${JSON.stringify(table)}`
+      const [step = ''] = is.actions ?? []
+      const now = { ...asks, action: step, brings: isTaken(of, step, is.number?.field) ? (asks.brings ?? asks.record.number) : undefined }
+      const wrote = now.writers.includes(now.who.id) || now.who.via.some((id) => now.writers.includes(id))
+      const hasWriters = of.names.some(({ field }) => field === '$request.writers')
+      const may = speaksOf(of, is, [BOB], now) && now.who.kind === 'person' && (is.own === 'own' || !(hasWriters ? wrote : now.record.created_by === now.who.id))
+      expect((await ask(of, table, now, is.number?.field)).effect, `${why} with no yes`).toBe('deny')
+      expect((await ask(of, table, now, is.number?.field, true)).effect, `${why} with a yes`).toBe(may ? 'allow' : 'deny')
       seen[may ? 'passes' : 'held']++
-      // (what a step brings is not known of a record that is only opened)
-      const speaks = (brings: number | null | undefined) => offer.steps.some((action) => speaksOf(answers, offer, asked.steps, [BOB], { ...is, action, brings, writers: [is.record.created_by] }))
-      if ((await ask(of, table, { ...is, action: 'get', brings: undefined }, offer.number?.field)).effect !== 'allow') return
-      expect(speaks(undefined) || (offer.isGiven && [1, 900, null].some(speaks)), `${why} is seen`).toBe(true)
-      seen.sees++
     })
-    expect(Math.min(seen.sees, seen.passes, seen.held), JSON.stringify(seen)).toBeGreaterThan(10)
+    expect(Math.min(seen.passes, seen.held), JSON.stringify(seen)).toBeGreaterThan(10)
   })
 
   /** A line that waits in a group of its own, as somebody may write it: of what is above 500 alone. */
   const GROUPED = (names: readonly string[], ...more: readonly unknown[]) => ({ hit: 'PRIORITY', inputs: [{ name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [{ key: 'grouped', when: { all: [{ field: '$request.action', in: names }, { field: '$actor.id', eq: BOB }, ...more, { all: [{ field: 'amount', gt: 500 }, { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }] }] }, then: { effect: 'deny' } }] })
-  /** The rules in force, with the questions opened by a button beside each of their lines, and each answer to what is open there. */
+  /** The rules in force, and what somebody may have written. */
   const tablesOf = async (of: Ruled): Promise<readonly unknown[]> => {
     const { active_version_id: id } = await got(`/decisions/${of.decision}`)
     return [...(typeof id === 'string' ? [(await got(`/decision_versions/${id}`))['table']] : []), ...(of.resource === tried ? [GROUPED(['approve']), GROUPED(['approve'], { field: '$request.kind', eq: 'person' })] : [])].map((table) => parseJson(JSON.stringify(table)))
   }
-  function besideEach(of: Ruled, table: unknown): readonly { readonly begun: Answers; readonly answers: readonly Answers[] }[] {
-    const sees = SIGHT.filter((name) => of.actions.includes(name))
-    return ((table as Json)['rows'] as Json[]).flatMap(({ key }, i) => {
-      const does = partsOfLine(table, i).acts?.names ?? []
-      return [beginBeside(String(key), sees, namedIn(table, i)), beginBeside(String(key), sees, [CARA]), ...(waitsIn(table, i) && does.length > 0 ? [beginBeside(String(key), does, namedIn(table, i))] : [])].map((begun) => {
-        const first: Answers = { ...begun, ...(begun.who === undefined ? { who: 'some', people: [BOB] } : {}) }
-        const offer = offerOf(first, askedOf(of))
-        const whiches: readonly Partial<Answers>[] = [{ which: 'all' }, ...(offer.own ? [{ which: 'own' }] : []), ...offer.states.map(({ field, values }) => ({ which: byState(field), states: values.slice(0, 1) }))]
-        const limits: Partial<Answers>[] = [{ unlimited: true }, ...(offer.number === undefined || offer.number.refused.some((name) => offer.chosen?.includes(name) !== false) ? [] : [{ most: '7' }])]
-        const only = waitsIn(table, i) ? limitOf(table, i, first, askedOf(of))?.answer : undefined
-        if (only !== undefined) limits.push(only)
-        // (and beside a line that waits, through an AI too)
-        return { begun, answers: whiches.flatMap((which) => limits.flatMap((limit) => (waitsIn(table, i) ? [{}, { alone: false }] : [{}]).map((how) => ({ ...first, ...which, ...limit, ...how })))) }
-      })
-    })
-  }
   /** The table with a number in the place of all that it counts. */
   const counted = (table: unknown, n: number): unknown => ({ ...(table as Json), inputs: (((table as Json)['inputs'] as Json[] | undefined) ?? []).map((one) => (/^\{"(?:count|sum)"/.test(JSON.stringify(one['value'])) ? { ...one, value: n } : one)) })
-  it('asks of every line which records, and nobody may more by the line that is made beside it than its own answers say', { timeout: 300_000 }, async () => {
-    const seen = { lines: 0, more: 0, same: 0, free: 0 }
+  /** A line that one press makes beside another, and what is pressed in it then: nobody may more by it than it says of whom and of which records. */
+  interface Beside { readonly key: string; readonly names: readonly string[]; readonly isOpen: boolean; readonly after: unknown; readonly may: (asks: Asks) => boolean; readonly field?: string | undefined }
+  function besideEach(of: Ruled, table: unknown): readonly Beside[] {
+    const asked = askedOf(of)
+    return rowsIn(table).flatMap((row, i): readonly Beside[] => {
+      const key = String(row['key'])
+      const at = rowsIn(table).length
+      const sees = ({ action }: Asks) => SIGHT.includes(action)
+      const sights = [undefined, CARA].flatMap((whom): readonly Beside[] => {
+        const begun = sightBeside(table, i, of.actions, undefined, whom).table
+        const isOpen = piecesOf(begun, at).some(({ cell, is }) => cell === 'who' && is === 'open')
+        const next = isOpen ? withSubject(begun, at, { ids: [BOB] }) : begun
+        const ids = namedBy(piecesOf(next, at))
+        const isThem = ({ who }: Asks) => (ids.length > 0 ? ids.includes(who.id) : !piecesOf(next, at).some(({ is }) => is === 'subject') || who.owner) && !leftOutBy(piecesOf(next, at)).includes(who.id) && (whom === undefined || who.kind === 'person')
+        const blank = piecesOf(next, at).find(({ is }) => is === 'open')?.at ?? ''
+        const offer = (is: Offer['is']) => offersOf(next, at, asked, false).find((one) => one.is === is && one.refused.length === 0)
+        const [own, state, number] = [offer('own'), offer('state'), offer('number')]
+        const value = state?.name.among?.[0] ?? ''
+        const same = sameFor(table, i, of.names)
+        return [
+          { key, names: ['get'], isOpen: true, after: next, may: () => false },
+          { key, names: ['get'], isOpen: false, after: takeAt(next, blank), may: (asks) => sees(asks) && isThem(asks) },
+          ...(own === undefined ? [] : [{ key, names: ['get'], isOpen: false, after: withOffer(next, at, own.node).table, may: (asks: Asks) => sees(asks) && isThem(asks) && asks.record.created_by === asks.who.id }]),
+          ...(state === undefined ? [] : [{ key, names: ['get'], isOpen: false, after: withOffer(next, at, { field: state.name.field, in: [value] }).table, may: (asks: Asks) => sees(asks) && isThem(asks) && asks.record.states[state.name.field] === value }]),
+          ...(number === undefined ? [] : [{ key, names: ['get'], isOpen: false, field: number.name.field, after: withOffer(next, at, { field: number.name.field, lte: 7 }).table, may: (asks: Asks) => sees(asks) && isThem(asks) && asks.record.number !== null && asks.record.number <= 7 }]),
+          ...(same.length === 0 ? [] : [{ key, names: ['get'], isOpen: false, after: same.slice(1).reduce((now, node) => addCondition(now, at, node), putAt(next, blank, same[0])), may: (asks: Asks) => sees(asks) && isThem(asks) }]),
+        ]
+      })
+      // what a line holds back is let through once others have said yes, and not before
+      const undone = undoneIn(table, i)
+      return [...sights, ...(undone === undefined ? [] : [{ key: `${key} through`, names: undone.names, isOpen: false, after: throughYes(table, i, undone.names, asked, undefined).table, may: () => false }])]
+    })
+  }
+  it('asks of every line which records, and nobody may more by the line that is made beside it than it says', { timeout: 300_000 }, async () => {
+    const seen = { lines: 0, more: 0, same: 0, through: 0 }
     const tried_ = new Set<string>()
     for (const of of rules) for (const before of await tablesOf(of)) {
-      const asked = askedOf(of)
-      const begun = besideEach(of, before)
-      const [unsaid] = begun
-      if (unsaid !== undefined) {
-        const { status } = await dryRun(of.decision, linesOf({ ...unsaid.begun, who: 'owners', unlimited: true }, asked, before, 2).table)
-        expect(status, `${of.resource}: which records is not said`).toBe(422)
-      }
-      const cases = begun.flatMap(({ answers }) => answers.flatMap((one) => Array.from({ length: waitsIn(before, ((before as Json)['rows'] as Json[]).findIndex(({ key }) => key === one.beside)) ? 24 : 1 }, () => ({ answers: one, offer: offerOf(one, asked), after: linesOf(one, asked, before, 2).table, is: request(of, one, offerOf(one, asked)) }))))
-      await inTurn(cases, 8, async ({ answers, offer, after, is }) => {
+      const number = of.names.find(({ field, from, kind }) => from === 'record' && kind === 'decimal' && field !== 'version')?.field
+      const beside = besideEach(of, before)
+      const open = beside.find(({ isOpen }) => isOpen)
+      if (open !== undefined) expect((await dryRun(of.decision, open.after)).status, `${of.resource}: which records is not said`).toBe(422)
+      for (const { after } of beside) expect(rowsIn(after).slice(0, rowsIn(before).length).every((row, i) => sameTable(row, rowsIn(before)[i]))).toBe(true)
+      const cases = beside.filter(({ isOpen }) => !isOpen).flatMap((one) => Array.from({ length: waitsIn(before, rowsIn(before).findIndex(({ key }) => one.key.startsWith(String(key)))) ? 12 : 1 }, () => ({ ...one, asks: request(of, { who: 'some', people: [], does: 'allow', actions: undefined, ...(one.field === undefined && number === undefined ? {} : { number: { field: one.field ?? number ?? '', turned: false } }) }) })))
+      await inTurn(cases, 8, async ({ key, names, after, may, field, asks }) => {
         seen.lines++
-        tried_.add(`${of.resource} ${String(answers.beside)}`)
-        const isHeld = of.resource === tried && String(answers.beside) === 'grouped'
-        const now = { ...is, action: pick(offer.chosen ?? ['get']), ...(isHeld && pick([true, false]) ? { record: { ...is.record, number: 900 } } : {}) } // (above what waits)
-        if (now.action === 'list') now.action = 'get'
-        const why = `${of.resource} ${JSON.stringify(answers)}\n${JSON.stringify(now)}`
+        tried_.add(`${of.resource} ${key}`)
+        const isThrough = key.endsWith(' through')
+        // (above what waits)
+        const now = { ...asks, action: pick(names), ...(isThrough && pick([true, false]) ? { record: { ...asks.record, number: 900 } } : {}) }
+        const why = `${of.resource} ${key}\n${JSON.stringify(now)}\n${JSON.stringify(after)}`
         const n = pick([0, 1])
-        const [was, will] = [await ask(of, counted(before, n), now, offer.number?.field), await ask(of, counted(after, n), now, offer.number?.field)]
+        const about = field ?? number
+        const [was, will] = [await ask(of, counted(before, n), now, about), await ask(of, counted(after, n), now, about)]
         if (was.effect !== 'allow' && will.effect === 'allow') {
-          expect(answers.above === true || speaksOf(answers, offer, asked.steps, [], now), why).toBe(true)
-          // what goes with nobody's yes beside a line that waits is said, and up to where (speaksOf knows no "above")
-          const rows = (after as Json)['rows'] as Json[]
-          const at = rows.findIndex(({ key }) => key === answers.beside)
-          if (waitsIn(after, at) && partsOfLine(after, at).acts?.names.includes(now.action) === true) {
-            const free = freeIn(after, at, rows.slice(((before as Json)['rows'] as Json[]).length).map(({ key }) => String(key)), [now.action])
-            expect(free === 'rest' || (free !== undefined && (now.record.number ?? 0) <= Number(JSON.stringify(free.n))), `${why} is done with nobody's yes`).toBe(true)
-            seen.free++
-          }
+          expect(may(now), why).toBe(true)
           seen.more++
         } else seen.same++
+        if (isThrough) seen.through++
       })
     }
     expect(Math.min(seen.more, seen.same), JSON.stringify(seen)).toBeGreaterThan(10)
-    if (tried !== undefined) expect(seen.free, JSON.stringify(seen)).toBeGreaterThan(0)
+    if (tried !== undefined) expect(seen.through, JSON.stringify(seen)).toBeGreaterThan(0)
     // (the lines of which a button once read more than they say)
-    for (const key of [...(tried === undefined ? [] : [`${tried} grouped`]), ...(rules.some(({ resource }) => resource === 'sales_order_line') ? ['sales_order_line shopper-writes'] : [])]) expect([...tried_]).toContain(key)
+    for (const key of [...(tried === undefined ? [] : [`${tried} grouped`, `${tried} grouped through`]), ...(rules.some(({ resource }) => resource === 'sales_order_line') ? ['sales_order_line shopper-writes'] : [])]) expect([...tried_]).toContain(key)
   })
 })

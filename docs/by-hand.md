@@ -101,7 +101,7 @@ as $BOB -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' |
 
 ## 3. Change a rule while the app runs
 
-A large invoice should say why. The page takes such a line too: "Add a line", with its conditions in the box. By hand, put this row first in the `rows` of `rule.json`, with a comma after it:
+A large invoice should say why. The page takes such a line too: "Add a line", with "Amount" and, under "Advanced…", that the note is empty. By hand, put this row first in the `rows` of `rule.json`, with a comma after it:
 
 ```json
 {"key": "say-why-over-1000", "then": {"effect": "deny"}, "when": {"all": [

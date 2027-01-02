@@ -144,6 +144,8 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
 
 const heading = (name: string | RegExp) => screen.findByRole('heading', { level: 1, name })
 const part = async (title: string | RegExp) => (await screen.findByRole('heading', { level: 2, name: title })).closest<HTMLElement>('[data-slot="card"], section') ?? document.body
+/** The lines of a rule as its table has them, each with its cells. */
+const tableNow = async () => [...(await screen.findByRole('table', { name: 'The lines' })).querySelectorAll('tbody > tr')].map((row) => [row.querySelector('th')?.textContent, ...[...row.querySelectorAll('[data-cell]')].map((cell) => [...cell.querySelectorAll(':scope > div > div')].map((tag) => tag.textContent).join(' | '))])
 const names = (within_: HTMLElement) => within(within_).getAllByRole('term').map((term) => term.textContent)
 const main = () => document.querySelector('[data-home]')?.textContent ?? ''
 /** Presses the button that waits for all that is said before it. */
@@ -198,7 +200,7 @@ describe('a rule of what the application calls by a name of its own', () => {
     cleanup()
     open(`/decisions/${RULE}`, { rule: rule(SAID), versions: VERSIONS }, false, CALLED)
     await heading('Requests')
-    expect((await part('Refused when')).textContent).toContain('somebody asks to approve a request whose discount pct is above 10')
+    expect((await tableNow())[0]).toEqual(['Discount over', 'Everybody', 'Refused', 'Approve', 'Discount pct > 10'])
     expect(main()).toContain('The rule “Who may ask, and who says yes”Who may do what with each request')
     cleanup()
     open(`/decision_versions/${THIRD}`, { rule: rule(SAID), versions: VERSIONS }, false, CALLED)
@@ -221,59 +223,52 @@ describe('a rule of what the application calls by a name of its own', () => {
       ...CALLED, menus: config.menus.map((menu) => ({ ...menu, links: menu.links.map((link) => (link.path === '/approval_requests' ? { ...link, resource: 'approval_request' } : link)) })),
     })
     await heading('Approvals')
-    const refused = (await part('Refused when')).textContent
-    expect(refused).toContain('somebody asks to create a request for approval, while there is at least one request whose status is Submitted')
-    expect(refused).toContain('while there are at least 2 “Requests” whose status is Submitted')
+    expect((await tableNow()).map(([, , , , when]) => when)).toEqual(['Advanced', 'Advanced', 'Always'])
+    for (const name of ['Advanced: there is at least one request whose status is Submitted', 'Advanced: there are at least 2 “Requests” whose status is Submitted']) expect(screen.getByRole('button', { name })).toBeTruthy()
   })
 })
 
 describe('a rule', () => {
-  it('says in sentences what it refuses, then what it allows, and that everything else is refused', async () => {
+  it('has in its table what it refuses, then what it allows, and says that everything else is refused', async () => {
     open(`/decisions/${RULE}`, { rule: rule(), versions: VERSIONS })
     await heading('Quote')
-    const [refused, allowed] = [await part('Refused when'), await part('Allowed when')]
-    expect(names(refused)).toEqual(['Discount over'])
-    expect(refused.textContent).toContain('somebody asks to approve a quote whose discount pct is above 10')
-    expect(names(allowed)).toEqual(['Staff reads', 'Staff approves'])
-    expect(refused.compareDocumentPosition(allowed) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(main()).toContain('Everything else is refused. A line may ask for a value that is empty, missing or hidden. It has no answer then: under “Refused when” it refuses, and under “Allowed when” it allows nothing.')
+    expect(await tableNow()).toEqual([
+      ['Discount over', 'Everybody', 'Refused', 'Approve', 'Discount pct > 10'],
+      ['Staff reads', 'Everybody | Also through an AI or a program', 'Allowed', 'Open | List', 'Always'],
+      ['Staff approves', 'Everybody | Also through an AI or a program', 'Allowed', 'Approve', 'Always'],
+    ])
+    expect(screen.queryAllByRole('button', { expanded: false }).filter((one) => one.hasAttribute('data-line'))).toEqual([]) // (it is read here, and not changed)
+    expect(main()).toContain('Everything else is refused. A line may ask for a value that is empty, missing or hidden. It has no answer then: a line that refuses then refuses, and one that allows allows nothing.')
     await waitFor(() => { expect(main()).toContain('the version in force was written by Bob') })
   })
 
-  it('says once what an input is, and keeps the warnings of the save for whoever writes the rule', async () => {
+  it('says behind a press whose yes it takes, and keeps the warnings of the save for whoever writes the rule', async () => {
     const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }
     const lacks = (key: string, pct: number, n: number) => deny(key, { all: [asks('approve'), { field: 'discount_pct', gt: pct }, { field: '$input.votes', lt: n }] })
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, { ...tableOf(lacks('over-20', 20, 2), lacks('over-10', 10, 1), reads), inputs: [votes] }, { warnings: [{ field: '/rows/0/when', detail: 'null_unguarded: look' }] })] })
-    const waits = await part('Needs somebody’s yes when')
-    expect(waits.textContent).toContain('is above 20, until 2 others have said yes')
-    expect(waits.textContent).toContain('is above 10, until 1 other has said yes')
-    expect(screen.queryByText('Refused when')).toBeNull()
-    expect(main().split('yes: that of people who did not ask for it')).toHaveLength(2)
+    expect((await tableNow()).map(([name, , ...rest]) => [name, ...rest])).toEqual([['Over 20', 'Needs a yes | 2 yeses', 'Approve', 'Discount pct > 20'], ['Over 10', 'Needs a yes | 1 yes', 'Approve', 'Discount pct > 10'], ['Staff reads', 'Allowed', 'Open | List', 'Always']])
+    fireEvent.click(screen.getByRole('button', { name: '2 yeses: there are fewer than 2 votes' }))
+    expect((await screen.findByRole('dialog', { name: '2 yeses' })).textContent).toContain('votes: approvals by people who did not ask for it')
     expect(main()).toContain('It works as it is written, and nothing has to be done. For the next version there is a note.')
     expect(main()).not.toContain('null_unguarded')
     fireEvent.click(screen.getByRole('button', { name: 'Notes for whoever writes the next version' }))
     await waitFor(() => { expect(main()).toContain('Over 20null_unguarded: look') })
   })
 
-  it('begins a sentence with a capital, and a name, an address or an id with the letters it has', async () => {
+  it('has a name, an address or an id with the letters it has, and only the first of several with a capital', async () => {
     const people = [{ id: BOB, name: 'bob@example.test' }]
     const of = tableOf(allow('bob', { all: [asks('approve'), { field: '$actor.id', eq: BOB }] }), allow('both', { all: [asks('approve'), { field: '$actor.id', in: [BOB, STRANGER] }] }), allow('everybody', asks('get')))
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, of)], answers: (a) => (a.path === '/users' ? collectionOf('/users', [{ name: 'name', type: 'string', title: true }], people) : undefined) })
-    const allowed = await part('Allowed when')
-    await waitFor(() => { expect(allowed.textContent).toContain('bob@example.test asks to approve a quote') })
-    const lines = [...allowed.querySelectorAll('dd > p:first-child')]
+    await waitFor(async () => { expect((await tableNow()).map(([, who]) => who)).toEqual(['bob@example.test | Also through an AI or a program', 'bob@example.test or somebody you may not see | Also through an AI or a program', 'Everybody | Also through an AI or a program']) })
     // (the capital is drawn by the style, so that the text stays what it is)
-    expect(lines.map((line) => [line.textContent, line.classList.contains('first-letter:uppercase')])).toEqual([
-      ['bob@example.test asks to approve a quote', false],
-      ['bob@example.test or somebody you may not see asks to approve a quote', false],
-      ['somebody asks to open a quote', true],
-    ])
+    expect([...document.querySelectorAll('[data-cell="who"] .font-medium > p')].map((one) => one.classList.contains('first-letter:uppercase'))).toEqual([false, false, true])
   })
 
   it('shows a part it has no words for as it is written, beside the words of the rest', async () => {
     const odd = tableOf(deny('odd', { all: [asks('approve'), { field: 'discount_pct', sounds_like: 'ten' }] }), reads)
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, odd)] })
-    expect((await part('Refused when')).textContent).toContain('{"field":"discount_pct","sounds_like":"ten"}')
+    fireEvent.click(await screen.findByRole('button', { name: 'Advanced: {"field":"discount_pct","sounds_like":"ten"}' }))
+    expect((await screen.findByRole('dialog', { name: 'Advanced' })).textContent).toBe('{"field":"discount_pct","sounds_like":"ten"}')
   })
 
   it('says of a newer version that is not in force that it waits: at its rule, in the list, in the menu and on its own page', async () => {
@@ -318,7 +313,7 @@ describe('a rule', () => {
     expect(await listed()).toBe('Quote')
     cleanup()
     open(`/decisions/${RULE}`, left, true)
-    await part('Refused when')
+    await tableNow()
     expect(screen.queryByRole('note')).toBeNull()
     cleanup()
     open(`/decisions/${RULE}`, service({}, [[null, SECOND]]), true)
@@ -364,7 +359,7 @@ describe('a rule', () => {
 
   it('does not take a version to put in force as an id to type: that is chosen on the page of each version', async () => {
     open(`/decisions/${RULE}`, { rule: rule({ _controls: { activate: { ...activate, fields: [{ name: 'active_version_id', type: 'ref', required: true }] } } }), versions: VERSIONS })
-    await part('Allowed when')
+    await tableNow()
     expect(screen.queryByRole('button', { name: /Activate/ })).toBeNull()
   })
 
@@ -388,9 +383,9 @@ describe('a version', () => {
     const change = await part('What changes: 3 lines')
     expect(names(change)).toEqual(['Discount overchanged', 'Staff readstaken away', 'No botsnew'])
     const [changed, gone, added] = within(change).getAllByRole('definition').map((one) => one.textContent)
-    expect(changed).toMatch(/^NowRefused when.*is above 10.*AfterRefused when.*is above 15/)
-    expect(gone).toMatch(/^NowAllowed when.*AfterThere is no such line any more\.Exactly as it is written$/)
-    expect(added).toMatch(/^NowThere is no such line\.AfterRefused when.*an AI asks to approve a quoteExactly as it is written$/)
+    expect(changed).toMatch(/NowWhoEverybodyMay they\?RefusedWhatApproveWhenDiscount pct > 10changedAfterWhoEverybodyMay they\?RefusedWhatApproveWhenDiscount pct > 15changedExactly/)
+    expect(gone).toMatch(/NowWhoEverybody.*Allowed.*AfterThere is no such line any more\.Exactly as it is written$/)
+    expect(added).toMatch(/NowThere is no such line\.AfterWhoOnly an AIMay they\?RefusedWhatApproveWhenAlwaysExactly as it is written$/)
     expect(change.textContent).toContain('1 other line stays as it is.')
   })
 
@@ -531,7 +526,7 @@ describe('a version', () => {
     await pressOnceReady('Put in force…')
     const box = await screen.findByRole('alertdialog')
     expect(box.textContent).toContain('Put “Quote, version 3” in force?')
-    await waitFor(() => { expect(box.textContent).toContain('is above 15') })
+    await waitFor(() => { expect(box.textContent).toContain('Discount pct > 15') })
     await agree('Put in force')
     expect((await screen.findByText('Quote, version 3 is in force')).textContent).toBeTruthy()
     expect(writes().map(({ path, body, headers }) => [path, body, headers.get('If-Match')])).toEqual([[`/decisions/${RULE}/activate`, { active_version_id: THIRD }, '"7"']])
@@ -689,7 +684,7 @@ describe('a request', () => {
     await heading('Put “Quote, version 3” in force?')
     expect(main()).toContain('“Small discounts”')
     const change = await part(/^What changes/)
-    await waitFor(() => { expect(change.textContent).toContain('is above 15') })
+    await waitFor(() => { expect(change.textContent).toContain('Discount pct > 15') })
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
   })
 
@@ -812,7 +807,7 @@ describe('nobody approves what they were not shown', () => {
 
   it('a customer in a rule is that customer, and two of one name are told apart', async () => {
     const one = await shows(of(customer(ACME)), of(customer(ACME_TOO)))
-    expect([one.now, one.after]).toEqual([ACME, ACME_TOO].map((id) => `Refused whensomebody asks to approve a quote whose customer is Acme (${id.slice(0, 8)})`))
+    expect([one.now, one.after]).toEqual([ACME, ACME_TOO].map((id) => `WhoEverybodyMay they?RefusedWhatApproveWhenCustomer: Acme (${id.slice(0, 8)})changed`))
     expect(one.approve).toBe(true)
   })
 
@@ -865,7 +860,7 @@ describe('nobody approves what they were not shown', () => {
 
   it('two people they may not see are not one', async () => {
     const page = await shows(of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO }))
-    expect([page.now, page.after].map((side) => side.replace('Refused when', ''))).toEqual(['Somebody you may not see asks to approve a quote', 'Another person you may not see asks to approve a quote'])
+    expect([page.now, page.after].map((side) => side.replace(/changed.*/, ''))).toEqual(['WhoSomebody you may not see', 'WhoAnother person you may not see'])
   })
 
   it('has a yes where somebody they may not see is on both sides and what changes is not them', async () => {
@@ -1119,7 +1114,7 @@ describe('what this person is not told is not nothing', () => {
     fireEvent.click(button)
     const yes = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Put in force' })
     await waitFor(() => { expect(yes.getAttribute('aria-disabled')).toBe('false') })
-    expect(screen.getByRole('alertdialog').textContent).toContain('is above 15')
+    expect(screen.getByRole('alertdialog').textContent).toContain('Discount pct > 15')
   })
 
   it('has the focus on the page once the button that approved is gone', async () => {
@@ -1319,11 +1314,11 @@ describe('a refusal', () => {
     const seen: string[] = []
     Element.prototype.scrollIntoView = function (this: Element) { if (this.id !== '') seen.push(this.id) } // (and the entry of the menu)
     open(`/decisions/${RULE}#row-staff-approves`, { rule: rule(), versions: VERSIONS })
-    await part('Allowed when')
+    await tableNow()
     expect(seen).toEqual(['row-staff-approves'])
     cleanup()
     open(`/decisions/${RULE}#%`, { rule: rule(), versions: VERSIONS })
-    await part('Allowed when')
+    await tableNow()
     expect(seen).toHaveLength(1)
   })
 
@@ -1366,8 +1361,8 @@ describe('a hostile text', () => {
   it('in a rule, its rows and its reasons is text, and stands alone', async () => {
     const texts = { title: EVIL, description: EVIL }
     open(`/decisions/${RULE}`, { rule: rule(texts), versions: [version(SECOND, NOW, evil, { reason: EVIL, warnings: [{ field: '/rows/0/when', detail: EVIL }] })] })
-    const refused = await part('Refused when')
-    expect(refused.textContent).toContain('<img src=x onerror=alert(1)>')
+    await tableNow()
+    expect(main()).toContain('<img src=x onerror=alert(1)>')
     for (const node of document.querySelectorAll('main *, [data-home] *')) {
       const own = [...node.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.textContent).join('')
       if (own.includes('\u202E')) expect(node.closest('bdi'), own).not.toBeNull() // (a mark that turns the direction does not reach what stands beside it)
