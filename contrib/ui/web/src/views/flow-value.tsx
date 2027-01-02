@@ -8,8 +8,9 @@ import { type ReactNode, use, useId, useState } from 'react'
 import { TypedValue } from '../components/condition'
 import { Draw } from '../components/drawn'
 import { Fault } from '../components/fault'
+import { FormulaField } from '../components/formula-field'
 import { NoneFound } from '../components/none-found'
-import { ChangingContext, RecordPicker, inApp } from '../components/rule-value'
+import { ChangingContext, RecordPicker, inApp, useOwn } from '../components/rule-value'
 import { Button } from '../components/ui/button'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '../components/ui/command'
 import { NativeSelect, NativeSelectOption } from '../components/ui/native-select'
@@ -17,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popove
 import { Textarea } from '../components/ui/textarea'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
-import { calledName, calledUnder } from '../logic/condition'
+import { calledName, calledUnder, canCalculate } from '../logic/condition'
 import { fieldLabel, spaced, words } from '../logic/fields'
 import { type FlowFault, givenOf, isLiteral, typedValue } from '../logic/flow-faults'
 import { type FlowName, fits } from '../logic/flow-names'
@@ -26,7 +27,7 @@ import { refOptions } from '../logic/refs'
 import { UNSAID } from '../logic/rule-edit'
 import { type Place, says } from '../logic/words'
 import { type FieldDoc, parseJson } from '../sdk'
-import { calledKey, faultsAt, useBuild, useOwn } from './flow-build'
+import { calledKey, faultsAt, useBuild } from './flow-build'
 import { Written } from './flow-written'
 
 /** What is wrong there, or is still to be said, or to be known: the red is of the first alone. */
@@ -116,6 +117,12 @@ export function ValueField({ field, at, value, names, place, isName = false, onT
   const some = names.filter((name) => fits(field, name))
   const chosen = given.is === 'name' ? names.find((name) => name.field === given.name) : undefined
   const label = fieldLabel(field)
+  const compact = given.is === 'other' ? undefined : (
+    <div className="flex min-w-0 flex-wrap items-start gap-2 *:max-w-full">
+      {given.is !== 'name' && !isName && <div className="min-w-40 flex-1"><Input key={turn} field={field} value={given.is === 'typed' ? given.value : UNSAID} label={label} onTake={(next, isTyped) => { gives(typedValue(next)); onTake(typedValue(next), isTyped) }} /></div>}
+      <Picker label={label} chosen={chosen} names={some} place={place} onPick={(name) => { onTake(name.field) }} onType={isName || given.is !== 'name' ? undefined : () => { onTake(UNSAID) }} />
+    </div>
+  )
   return (
     <fieldset data-field={at} aria-labelledby={id} className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-h-8 items-center justify-between gap-2">
@@ -124,17 +131,14 @@ export function ValueField({ field, at, value, names, place, isName = false, onT
       </div>
       {isJson ? (
         <Written at={at} now={isLiteral(value) ? JSON.stringify(value.literal, null, 2) : ''} label={label} isOpen onTake={(text) => { onTake({ literal: parseJson(text) }) }} />
+      ) : !isName && !Array.isArray(field.options) && canCalculate(field.type) ? (
+        <FormulaField label={label} value={value} field={field} names={names} place={place} onTake={onTake}>{compact}</FormulaField>
       ) : given.is === 'other' || field.type === 'json' ? (
         <>
           <div className="min-w-0 leading-7 wrap-anywhere"><ChangingContext value={undefined}><Draw of={says(...valueWords(place, '', field.name, value))} /></ChangingContext></div>
           <p className="text-xs text-muted-foreground">{t('build.as-written')}</p>
         </>
-      ) : (
-        <div className="flex min-w-0 flex-wrap items-start gap-2 *:max-w-full">
-          {given.is !== 'name' && !isName && <div className="min-w-40 flex-1"><Input key={turn} field={field} value={given.is === 'typed' ? given.value : UNSAID} label={label} onTake={(next, isTyped) => { gives(typedValue(next)); onTake(typedValue(next), isTyped) }} /></div>}
-          <Picker label={label} chosen={chosen} names={some} place={place} onPick={(name) => { onTake(name.field) }} onType={isName || given.is !== 'name' ? undefined : () => { onTake(UNSAID) }} />
-        </div>
-      )}
+      ) : compact}
       {given.is === 'name' && chosen === undefined && <div className="min-w-0 wrap-anywhere"><Draw of={says(...valueWords(place, '', field.name, value))} /></div>}
       {given.is === 'name' && given.name.startsWith('$input.') && given.name !== '$input.id' && <p className="text-xs text-muted-foreground">{t('build.as-it-was', { one: spaced(startedBy(triggerOf(definition))) })}</p>}
       <FaultsOf of={faultsAt(faults, at)} />

@@ -757,3 +757,25 @@ describe('the settings', () => {
     expect(button('Approve')).toBeNull()
   })
 })
+
+it('names the failed cell of a calculation in the reason for stopping', async () => {
+  open(PAGE, { definition: flowOf({ stepId: 'fee', compute: { total: { '/': [10, 0] }, other: 2 } }), run: run({ node: 'fee', incident_code: 'value' }), steps: [step('fee', 'failed', { no: { code: 'value', cell: 'total' } })] })
+  await whole()
+  await says('Could not work out “total”.')
+})
+
+it.each(['too_large', 'value'])('names the calculation that stopped with %s in the heading and history', async code => {
+  open(PAGE, { definition: flowOf({ stepId: 'work_out', compute: { total: 1 } }, { stepId: 'big', compute: { fee: 2 } }), run: run({ node: 'big', incident_code: code }), steps: [step('work_out', 'completed'), step('big', 'failed', { no: { code } })] })
+  await whole()
+  if (code === 'too_large') expect(main()).toContain('64 KiB')
+  expect(main()).toContain('at “Big”')
+  expect(screen.getByText('Work out')).toBeTruthy()
+  expect(screen.getByText('Big')).toBeTruthy()
+  expect(main()).not.toContain('Refused,')
+})
+
+it.each([['too_large', 'The results of “Big” together exceed 64 KiB'], ['value', 'Something “Big” needs is missing']])('explains %s beside the stopped run in the list', async (code, brief) => {
+  open('/flow_runs', { definition: flowOf({ stepId: 'big', compute: { total: 2 } }), run: run({ node: 'big', incident_code: code }), steps: [step('big', 'failed', { no: { code } })] })
+  const list = await screen.findByRole('list', { name: 'Stopped' })
+  await within(list).findByText(brief)
+})

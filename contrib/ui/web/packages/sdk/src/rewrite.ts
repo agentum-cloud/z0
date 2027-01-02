@@ -4,7 +4,7 @@
 // A change in a JSON text that leaves the bytes of everything else as they are: how a number is spelled (`1.00`), the escapes, the white space.
 import { canonicalJson, isRecord, parseJson, pointer } from './json.ts'
 
-interface Span { readonly start: number; readonly end: number }
+interface Span { readonly start: number; readonly end: number; readonly key?: { start: number; end: number } }
 
 /** Where each value of a JSON text is, by its JSON Pointer. A text that has a member twice throws. */
 export function spansOf(text: string): ReadonlyMap<string, Span> {
@@ -15,7 +15,7 @@ export function spansOf(text: string): ReadonlyMap<string, Span> {
     return token.value
   }
   const spans = new Map<string, Span>()
-  function scan(token: RegExpExecArray, at: string, depth: number) {
+  function scan(token: RegExpExecArray, at: string, depth: number, key?: RegExpExecArray) {
     if (depth > 48) throw new RangeError()
     let last = token
     if (token[0] === '{') {
@@ -24,13 +24,13 @@ export function spansOf(text: string): ReadonlyMap<string, Span> {
         const name: unknown = JSON.parse(last[0])
         if (typeof name !== 'string' || keys.has(name)) throw new SyntaxError()
         keys.add(name)
-        scan(next(), at + pointer(name), depth + 1)
+        scan(next(), at + pointer(name), depth + 1, last)
       }
     } else if (token[0] === '[') {
       let i = 0
       for (last = next(); last[0] !== ']'; last = next()) scan(last, at + '/' + String(i++), depth + 1)
     }
-    spans.set(at, { start: token.index, end: last.index + last[0].length })
+    spans.set(at, { start: token.index, end: last.index + last[0].length, ...(key && { key: { start: key.index, end: key.index + key[0].length } }) })
   }
   scan(next(), '', 0)
   return spans
@@ -89,7 +89,11 @@ export function rewriteFlow(text: string, definition: unknown): string {
       const names = Object.keys(is).filter(name => is[name] !== undefined)
       const one = (name: string) => write(was[name], at + pointer(name), is[name], depth + 1)
       if (names.join('\n') === Object.keys(was).join('\n')) return inPlace(at, names.map(name => [at + pointer(name), one(name)]))
-      return held('{', '}', names.map(name => JSON.stringify(name) + (isPretty ? ': ' : ':') + one(name)), depth)
+      return held('{', '}', names.map(name => {
+        const span = spans.get(at + pointer(name))
+        const key = span?.key ? text.slice(span.key.start, span.start) : JSON.stringify(name) + (isPretty ? ': ' : ':')
+        return key + one(name)
+      }), depth)
     }
     if (Array.isArray(was) && Array.isArray(is)) {
       const before: readonly unknown[] = was

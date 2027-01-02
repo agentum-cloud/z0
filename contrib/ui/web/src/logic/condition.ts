@@ -6,6 +6,7 @@
 // offered is not opened (`openedOf`), and stays as it is written.
 import { t } from '../i18n'
 import type { Operation, Readable } from './catalogue'
+import { formula } from './expression'
 import { UUID, spaced, words } from './fields'
 import { refOptions } from './refs'
 import { NO_TIME, UNSAID, literalAt, partsOfLine, rowAt, sameTable } from './rule-edit'
@@ -18,6 +19,7 @@ type From = (typeof FROM)[number] | 'judged'
 export interface Name {
   /** As the grammar has it, `$old.amount`. */
   readonly field: string
+  readonly computed?: boolean
   readonly from: From
   readonly kind: string
   readonly among?: readonly string[] | undefined
@@ -101,11 +103,11 @@ export const namesRead = (node: unknown, names: readonly Name[]): readonly Name[
 // ---- What a name is called
 
 /** What a name is called by itself, "Amount". */
-export function calledName(place: Place, { field, from }: Name): string {
+export function calledName(place: Place, { field, from, computed }: Name): string {
   const [slot = '', name = ''] = field.includes('.') ? field.split('.') : ['', field]
   if (from === 'counted') return words(name)
   const given = from === 'input' || from === 'step' || place.flow !== undefined ? nameInFlow(place, field) : undefined
-  if (given !== undefined) return ENDED.test(field) ? t('read.ended', { step: given.step ?? '' }) : given.said
+  if (given !== undefined) return computed !== true && ENDED.test(field) ? t('read.ended', { step: given.step ?? '' }) : given.said
   if (from === 'who' || from === 'how') {
     const key = `read.${slot.slice(1)}-${name.replaceAll('_', '-')}`
     const said = t(key)
@@ -115,7 +117,7 @@ export function calledName(place: Place, { field, from }: Name): string {
 }
 /** How a step of a flow ended: it is empty where it went through. */
 const ENDED = /^\$steps\.\w+\.code$/
-const nameInFlow = (place: Place, field: string): Given | undefined => { const [, slot = '', name = ''] = /^(\$steps\.\w+|\$\w+)\.(\w+)$/.exec(field) ?? []; return place.flow?.named(slot, name) }
+export const nameInFlow = (place: Place, field: string): Given | undefined => { const [, slot = '', name = ''] = /^(\$steps\.\w+|\$\w+)\.(\w+)$/.exec(field) ?? []; return place.flow?.named(slot, name) }
 /** What a name of a flow is called under the heading of what gives it: "Amount". */
 export function calledUnder(place: Place, name: Name): string {
   const given = nameInFlow(place, name.field)
@@ -148,10 +150,10 @@ const OWN: Readonly<Record<string, readonly Way[]>> = {
 /** The comparisons that the page has words for, in the order in which they are offered; those between two sets are read and not made here. */
 const SAID = ['eq', 'ne', 'lte', 'lt', 'gte', 'gt', 'in', 'not_in']
 
-function everyWay({ field, from, kind, empty, cmps }: Name): readonly Way[] {
+function everyWay({ field, from, kind, empty, cmps, computed }: Name): readonly Way[] {
   const own = OWN[field]
   if (own !== undefined) return own
-  if (/(^|\.)created_via$/.test(field) || ENDED.test(field)) return EMPTY
+  if (computed !== true && (/(^|\.)created_via$/.test(field) || ENDED.test(field))) return EMPTY
   if (kind === 'bool') return [...YES, ...(empty && from !== 'who' ? EMPTY : [])]
   // (a set is held against one value, and an age has words for more and for less alone)
   const all = kind.startsWith('[]') ? ['has', 'lacks'] : field === '$request.auth_age' ? ['lte', 'lt', 'gte', 'gt'] : SAID
@@ -166,11 +168,11 @@ export const isSameWay = (a: Way, b: Way): boolean => a.op === b.op && 'whole' i
 
 const isList = (op: string): boolean => op === 'in' || op === 'not_in'
 /** What a comparison is called, for a choice of them. */
-export function wayWords({ field, kind }: Name, { op, ...way }: Way): string {
+export function wayWords({ field, kind, computed }: Name, { op, ...way }: Way): string {
   const isLater = (kind === 'time' || kind === 'date') && /^[gl]t/.test(op)
   if (!('whole' in way)) return t(`way.${isLater ? 'time-' : ''}${op.replace('_', '-')}`)
   const { whole } = way
-  if (ENDED.test(field)) return t(op === 'eq' ? 'way.went' : 'way.went-not')
+  if (computed !== true && ENDED.test(field)) return t(op === 'eq' ? 'way.went' : 'way.went-not')
   if (whole === null) return t(op === 'eq' ? 'way.empty' : 'way.filled')
   return typeof whole === 'boolean' ? t(whole ? 'value.yes' : 'value.no') : t(`way.${field === '$actor.via' ? '' : sameTable(whole, ME) ? 'wrote-' : 'wrote-both-'}${op}`)
 }
@@ -194,7 +196,7 @@ export function otherNames(name: Name, op: string, names: readonly Name[], place
   if (isList(op)) return name.kind === 'ref' || WROTE.test(name.field) ? names.filter(({ from, kind }) => from === 'counted' && (kind === '[]ref' || kind === MAKERS)) : []
   if (name.kind.startsWith('[]')) return []
   // (a flow compares two of the same kind, and ids of one list)
-  if (place.flow !== undefined) return names.filter((one) => one.from !== 'record' && one.field !== name.field && one.kind === name.kind && one.list === name.list && sameTable(one.among ?? null, name.among ?? null) && !ENDED.test(one.field))
+  if (place.flow !== undefined) return names.filter((one) => one.from !== 'record' && one.field !== name.field && one.kind === name.kind && one.list === name.list && sameTable(one.among ?? null, name.among ?? null) && (one.computed === true || !ENDED.test(one.field)))
   return names.filter((one) => {
     if (one.from === 'judged') return FROM_JUDGED.has(op) && one.kind === name.kind && (isOrdered(name.kind) || (name.kind === 'ref' ? isOneList(name, one, place) : bareOf(one.field) === name.field))
     if (one.from === 'record' || one.field === name.field || one.from === 'how') return false
@@ -207,7 +209,7 @@ export function otherNames(name: Name, op: string, names: readonly Name[], place
 /** What a value of a name is, for its box: undefined where nobody can say which there are. */
 export function valueOf(name: Name, place: Place): (Omit<Spot, 'at'> & { readonly list?: string | undefined }) | undefined {
   const { field, among, kind } = name
-  if (field === '$actor.id' || field === '$actor.via' || WROTE.test(field)) return { is: 'who' }
+  if (field === '$actor.id' || field === '$actor.via' || (!name.computed && WROTE.test(field))) return { is: 'who' }
   if (bareOf(field) === 'created_kind') return { is: 'choice', among: ['person', 'agent', 'service'] }
   if (among !== undefined) return { is: 'choice', among }
   if (field === '$request.auth_age') return { is: 'seconds' }
@@ -223,6 +225,11 @@ export function valueOf(name: Name, place: Place): (Omit<Spot, 'at'> & { readonl
   return { is, type: kind }
 }
 
+export function canCalculate(kind: string, name?: Name): boolean {
+  if (name && (name.among || name.from === 'who' || name.from === 'how' || (!name.computed && WROTE.test(name.field)))) return false
+  return NUMBERS.has(kind) || kind === 'string' || kind === 'time' || kind === 'date'
+}
+
 export function othersOf(name: Name, op: string, names: readonly Name[], place: Place): readonly Other[] {
   const named = otherNames(name, op, names, place).length > 0 ? (['name'] as const) : []
   const value = valueOf(name, place) === undefined ? [] : isList(op) ? (['values'] as const) : (['value'] as const)
@@ -235,7 +242,9 @@ function otherOf(name: Name, op: string, right: unknown, names: readonly Name[],
   const [word, of] = isObject(right) ? (Object.entries(right)[0] ?? []) : []
   const found = ((): Other | undefined => {
     if (word === 'ref') return otherNames(name, op, names, place).some(({ field }) => field === of) ? 'name' : undefined
+    if (word === 'now' && typeof of === 'string' && duration(of) === '' && !place.still && !place.counted && name.kind === 'time') return 'value'
     if (word === 'now') return typeof of !== 'string' || (duration(of) === '' || (duration(of) === undefined && !NO_TIME.test(of))) ? undefined : of.startsWith('-') ? 'ago' : 'ahead'
+    if (!place.counted && word !== undefined && formula(right) && !isList(op) && canCalculate(name.kind, name)) return 'value'
     const held = Array.isArray(right) ? (right as unknown[]) : [right]
     const spot = valueOf(name, place)
     const fits = (one: unknown) => {
@@ -317,7 +326,7 @@ export function emptiesIn(node: unknown, names: readonly Name[]): readonly Name[
   const atom = shape(node)
   if (atom === undefined || !('slot' in atom) || atom.right === null) return []
   const [ref] = isObject(atom.right) ? Object.values(atom.right) : []
-  return names.filter((name) => name.empty && ['record', 'input', 'step', 'old', 'new', 'counted', 'judged'].includes(name.from) && !ENDED.test(name.field) && (name.field === fieldOf(atom) || name.field === ref))
+  return names.filter((name) => name.empty && ['record', 'input', 'step', 'old', 'new', 'counted', 'judged'].includes(name.from) && (name.computed === true || !ENDED.test(name.field)) && (name.field === fieldOf(atom) || name.field === ref))
 }
 
 // ---- What is never so

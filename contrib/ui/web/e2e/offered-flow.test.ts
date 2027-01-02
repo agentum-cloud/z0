@@ -7,15 +7,16 @@ import { describe, expect, it } from 'vitest'
 import type { Json } from '../src/__fixtures__/grammar'
 import { type Catalogue, type Operation, type ResourcePage, catalogueOf, fieldsOf, manyOf, readablesOf } from '../src/logic/catalogue'
 import { type Name, comparedIn } from '../src/logic/condition'
+import { parseFormula } from '../src/logic/expression'
 import { spaced } from '../src/logic/fields'
 import { type Target, addBranch, addCase, itemsIn, setStep, setWhen, stepsIn } from '../src/logic/flow-edit'
 import { bodyOf, faultsIn, isCallable, isOfOne, neverGiven, typedValue } from '../src/logic/flow-faults'
 import { type FlowName, fits, idField, keeping, namesBefore } from '../src/logic/flow-names'
 import type { FlowPages } from '../src/logic/flow-read'
 import { type Place, isObject } from '../src/logic/words'
-import { type FieldDoc, readFlow } from '../src/sdk'
+import { type FieldDoc, canonicalJson, computeFields, parseJson, readFlow } from '../src/sdk'
 import { type Build, readsAt } from '../src/views/flow-build'
-import { ID, given, made } from './offer'
+import { ID, formulas, given, made } from './offer'
 
 const url = process.env['Z0_E2E_URL'] ?? ''
 const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${process.env['Z0_E2E_TOKEN'] ?? ''}` }
@@ -137,12 +138,79 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
     expect(faults).toEqual([])
   })
 
+  it('saves the fields a calculation offers and reads the exact values back', async () => {
+    if (!app) return
+    const base = begun(app, 'invoice')
+    const scope = namesBefore(app, base, readingOf(app, base).draft, 2, undefined)
+    const expressions = ['null', '0', 'false', '""', '9007199254740993', 'round(abs(-2.355), 2)', 'min(1, max(2, 3))', 'trim(" a ")', 'fold("ABC")', 'length("two")', 'split_part("a/b","/",2)', 'date(now("-1h"), "UTC")', 'now("24h")', 'concat($input.customer, " paid")', '($input.amount - 1) × 2 ÷ 3 + 4', '$input.id', '1 / 0']
+    const compute = Object.fromEntries(expressions.map((text, i) => {
+      const read = parseFormula(text)
+      return ['c' + String(i), read.ok ? read.value : expect.fail(text)]
+    }))
+    const step = { stepId: 'fee', compute }
+    const fields = computeFields(step, scope)
+    expect(fields.filter(cell => !cell.kind)).toEqual([])
+    const computed = withSteps(base, [step])
+    const after = namesBefore(app, computed, readingOf(app, computed).draft, 3, undefined)
+    const offered = after.filter(one => one.step === 'fee')
+    expect(offered.map(one => one.field)).toEqual(fields.map(one => one.field))
+    const full = withSteps(computed, [
+      { stepId: 'copy', compute: Object.fromEntries(fields.map(cell => [cell.name, cell.field])) },
+      { stepId: 'read', operationId: 'get_invoice', parameters: { id: '$steps.fee.c15' } },
+      { stepId: 'change', operationId: 'patch_invoice', parameters: { id: '$steps.fee.c15' }, requestBody: { amount: { round: [{ ref: '$steps.fee.c5' }, 0] } } },
+      { stepId: 'write', operationId: 'create_product', requestBody: { name: { concat: [{ ref: '$steps.fee.c13' }, '!'] } } },
+    ])
+    expect(faultsIn(full, readingOf(app, full).draft, app, app.pages)).toEqual([])
+    expect(await faultsOf(full)).toEqual([])
+    const saved = await call('POST', '/flow_versions', { flow_id: flow, definition: full })
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201)
+    const reply = await fetch(url + '/flow_versions/' + String(saved.body['id']), { headers })
+    expect(reply.status).toBe(200)
+    const doc = parseJson(await reply.text()) as Json
+    expect(canonicalJson((stepsIn(doc['definition'])[2] as Json)['compute'])).toBe(canonicalJson(compute))
+    const checks = conditions(offered, readsAt(readingOf(app, full), { to: 'when', key: 'copy' }).place)
+    expect(checks.length).toBeGreaterThan(40)
+    for (const some of inParts(checks, 80)) expect(await faultsOf(withSteps(computed, some.map((when, i) => ({ stepId: 'test_' + String(i), when, delay: '1h' }))))).toEqual([])
+  })
+
+  it('saves every offered function, both reference forms of computed numbers, empty values and text for choices', async () => {
+    if (!app) return
+    const trigger = { type: 'estate.create' }
+    const place = readsAt(readingOf(app, { trigger, steps: [] }), { to: 'criteria' }).place
+    const compute = { ...Object.fromEntries(formulas(place).map(({ value }, i) => ['f' + String(i), value])), whole: 5, rounded: { round: [1.5, 0] }, copied: '$input.rooms', empty: null, word: 'flat' }
+    const base = { trigger, steps: [{ stepId: 'a', compute }] }
+    const names = namesBefore(app, base, readingOf(app, base).draft, 1, undefined)
+    const fields = bodyOf(app.pages.get('estate')?.operations.get('patch_estate') ?? expect.fail())
+    const steps: object[] = []
+    for (const [key, cells] of [['rooms', ['whole', 'rounded', 'empty']], ['price', ['copied']], ['kind', ['word']]] as const) {
+      const field = fields.find(one => one.name === key) ?? expect.fail(key)
+      for (const cell of cells) {
+        const ref = '$steps.a.' + cell
+        expect(names.some(one => one.field === ref && fits(field, one)), ref).toBe(true)
+        for (const value of [ref, { ref }]) steps.push({ stepId: 'change_' + String(steps.length), operationId: 'patch_estate', parameters: { id: '$input.id' }, requestBody: { [key]: value } })
+      }
+    }
+    const full = withSteps(base, steps)
+    const faults = faultsIn(full, readingOf(app, full).draft, app, app.pages)
+    expect(faults.filter(one => one.is !== 'note')).toEqual([])
+    expect(faults.filter(one => one.at.endsWith('/kind'))).toHaveLength(2)
+    expect(await faultsOf(full)).toEqual([])
+  })
+
   it('what the page finds wrong is refused, and nothing that the save refuses for what a step reads is passed over', { timeout: 60_000 }, async () => {
     if (app === undefined) return
     const big = { field: '$input.amount', gt: 1000 }
     const product = (stepId: string, name: unknown, more: object = {}) => ({ stepId, ...more, operationId: 'create_product', requestBody: { name } })
     const keeps = { outputs: { called: '$response.body#/name' } }
     for (const [definition, at] of [
+      ...['$input.extras', '$input.plan', '$input.door_code', '$x'].map(x => [{ trigger: { type: 'estate.create' }, steps: [{ stepId: 'a', compute: { x } }] }, '/steps/0/compute/x'] as const),
+      ...[{ concat: ['a', 'b'] }, { future: [1, 2] }].map(price => [{ trigger: { type: 'estate.create' }, steps: [{ stepId: 'a', operationId: 'patch_estate', parameters: { id: '$input.id' }, requestBody: { price } }] }, '/steps/0/requestBody/price'] as const),
+      [{ steps: [product('a', { '+': [1, 2] })] }, '/steps/0/requestBody/name'],
+      [{ steps: [{ stepId: 'a', compute: { x: 1, y: { ref: '$steps.a.x' } } }] }, '/steps/0/compute/y/ref'],
+      [{ steps: [{ stepId: 'a', compute: { x: '$steps.b.x' } }, { stepId: 'b', compute: { x: 1 } }] }, '/steps/0/compute/x'],
+      [{ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', compute: { x: 1 }, when: big }, { stepId: 'b', compute: { y: { ref: '$steps.a.x' } }, when: { not: big } }] }, '/steps/1/compute/y/ref'],
+      [{ trigger: { schedule: { cron: '0 9 * * *', tz: 'UTC' } }, steps: [{ stepId: 'a', compute: { x: '$input.amount' } }] }, '/steps/0/compute/x'],
+      [{ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', compute: { x: '$input.id' } }, { stepId: 'b', operationId: 'get_product', parameters: { id: '$steps.a.x' } }] }, '/steps/1/parameters/id'],
       [{ trigger: { type: 'invoice.create' }, steps: [product('a', 'x', { when: big, ...keeps }), product('b', '$steps.a.called', { when: { not: big } })] }, '/steps/1/requestBody/name'],
       [{ trigger: { type: 'invoice.create' }, steps: [product('a', '$steps.b.called'), product('b', 'x', keeps)] }, '/steps/0/requestBody/name'],
       [{ trigger: { schedule: { cron: '0 9 * * *', tz: 'UTC' } }, steps: [product('a', '$input.customer')] }, '/steps/0/requestBody/name'],

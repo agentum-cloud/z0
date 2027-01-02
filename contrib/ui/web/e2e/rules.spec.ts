@@ -4,7 +4,7 @@
 // The rules and the approvals of examples/erp, which two owners change together: one asks, the other reads what would change and says yes on a phone, and the
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
 import { AxeBuilder } from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { SCREENS, ask, askAlike, askAndApprove, askOthers, button, call, change, newVersion, open, phoneOf, quoteOf, showRefused, title, toast, vote, yes } from './erp'
 import { lookAtAll } from './looks'
 import { expect, geometry, onPhone, pressEveryControl, test } from './page'
@@ -318,10 +318,15 @@ test('a FIRST result formula stays a draft until its author saves a new version'
     if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/decision_versions')) writes.push(r.postData() ?? '')
   })
   await open(page, 'owner', original)
+  const type = async (box: Locator, text: string) => {
+    await box.focus()
+    await box.selectText()
+    await page.keyboard.type(text)
+  }
   const edit = page.getByRole('button', { name: 'Edit formula', exact: true })
   await expect(edit).toBeVisible()
-  await page.getByRole('textbox', { name: /\$input\.amount/ }).fill('21')
-  await page.getByRole('textbox', { name: /\$input\.heads/ }).fill('2')
+  await type(page.getByRole('textbox', { name: 'Amount · whole number' }), '21')
+  await type(page.getByRole('textbox', { name: 'Heads · whole number' }), '2')
   await page.getByRole('button', { name: 'Try saved table' }).click()
   await expect(page.getByText('Server result · Row price · price = 10.5')).toBeVisible()
   for (const width of [1280, 390]) {
@@ -331,8 +336,8 @@ test('a FIRST result formula stays a draft until its author saves a new version'
     const dialog = page.getByRole('dialog')
     const formula = dialog.getByRole('textbox', { name: 'Formula', exact: true })
     await expect(formula).toBeFocused()
-    await expect(formula).toHaveValue('$input.amount / $input.heads')
-    await formula.fill('($input.amount / $input.heads) + 1')
+    await expect(formula).toHaveValue('[Amount] ÷ [Heads]')
+    await type(formula, '[Amount] ÷ [Heads] + 1')
     await expect(dialog.getByText('11.5', { exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').analyze()
@@ -350,7 +355,7 @@ test('a FIRST result formula stays a draft until its author saves a new version'
     }
   }
   const quick = page.getByRole('textbox', { name: 'Number 1' })
-  await quick.fill('2')
+  await type(quick, '2')
   await expect(page.getByText('12.5', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
   await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
@@ -368,10 +373,10 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   expect((await call(page, 'owner', 'GET', original))['table']).toEqual(table)
   // Prove the digits through a second save, including an undo, with a fresh browser read.
   const firstPath = new URL(page.url()).pathname
-  await quick.fill('9007199254740993')
+  await type(quick, '9007199254740993')
   await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
   await expect(page.getByRole('button', { name: 'Apply to draft' })).toHaveCount(0)
-  await quick.fill('0')
+  await type(quick, '0')
   await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
   await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
   await expect(quick).toHaveValue('9007199254740993')
@@ -381,8 +386,8 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   await expect(quick).toHaveValue('9007199254740993')
   expect(writes).toHaveLength(2)
   expect(writes[1]).toContain('9007199254740993')
-  await page.getByRole('textbox', { name: /\$input\.amount/ }).fill('21')
-  await page.getByRole('textbox', { name: /\$input\.heads/ }).fill('2')
+  await type(page.getByRole('textbox', { name: 'Amount · whole number' }), '21')
+  await type(page.getByRole('textbox', { name: 'Heads · whole number' }), '2')
   await page.getByRole('button', { name: 'Try saved table' }).click()
   await expect(page.getByText('Server result · Row price · price = 9007199254741003.5')).toBeVisible()
   const secondPath = new URL(page.url()).pathname
@@ -390,7 +395,7 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   const dialog = page.getByRole('dialog')
   const formula = dialog.getByRole('textbox', { name: 'Formula', exact: true })
   const precise = '0.12345678901234567'
-  await formula.fill(`($input.amount / $input.heads) + ${precise}`)
+  await type(formula, `[Amount] ÷ [Heads] + ${precise}`)
   await dialog.getByText('Compare JSON').click()
   await expect(dialog.locator('pre').first()).toContainText('9007199254740993')
   await expect(dialog.locator('pre').last()).toContainText(precise)
@@ -399,7 +404,7 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   // before WebKit moves focus into the quick editor.
   await expect(edit).toBeFocused()
   await expect(quick).toHaveValue(precise)
-  await quick.fill('0')
+  await type(quick, '0')
   await expect(quick).toHaveValue('0')
   await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
   await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
@@ -410,12 +415,12 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   await expect(quick).toHaveValue(precise)
   expect(writes).toHaveLength(3)
   expect(writes[2]).toContain(precise)
-  await page.getByRole('textbox', { name: /\$input\.amount/ }).fill('21')
-  await page.getByRole('textbox', { name: /\$input\.heads/ }).fill('1')
+  await type(page.getByRole('textbox', { name: 'Amount · whole number' }), '21')
+  await type(page.getByRole('textbox', { name: 'Heads · whole number' }), '1')
   await page.getByRole('button', { name: 'Try saved table' }).click()
   await expect(page.getByText('Server result · Row price · price = 21.12345678901234567')).toBeVisible()
   await open(page, 'bob', new URL(page.url()).pathname.slice('/app'.length))
-  await expect(page.getByRole('textbox', { name: /\$input\.amount/ })).toHaveValue('')
+  await expect(page.getByRole('textbox', { name: 'Amount · whole number' })).toHaveValue('')
   await expect(page.getByText(/Server result · Row/)).toHaveCount(0)
   expect(refused).toEqual([])
   await open(page, 'sam', original)

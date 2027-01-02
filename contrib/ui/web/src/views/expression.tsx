@@ -3,7 +3,7 @@
 
 import { Save, Undo2 } from 'lucide-react'
 import { createContext, type ReactNode, use, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CellResult, ExpressionEditor, SampleInputs, type Context, checkCell } from '../components/expression'
+import { FormulaField, type Context, tableField } from '../components/formula-field'
 import { ProblemPanel } from '../components/problem'
 import { Question } from '../components/question'
 import { Badge } from '../components/ui/badge'
@@ -309,16 +309,17 @@ function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; c
   const reasonId = useId()
   const [quick, setQuick] = useState<{ index: number; text: string }>()
   const value = history.at(-1)
-  const leaves = quickEdit(value)
+  const table = tableField(context)
+  const leaves = quickEdit(value, table.labels)
   const quickText = quick && leaves[quick.index]?.replace(quick.text)
-  const text = quickText ?? formula(value)
-  const draft = { text, samples }
-  const check = checkCell(context, draft)
+  const shown = formula(value, 0, table.labels)
+  const text = quickText ?? shown
   const dirty = canonicalJson(value) !== canonicalJson(cell.value)
   const { question, over } = useLeave(dirty || quick !== undefined)
   const action = useActions(info, context, over)
   const { trial, problem } = action
   const locked = action.stopped || action.busy
+  const check = table.check(text, samples, next => { action.clear(); setSamples(next) }, locked)
   const apply = (next: unknown, values: Samples) => {
     action.clear()
     setSamples(values)
@@ -329,7 +330,7 @@ function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; c
     <div className="flex min-w-0 flex-col gap-4 text-sm">
       <ResultPicker sheet={info.sheet} selected={cell.pointer} select={select} restoreFocus={restoreFocus} disabled={locked || dirty || !!quick} />
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <code className="min-w-0 font-medium wrap-anywhere">{formula(value)}</code>
+        <code className="min-w-0 font-medium wrap-anywhere">{shown}</code>
         <Badge variant="secondary">{t(dirty ? 'expr.draft' : 'expr.saved')}</Badge>
       </div>
       {!info.write && <p>{t('expr.cannot-save')}</p>}
@@ -371,7 +372,7 @@ function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; c
               </Button>
             </>
           )}
-          <ExpressionEditor context={{ ...context, cell: { ...cell, value } }} initial={draft} apply={apply} />
+          <FormulaField table={table} value={value} initial={text} samples={samples} apply={apply} />
           {history.length > 1 && (
             <Button
               variant="ghost"
@@ -388,19 +389,9 @@ function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; c
         </div>
       )}
       <div className="grid min-w-0 items-start gap-3 md:grid-cols-2">
-        <CellResult check={check} />
-        <SampleInputs
-          disabled={locked}
-          sources={sources}
-          samples={samples}
-          invalid={check.invalid}
-          change={(s) => {
-            action.clear()
-            setSamples(s)
-          }}
-        />
+        {check.result}
       </div>
-      {dirty && <p className="wrap-anywhere">{t('expr.original', { value: formula(cell.value) })}</p>}
+      {dirty && <p className="wrap-anywhere">{t('expr.original', { value: formula(cell.value, 0, table.labels) })}</p>}
       {dirty && info.write && (
         <div className="flex max-w-2xl flex-col gap-1">
           <label htmlFor={reasonId} className="font-medium">{t('edit.reason')}</label>

@@ -5,7 +5,8 @@
 // The text of the definition is the one state: what is drawn is read from it, and a change is made at its place, so what the page does not know keeps every byte. What comes of it
 // is another version (version-edit.tsx).
 import { CircleAlert } from 'lucide-react'
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Actors } from '../components/actor'
 import { Question } from '../components/question'
@@ -297,7 +298,9 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
     return [...(other === undefined ? [] : [who(textOf(other.rule, 'updated_by'))]), ...idsOfNotes([...words.notes, ...words.steps.flatMap((step) => [step, ...step.steps]).flatMap(({ notes }) => notes)])]
   }, [definition, app.terms, other])
 
-  const shown = <Form box={form} />
+  // Keep the same form and its open editors when the available width changes.
+  const [host] = useState(() => document.createElement('div'))
+  const attach = useCallback((slot: HTMLDivElement | null) => { slot?.append(host) }, [host])
   return (
     <PendingJson value={json}><Actors ids={ids}>
       <VersionPage
@@ -333,8 +336,9 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
             )}
             <FaultsOf of={faults.filter(({ at, is }) => at === '/steps' && is === 'wrong')} />
             <div ref={box} inert={saving} className={isWide ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,26rem)] items-start gap-6' : 'flex min-w-0 flex-col gap-6'}>
-              <div className="mx-auto w-full max-w-2xl min-w-0"><Steps under={isWide ? null : <div className="pt-2">{shown}</div>} /></div>
-              {isWide && <div className="sticky top-20 max-h-[calc(100dvh-6rem)] min-w-0 overflow-y-auto rounded-xl p-0.5">{shown}</div>}
+              <div className="mx-auto w-full max-w-2xl min-w-0"><Steps under={isWide ? null : <div ref={attach} className="pt-2" />} /></div>
+              {isWide && <div ref={attach} className="sticky top-20 max-h-[calc(100dvh-6rem)] min-w-0 overflow-y-auto rounded-xl p-0.5" />}
+              {createPortal(<Form box={form} />, host)}
             </div>
             <AsWritten at="" label={t('build.written-whole')} />
             {open !== undefined && (

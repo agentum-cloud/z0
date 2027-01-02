@@ -358,7 +358,7 @@ An action that the rule names in another place, as under a `not` or in a group, 
 - On the left stands what a condition may read, with a search: the record, as it is, before the change and after it; who asks, and how; and what the rule counts. What the actions of the line cannot read says so and takes no press.
 - In the middle stand the conditions. Each is a name, a comparison, and a value, several values or another name. A group says "All of these", "Any of these" or "None of these".
   A rule nests [two levels deep](policy-reference.md#what-is-refused-when-the-document-is-read), and one where the line lists fields, so what would go deeper is not offered. Beside an action or another condition "None of these" is too deep: say the opposite of each there.
-- What the page has no boxes for, as a formula, is shown as it is written. It stays as it is until you take it away.
+- What the page has no boxes for is shown as it is written. It stays as it is until you take it away.
 - On the right you choose who asks for what on which record, as in a trial (below). **"Is it so?"** then says of each condition and each group "So here", "Not so here" or "It cannot be told here". The service says it.
   A change is judged on the record as it is and as it will be, so it may be "So before the change, not after it". A line that allows has to be so on both, and one that refuses does so where one of them fits.
 - So "Status is New" never holds for the step that makes it Approved. The page says so before you try it, and changes it to the status before the change. Where the line has actions with no record before, as to open or to create, give the step a line of its own.
@@ -383,7 +383,7 @@ An action that the rule names in another place, as under a `not` or in a group, 
 - "Use this number" leads back to the conditions, where it stands as a name and waits for what it is compared with. The page calls it after what is counted, and you may give it another name. Equal numbers are one: where the rule has it already, the box says under which name.
 
 **"What it counts"** stands under the lines: each number with how it is worked out, and the lines that read it. One that is read is not taken away.
-"Change" says first which lines change with it. What the box cannot say, as a formula, an average or a path, is read there, and its numbers are changed by a press.
+"Change" says first which lines change with it. What the box cannot say, such as an average or a path, is read there, and its numbers are changed by a press.
 The yeses that a line waits for are none of these: they belong to their line.
 
 #### A value, the check and the trial
@@ -393,7 +393,7 @@ The yeses that a line waits for are none of these: they belong to their line.
 - **A person or a record is chosen from its list**, and no id is typed. A value in something that several lines count with says so first: "This changes 3 lines", with their names.
 - **The key of a line stays as it was**, whatever its name is by now. It stands under "Exactly as it is written".
 - **Nothing else of the rule is changed,** but that a number may lose the zeros at its end: 1.50 is 1.5, and says the same.
-- **What the page does not know is shown as it is written** and stays so. A formula is read here, and each number of it is changed by a press.
+- **What the page does not know is shown as it is written** and stays so. Press **Edit formula** beside a comparison value to work it out.
   That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written: they have no box of conditions.
 - **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value, its condition or its line. A line that opens nothing says so where it stands, with the lines that are why. "It can be saved" says no more than that: read what it changes on the page of the version.
 - **"Try it as…"** asks what the change does before it is saved, as below.
@@ -501,11 +501,18 @@ Use Check again after a rule changes. Review and activate one version at a time.
 | You want | Do this |
 |---|---|
 | say what starts it | the first card: something that happens to a record, and only which ones; the clock, on some days at an hour in a time zone; or somebody by hand |
-| add a step | on an empty flow one of the buttons, then a plus, between two steps or in a way of an "if": **Call an action**, **Wait for a state**, **Wait a while**, or **If, else** |
-| say what an action is given | type a value, or **Take it from…** a field of the record that started the flow, or what an earlier step gave. Only what is there by then, and fits the field, is in the list. A field of any JSON takes what you write |
+| add a step | on an empty flow one of the buttons, then a plus, between two steps or in a way of an "if": **Work out a value**, **Call an action**, **Wait for a state**, **Wait a while**, or **If, else** |
+| use a result more than once | **Work out a value**, name the cell and press **Edit formula**. **Add a cell** for each other result. Every cell reads what was there before the step. To use a result, add another step |
+| rename a cell | change **Cell name** and press Enter. Its readers follow. Change those readers before removing the cell |
+| say what an action is given | type a value, press **Edit formula**, or **Take it from…** a field of the record that started the flow, or what an earlier step gave. Only what is there by then, and fits the field, is in the list. A field of any JSON takes what you write |
 | take another way sometimes | **If, else**, then **Add an "else if"** or **Add an "else"**. A way is moved or taken away with its steps |
 | call a step something else | **What the step is called**. Every place that reads the step follows |
 | take something back | **Undo**, one change at a time |
+
+**Edit formula** works the same way in a cell, a value sent to an action and a comparison in a rule. Choose a field by where it comes from,
+or type a formula such as `round(105 / 2, 0)`. Select part of the formula and press a function to wrap it. Put text in double quotes.
+The result beside it uses only the samples you enter here. Leave a sample blank for an unknown value. Type `null` for an empty value,
+`0` for zero or `""` for empty text. An unavailable source is marked separately. **Apply to draft** changes the value. Samples stay on the page.
 
 - A field of the record that started the flow is what it was then. A step that looks at the record reads it as it is by now.
 - A step whose refusal is expected gives something only where it went through. Ask that of the step that reads it, and its fields are in the list.

@@ -9,8 +9,10 @@ import { Several } from '../components/choices'
 import { Notes } from '../components/drawn'
 import { DurationInput } from '../components/duration-input'
 import { Fault } from '../components/fault'
+import { FormulaField } from '../components/formula-field'
+import { pointer } from '../sdk'
 import { Link } from '../components/link'
-import { ChangingContext } from '../components/rule-value'
+import { ChangingContext, useOwn } from '../components/rule-value'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from '../components/ui/native-select'
@@ -28,7 +30,7 @@ import { useLoad } from '../logic/load'
 import { heldOf, taken } from '../logic/rule-edit'
 import { RULES, editOfRule, readChoice, unreadOf } from '../logic/rule-read'
 import { calledDrawn, calledIn, isObject, rowsIn, treeOf } from '../logic/words'
-import { type Makes, START, type Then, calledKey, doesOf, faultsAt, made, nameFor, useBuild, useOwn } from './flow-build'
+import { type Makes, START, type Then, calledKey, doesOf, faultsAt, made, nameFor, useBuild } from './flow-build'
 import { ConditionOf } from './flow-conditions'
 import { KIND_NAMES } from './flow-steps'
 import { FaultsOf, ValueField } from './flow-value'
@@ -207,6 +209,7 @@ function StepForm({ here }: { here: Here }) {
       <FaultsOf of={faults.filter((one) => one.at === at)} />
       {kind === undefined && <Small>{t('build.not-known')}</Small>}
       {kind === 'open' && <Becomes here={here} />}
+      {kind === 'compute' && <ComputeForm {...props} />}
       {kind === 'call' && <CallForm {...props} />}
       {kind === 'wait' && <WaitForm {...props} />}
       {kind === 'delay' && <Span label={t('build.how-long')} at={`${at}/delay`} value={String(step['delay'])} onTake={(delay) => { onPut({ ...step, delay }, { typed: `${at}/delay` }) }} />}
@@ -236,7 +239,7 @@ function StepForm({ here }: { here: Here }) {
 /** That an earlier step ran out of time, or was refused, by one press. */
 function Ends({ here }: { here: Here }) {
   const { definition, app, draft, onEdit } = useBuild()
-  const names = namesBefore(app, definition, draft, here.index, here.arm?.holds).filter(({ field }) => field.endsWith('.code'))
+  const names = namesBefore(app, definition, draft, here.index, here.arm?.holds).filter(({ field, computed }) => computed !== true && field.endsWith('.code'))
   const place = flowPlace(definition, app.terms, startedBy(triggerOf(definition)))
   if (names.length === 0) return null
   return (
@@ -261,7 +264,7 @@ function Becomes({ here: { index, step } }: { here: Here }) {
   }
   return (
     <fieldset aria-label={t('build.choose-what')} className="flex flex-wrap gap-2">
-      {KIND_NAMES.map((kind) => <Button key={kind} type="button" variant="outline" onClick={() => { turn(kind) }}>{t(`build.add-${kind}`)}</Button>)}
+      {KIND_NAMES.map((kind) => <Button key={kind} type="button" variant="outline" onClick={() => { turn(kind) }}>{t(kind === 'compute' ? 'compute.add' : `build.add-${kind}`)}</Button>)}
     </fieldset>
   )
 }
@@ -555,5 +558,56 @@ export function Form({ box }: { box: RefObject<HTMLElement | null> }) {
         {here !== undefined && !isOnly && <Button type="button" variant="outline" size="sm" onClick={(event) => { if (event.detail < 2) askToTake() }}><Trash2 aria-hidden="true" />{t('build.take-step-away')}</Button>}
       </div>
     </section>
+  )
+}
+
+function ComputeForm({ here: { step }, at, names, named, onPut }: StepProps) {
+  const { app, draft, faults, onText } = useBuild()
+  const [blocked, setBlocked] = useState<string>()
+  const cells = step['compute'] as Json
+  const id = String(step['stepId'])
+  const place = flowPlace(named, app.terms, '')
+  const base = at + '/compute'
+  const add = () => {
+    let name = 'result'
+    for (let i = 2; Object.hasOwn(cells, name); i++) name = 'result_' + String(i)
+    onPut({ ...step, compute: { ...cells, [name]: {} } }, { aim: { to: 'place', at: base + pointer(name) } })
+  }
+  return (
+    <Part title={t('flow.compute')} at={base}>
+      <Small>{t('compute.before')}</Small>
+      <FaultsOf of={faults.filter(one => one.at === base)} />
+      {Object.entries(cells).map(([name, value]) => {
+        const field = base + pointer(name)
+        const read = draft.reads.some(site => site.name === `$steps.${id}.${name}`)
+        return (
+          <div key={name} data-field={field} className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
+            <div className="flex items-start gap-1">
+              <CellName name={name} rename={next => draft.renameCell(id, name, next)} take={(text, focus) => { onText(text, focus ? { aim: { to: 'place', at: base + pointer(focus) } } : {}) }} />
+              <Button type="button" variant="ghost" size="icon" aria-label={t('compute.remove', { name })} onClick={() => { if (read) { setBlocked(name); return } onPut({ ...step, compute: without(cells, name) }, { aim: { to: 'place', at: base } }) }}><Trash2 aria-hidden="true" /></Button>
+            </div>
+            {read && blocked === name && <Small>{t('compute.used', { name })}</Small>}
+            <FormulaField label={name} names={names} place={place} value={value} onTake={next => { onPut({ ...step, compute: { ...cells, [name]: next } }) }} />
+            <FaultsOf of={faultsAt(faults, field)} />
+          </div>
+        )
+      })}
+      <Button type="button" variant="outline" disabled={Object.keys(cells).length >= 32} onClick={add}><Plus aria-hidden="true" />{t('compute.new')}</Button>
+    </Part>
+  )
+}
+
+function CellName({ name, rename, take }: { name: string; rename: (next: string) => string | undefined; take: (text: string, focus?: string) => void }) {
+  const [held, setHeld] = useState(name)
+  const id = useId()
+  const next = held === name ? undefined : rename(held)
+  const error = held !== name && !next
+  return (
+    <div className="min-w-0 flex-1">
+      <Input aria-label={t('compute.name')} aria-describedby={error ? id : undefined} aria-invalid={error} autoCapitalize="none" value={held}
+        onChange={event => { setHeld(event.target.value) }} onBlur={() => { if (next) take(next); else setHeld(name) }}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (next) take(next, held) } else if (event.key === 'Escape') setHeld(name) }} />
+      {error && <Fault id={id}>{t(/^[a-z][a-z0-9_]{0,39}$/.test(held) ? 'build.name-not' : 'compute.bad')}</Fault>}
+    </div>
   )
 }

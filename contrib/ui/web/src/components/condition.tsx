@@ -7,12 +7,13 @@ import { Plus, X } from 'lucide-react'
 import { use, useId, useState } from 'react'
 import { listText, t } from '../i18n'
 import { MeContext } from '../logic/actors'
-import { FROM, type Name, type Opened, type Other, type Way, atomWith, bareOf, beginWith, calledAlone, comparedIn, isSameWay, nameOf, nameTurned, namesRead, openedOf, otherNames, othersOf, saidName, valueOf, valueWords, wayTurned, wayWords, waysOf } from '../logic/condition'
+import { FROM, type Name, type Opened, type Other, type Way, atomWith, bareOf, beginWith, calledAlone, canCalculate, comparedIn, isSameWay, nameOf, nameTurned, namesRead, openedOf, otherNames, othersOf, saidName, valueOf, valueWords, wayTurned, wayWords, waysOf } from '../logic/condition'
 import { UNSAID, heldOf, sameTable, taken } from '../logic/rule-edit'
 import { type Place, besideOf, isObject, operand, plain } from '../logic/words'
 import { useNamed } from './actor'
 import { Several } from './choices'
 import { Fault } from './fault'
+import { FormulaField } from './formula-field'
 import { Some } from './drawn'
 import { ChangingContext, RecordPicker, Typed, WhoPicker, inApp } from './rule-value'
 import { Button } from './ui/button'
@@ -20,8 +21,10 @@ import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from './ui/nat
 
 type Value = Exclude<ReturnType<typeof valueOf>, undefined>
 
+type TypedProps = { spot: Value; value: unknown; label: string; onTake: (value: unknown) => void }
+
 /** A value that is typed or picked by its kind. `onTake` has it as it is read, and nothing (`UNSAID`) while it is none. */
-export function TypedValue({ spot, value, label, onTake }: { spot: Value; value: unknown; label: string; onTake: (value: unknown) => void }) {
+export function TypedValue({ spot, value, label, onTake }: TypedProps) {
   const id = useId()
   const at = { at: '', ...spot }
   const [first] = useState(() => (isObject(value) ? undefined : value))
@@ -127,7 +130,22 @@ interface OpenProps {
   onChange: (node: unknown, isTyped?: boolean) => void
 }
 
-function OtherSide({ of: { name, way, other, right }, names, place, onChange }: { of: Opened } & Omit<OpenProps, 'node' | 'mayRead' | 'isOfChange' | 'called'>) {
+type SideProps = { of: Opened } & Omit<OpenProps, 'node' | 'mayRead' | 'isOfChange' | 'called'>
+
+function OtherSide(props: SideProps) {
+  const { of: { name, way, other, right }, names, place, onChange } = props
+  const [turn, reset] = useState(0)
+  if (other === undefined || other === 'values' || !canCalculate(name.kind, name) || place.counted) return <SmallValue {...props} />
+  const term = other === 'value' && isObject(right) && Object.keys(right).length > 0
+  return (
+    <FormulaField comparison={{ name, op: way.op }} label={calledAlone(place, name)} names={names} place={place} scale={valueOf(name, place)?.scale} value={right}
+      onTake={next => { reset(turn + 1); onChange(atomWith(name.field, way.op, next)) }}>
+      {term ? undefined : <SmallValue key={turn} {...props} />}
+    </FormulaField>
+  )
+}
+
+function SmallValue({ of: { name, way, other, right }, names, place, onChange }: SideProps) {
   const spot = valueOf(name, place)
   const take = (value: unknown) => { onChange(atomWith(name.field, way.op, value), other !== 'values' && other !== 'name' && spot !== undefined && !['who', 'record', 'choice'].includes(spot.is)) }
   if (other === undefined) return null

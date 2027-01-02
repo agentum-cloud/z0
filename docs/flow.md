@@ -25,7 +25,9 @@ Somebody may cancel an invoice by hand, and nothing can be cancelled twice: the 
 The state is looked at when the flow checks, so one that came and went in between does not count.
 
 When you type JSON, press **Change** to take it or **Leave it** to discard it. Until then **Check** and **Save as a new version** wait.
-A computation has a card showing its cells. Use **Exactly as it is written** to enter or change one.
+To calculate a fee once, press the plus and choose **Work out a value**. Name the cell and press **Edit formula**.
+Pick the amount, type `+ 35000`, give the amount a sample and press **Apply to draft**. Choose that result in each step that sends the fee.
+If a calculation fails, the run stops. Look at the step on the run page for the name of the cell when the outcome is visible.
 
 **Check** asks the service whether it would save this, and saves nothing. **Save as a new version** puts nothing in force.
 The permission report of the saved version says what the rules in force let the flow do, and leads to each step and to **Edit the rule**. There:

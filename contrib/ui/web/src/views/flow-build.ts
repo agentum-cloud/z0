@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the parts of the page on which a flow is changed are given (flow-edit.tsx): the definition as it is now, what is read of it, and the ways to change it.
-import { createContext, use, useState } from 'react'
+import { createContext, use } from 'react'
 import { t } from '../i18n'
 import { type Edit, type Here, type Item, type Target, armsIn, freeName, heresIn, isGiven, itemsIn } from '../logic/flow-edit'
 import type { FlowFault } from '../logic/flow-faults'
@@ -11,7 +11,7 @@ import type { FlowPages } from '../logic/flow-read'
 import { type FlowTerms, calledStep, flowPlace, startedBy, triggerOf } from '../logic/flow-words'
 import { spaced, textOf, words } from '../logic/fields'
 import { type Place, isObject } from '../logic/words'
-import { type FlowDraft, canonicalJson } from '../sdk'
+import type { FlowDraft } from '../sdk'
 
 /** What starts the flow is chosen as a step is; no step has this key. */
 export const START = 'start:'
@@ -66,16 +66,6 @@ export function useBuild(): Build {
   return build
 }
 
-/**
- * The number of a box that holds a text of its own while somebody types in it, and what it gave last: where the definition has another value there, whoever changed it, the box
- * begins anew with that (as its `key`).
- */
-export function useOwn(value: unknown): readonly [turn: number, gives: (value: unknown) => void] {
-  const now = canonicalJson(value ?? null)
-  const [own, setOwn] = useState({ gave: now, turn: 0 })
-  if (own.gave !== now) setOwn({ gave: now, turn: own.turn + 1 })
-  return [own.turn, (next) => { setOwn({ ...own, gave: canonicalJson(next ?? null) }) }]
-}
 /** What is chosen after an edit that makes an arm: its first step, which is still to be said. */
 export function firstNew(items: readonly Item[], edit: Edit): Then {
   const was = new Set(heresIn(items).map(({ key }) => key))
@@ -91,6 +81,7 @@ export const isIn = (place: string, at: string): boolean => place === at || plac
 export function doesOf(step: Here['step'], terms: FlowTerms): string {
   const wait = step['wait']
   if (isObject(wait)) return t('flow.wait-for', { one: spaced(isObject(wait['record']) ? textOf(wait['record'], 'resource') : t('form.one')) })
+  if ('compute' in step) return t('flow.compute')
   return 'delay' in step ? t('build.a-while') : typeof step['operationId'] === 'string' && step['operationId'] !== '' ? calledStep(step['operationId'], terms) : ''
 }
 /** The name that a step has now that it does something else: a name that somebody gave it stays. */
@@ -98,11 +89,12 @@ export const nameFor = (definition: unknown, before: Here['step'], now: Here['st
   const id = String(before['stepId'])
   return isGiven(id, doesOf(before, terms)) ? freeName({ steps: [...(isObject(definition) && Array.isArray(definition['steps']) ? (definition['steps'] as unknown[]) : []).filter((one) => !isObject(one) || one['stepId'] !== id)] }, doesOf(now, terms)) : id
 }
-export type Makes = 'call' | 'wait' | 'delay'
+export type Makes = 'compute' | 'call' | 'wait' | 'delay'
 /** A step of a kind, with what there is to begin with: the record that started the flow, and a length of time. */
 export function made(definition: unknown, kind: Makes): Here['step'] {
   const resource = startedBy(triggerOf(definition))
   const record = resource === '' ? {} : { record: { resource, id: '$input.id' } }
+  if (kind === 'compute') return { compute: { result: {} } }
   return kind === 'call' ? { operationId: '' } : kind === 'delay' ? { delay: '24h' } : { wait: { ...record, timeout: '72h' }, expect: ['wait_timeout'] }
 }
 

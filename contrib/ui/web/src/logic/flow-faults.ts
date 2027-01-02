@@ -4,7 +4,7 @@
 // What is still to be said of a flow that is changed, and what of it the save would refuse as far as this page can know: each at its place in the definition, a JSON Pointer, so
 // that it leads to its step and its field. The service is asked for the rest (`wouldSave`).
 import { t } from '../i18n'
-import type { FieldDoc, FlowDraft, FlowReference } from '../sdk'
+import { type FieldDoc, type FlowDraft, type FlowReference, computeFields, pointer as memberAt } from '../sdk'
 import { calledAction } from './approvals'
 import { type Operation, type ResourcePage } from './catalogue'
 import { durationText } from './duration'
@@ -37,7 +37,7 @@ function spanFault(text: unknown, most?: number): string | undefined {
 /** Whether a flow may call an operation in a step that this page makes: lists and tables of values are drawn and kept. */
 export const isCallable = ({ id, name, flow }: Operation): boolean => flow.includes('step') && name !== 'list' && id !== EVALUATE
 const CALL = ['operationId', 'parameters', 'requestBody', 'outputs', 'expect', 'compensate']
-export type Kind = 'call' | 'wait' | 'delay' | 'open'
+export type Kind = 'compute' | 'call' | 'wait' | 'delay' | 'open'
 /** What a step is that this page has a form for; undefined for one that it draws as it is, and changes as it is written alone. */
 export function kindOf(step: unknown, { catalogue }: Pick<FlowApp, 'catalogue'>): Kind | undefined {
   if (!isObject(step) || typeof step['stepId'] !== 'string') return undefined
@@ -45,6 +45,7 @@ export function kindOf(step: unknown, { catalogue }: Pick<FlowApp, 'catalogue'>)
   const isJson = (name: string) => step[name] === undefined || isObject(step[name])
   const isList = step['expect'] === undefined || Array.isArray(step['expect'])
   if (has()) return 'open'
+  if (has('compute') && isObject(step['compute'])) return 'compute'
   if (has('delay')) return typeof step['delay'] === 'string' ? 'delay' : undefined
   if (has('wait', 'expect')) {
     const { wait } = step
@@ -123,6 +124,17 @@ export function faultsIn(definition: unknown, draft: FlowDraft, app: FlowApp, pa
     const names = () => namesRan(app, definition, draft, i, step['when'])
     condition(`${at}/when`, step['when'])
     deep(`${at}/end`, step['end'])
+    if (kind === 'compute' && isObject(step['compute'])) {
+      const cells = step['compute']
+      const place = at + '/compute'
+      if (Object.keys(cells).length === 0 || Object.keys(cells).length > 32) say(place, t('compute.needed'))
+      for (const { name, kind: type } of computeFields({ stepId: String(step['stepId']), compute: cells }, names())) {
+        const cell = place + memberAt(name)
+        if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) say(cell, t('compute.bad'), 'wrong')
+        if (givenOf(cells[name]).is === 'open') say(cell, t('compute.needed'))
+        else if (type === '') say(cell, t('formula.wrong'), 'wrong')
+      }
+    }
     if (kind === 'open') say(at, t('build.choose-what'))
     if (kind === 'delay') { const fault = spanFault(step['delay']); if (fault !== undefined) say(`${at}/delay`, fault) }
     if (kind === 'wait') waitFaults(`${at}/wait`, step['wait'] as Json, app, say, condition, names)
@@ -173,7 +185,11 @@ function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages
       if (field.required === true || is !== undefined) say(place, t('build.choose-value', { field: fieldLabel(field) }))
     } else if (given.is === 'name') {
       const name = names().find((one) => one.field === given.name)
-      if (name !== undefined && !fits(field, name)) say(place, t('build.other-kind', { field: fieldLabel(field) }), 'wrong')
+      if (!name || !fits(field, name)) say(place, t('build.other-kind', { field: fieldLabel(field) }), 'wrong')
+      else if (name.kind === 'string' && Array.isArray(field.options) && !name.among) say(place, t('build.check-choice', { field: fieldLabel(field) }), 'note')
+    } else if (given.is === 'other' && !isLiteral(is)) {
+      const [cell] = computeFields({ stepId: '', compute: { value: is } }, names())
+      if (!cell?.kind || !fits(field, { ...cell, computed: true })) say(place, t('build.other-kind', { field: fieldLabel(field) }), 'wrong')
     }
   }
   if (isOfOne(operation) && list !== undefined) value(`${at}/parameters/id`, idField(list, words(known.resource)), parameters['id'])

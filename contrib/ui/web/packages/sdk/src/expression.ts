@@ -43,7 +43,7 @@ class Fault extends Error {
 
 function power(scale: number) { return 10n ** BigInt(scale) }
 
-function text({ n, scale }: Decimal): string {
+export function text({ n, scale }: Decimal): string {
   const digits = (n < 0n ? -n : n).toString().padStart(scale + 1, '0')
   const body = scale === 0 ? digits : digits.slice(0, -scale) + '.' + digits.slice(-scale)
   return (n < 0n ? '-' : '') + body

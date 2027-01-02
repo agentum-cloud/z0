@@ -1,10 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// A formula is a spelling of one numeric result cell. Only the SDK computes it.
+// A formula spells one value. A numeric table narrows the grammar by its capability. Only the SDK computes it.
 // Never coerce a JSON number through a JS number to edit, clone or compare it.
 import { canonicalJson, keepsNumbers, parseJson, previewNumber, type ExpressionCapability } from '../sdk'
-import { isObject } from './words'
+import { type Place, SUMS, isObject, precedence } from './words'
 
 type Json = Readonly<Record<string, unknown>>
 type Column = { readonly name: string; readonly type: 'int' | 'decimal' }
@@ -23,8 +23,8 @@ export interface Sheet {
 export type Samples = Readonly<Record<string, string>>
 
 export const digits = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i
-const calls = ['min', 'max', 'round']
-const precedence = (op: string): number => (op === '+' || op === '-' ? 1 : op === '*' || op === '/' ? 2 : 0)
+export const functions = new Map([['min', 2], ['max', 2], ['round', 2], ['abs', 1], ['trim', 1], ['length', 1], ['concat', 2], ['split_part', 3], ['fold', 1], ['date', 2], ['now', 1]])
+export const operatorsFor = (place: Place) => [...Object.keys(SUMS), ...functions.keys()].filter(op => (op !== 'now' || !place.still) && (op !== 'date' || !!place.flow))
 const only = (o: Json, keys: readonly string[]) => Object.keys(o).every((key) => keys.includes(key))
 const names = (v: unknown): Column[] | undefined => {
   if (!Array.isArray(v)) return
@@ -39,28 +39,34 @@ const names = (v: unknown): Column[] | undefined => {
 }
 
 // Preserve operation order even for a+(b+c), since intermediate bounds count.
-export function formula(value: unknown, depth = 0): string {
+export function formula(value: unknown, depth = 0, labels?: ReadonlyMap<string, string>, priority = 0): string {
   if (depth > 24) return ''
   if (!isObject(value)) {
     const raw = JSON.stringify(value)
-    return digits.test(raw) ? raw : ''
+    if (digits.test(raw) && /e/i.test(raw)) {
+      const expanded = previewNumber(value, [], {})
+      return expanded.ok ? expanded.value : ''
+    }
+    return digits.test(raw) || typeof value === 'string' || typeof value === 'boolean' || value === null ? raw : ''
   }
   const entries = Object.entries(value)
   const first = entries[0]
   if (entries.length !== 1 || first === undefined) return ''
   const [op, args] = first
-  if (op === 'ref' && typeof args === 'string') return args
-  if (!Array.isArray(args) || args.length !== 2) return ''
-  const a = formula(args[0], depth + 1)
-  const b = formula(args[1], depth + 1)
-  if (!a || !b) return ''
-  if (precedence(op) > 0) return depth === 0 ? `${a} ${op} ${b}` : `(${a} ${op} ${b})`
-  return calls.includes(op) ? `${op}(${a}, ${b})` : ''
+  if (op === 'ref' && typeof args === 'string') return labels === undefined ? args : (labels.get(args) ?? '')
+  if (op === 'now' && typeof args === 'string') return `now(${JSON.stringify(args)})`
+  const binary = precedence(op)
+  if (!Array.isArray(args) || args.length !== (binary ? 2 : functions.get(op)) || op === 'now') return ''
+  const parts = args.map((arg: unknown, i) => formula(arg, depth + 1, labels, binary && binary + i))
+  if (parts.includes('')) return ''
+  if (!binary) return `${op}(${parts.join(', ')})`
+  const text = parts.join(` ${labels ? SUMS[op] ?? op : op} `)
+  return binary < priority ? `(${text})` : text
 }
 
 /** Bounded grammar. Offsets count UTF-16 like selectionStart. */
-export function parseFormula(text: string, capability: ExpressionCapability): { ok: true; value: unknown } | { ok: false; at: number } {
-  const token = /\s*(\$input\.[a-z][a-z0-9_]*|[a-z]+|(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|[()+*/,-])/y
+export function parseFormula(text: string, capability?: ExpressionCapability, refs?: ReadonlyMap<string, string>, operators = capability?.operators): { ok: true; value: unknown } | { ok: false; at: number } {
+  const token = /\s*("(?:[^"\\]|\\.)*"|\[(?:[^\]\\]|\\.)*\]|\$[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,2}|[a-z_]+|(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|[()+*/×÷−,-])/y
   const tokens: { value: string; at: number }[] = []
   let index = 0
   const next = () => tokens[index]?.value ?? ''
@@ -69,7 +75,7 @@ export function parseFormula(text: string, capability: ExpressionCapability): { 
     index++
   }
   const combine = (op: string, a: unknown, b: unknown) => {
-    if (!capability.operators.includes(op)) throw new SyntaxError()
+    if (operators && !operators.includes(op)) throw new SyntaxError()
     return { [op]: [a, b] }
   }
   const read = (depth: number, priority: number): unknown => {
@@ -87,21 +93,29 @@ export function parseFormula(text: string, capability: ExpressionCapability): { 
       if (word === '-') take('-')
       const n = next()
       const literal = (word === '-' ? '-' : '') + n
-      if (literal.length > capability.maxLength || !digits.test(literal)) throw new SyntaxError()
+      if (literal.length > (capability?.maxLength ?? 1003) || !digits.test(literal)) throw new SyntaxError()
       value = parseJson(literal)
       take(n)
-    } else if (word.startsWith('$input.')) {
-      value = { ref: word }
+    } else if (word.startsWith('$') || word.startsWith('[')) {
+      const ref = refs === undefined ? word : refs.get(word)
+      if (!ref || (capability && !/^\$input\.[a-z][a-z0-9_]*$/.test(ref)) || (!refs && word.startsWith('['))) throw new SyntaxError()
+      value = { ref }
+      take(word)
+    } else if (!capability && (word.startsWith('"') || ['null', 'true', 'false'].includes(word))) {
+      value = parseJson(word)
       take(word)
     } else {
-      if (!calls.includes(word)) throw new SyntaxError()
+      const arity = functions.get(word)
+      if (!arity || (operators && !operators.includes(word))) throw new SyntaxError()
       take(word)
       take('(')
-      const a = read(depth + 1, 1)
-      take(',')
-      const b = read(depth + 1, 1)
+      const args = Array.from({ length: arity }, (_, i) => {
+        if (i > 0) take(',')
+        return read(depth + 1, 1)
+      })
       take(')')
-      value = combine(word, a, b)
+      if (word === 'now' && typeof args[0] !== 'string') throw new SyntaxError()
+      value = { [word]: word === 'now' ? args[0] : args }
     }
     while (precedence(next()) >= priority) {
       const op = next()
@@ -122,7 +136,7 @@ export function parseFormula(text: string, capability: ExpressionCapability): { 
     const start = token.lastIndex
     const word = token.exec(text)?.[1]
     if (!word || tokens.length === 1024) return { ok: false, at: start }
-    tokens.push({ value: word, at: token.lastIndex - word.length })
+    tokens.push({ value: word === '×' ? '*' : word === '÷' ? '/' : word === '−' ? '-' : word, at: token.lastIndex - word.length })
   }
   try {
     const value = read(0, 1)
@@ -193,32 +207,28 @@ export function changedTable(sheet: Sheet, cell: Cell, value: unknown): Json {
   }
 }
 
-export function typedSamples(sources: readonly Source[], samples: Samples, capability: ExpressionCapability) {
+export function typedSamples(sources: readonly { name: string; ref: string; type: string }[], samples: Samples, capability?: ExpressionCapability) {
   const trial: Record<string, unknown> = {}
   const inputs: Record<string, unknown> = {}
   const invalid = new Set<string>()
-  for (const source of sources) {
-    const text = samples[source.ref]?.trim()
+  for (const { ref, name, type } of sources) {
+    const text = samples[ref]?.trim()
     if (!text) continue
-    if (!digits.test(text) || text.length > capability.maxLength) {
-      invalid.add(source.ref)
-      continue
-    }
-    const value = parseJson(text)
-    const check = previewNumber(value, [], {}, '', source.type)
-    if (!check.ok) {
-      invalid.add(source.ref)
-      continue
-    }
-    inputs[source.name] = value
-    trial[source.ref] = value
+    try {
+      const value = parseJson(text)
+      const valid = type === 'decimal' || type === 'int'
+        ? text.length <= (capability?.maxLength ?? 1003) && digits.test(text) && previewNumber(value, [], {}, '', type).ok
+        : typeof value === (type === 'bool' ? 'boolean' : 'string')
+      if (!valid && (capability || value !== null)) invalid.add(ref)
+      else { inputs[name] = value; trial[ref] = value }
+    } catch { invalid.add(ref) }
   }
   return { trial, inputs, invalid }
 }
 
 /** A quick change replaces just a numeric leaf. The path of the leaf comes
  * from this tree, never from a string search for the original amount. */
-export function quickEdit(value: unknown): readonly { path: string; text: string; replace: (next: string) => string }[] {
+export function quickEdit(value: unknown, labels?: ReadonlyMap<string, string>): readonly { path: string; text: string; replace: (next: string) => string }[] {
   const leaves: { path: string; text: string; replace: (next: string) => string }[] = []
   const visit = (node: unknown, path: string, print: (next: string) => string) => {
     if (typeof node === 'object' && node !== null && 'ref' in node) return
@@ -233,8 +243,8 @@ export function quickEdit(value: unknown): readonly { path: string; text: string
     const op = member[0]
     const args: readonly unknown[] = member[1]
     const wrap = (a: string, b: string) => print(op.length === 1 ? `(${a} ${op} ${b})` : `${op}(${a}, ${b})`)
-    visit(args[0], path + '/left', (next) => wrap(next, formula(args[1], 1)))
-    visit(args[1], path + '/right', (next) => wrap(formula(args[0], 1), next))
+    visit(args[0], path + '/left', (next) => wrap(next, formula(args[1], 1, labels, 3)))
+    visit(args[1], path + '/right', (next) => wrap(formula(args[0], 1, labels, 3), next))
   }
   visit(value, 'term', (text) => text)
   return leaves

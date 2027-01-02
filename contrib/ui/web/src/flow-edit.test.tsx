@@ -4,11 +4,12 @@
 // @vitest-environment jsdom
 // The page on which a flow is built, in the whole app, against a service whose catalogue and whose rule a test may take away. The way of an owner through a real app, and through
 // the driver, is e2e/build.spec.ts.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import { standInForABrowser } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
@@ -584,4 +585,153 @@ describe('a flow of several steps', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('list', { name: 'The steps of the flow' })).toBeTruthy()
   })
+})
+
+it('works out named cells, follows each edit in the box and sends the exact scalars', async () => {
+  const of = await open()
+  press('Work out a value', steps())
+  const cells = () => ((now()['steps'] as Json[])[0]?.['compute'] as Json)
+  const values = ['null', '0', 'false', '""', '9007199254740993', 'round(abs(-2.355), 2)']
+  for (const [i, text] of values.entries()) {
+    if (i > 0) press('Add a cell')
+    const name = within(form()).getAllByRole('textbox', { name: 'Cell name' }).at(-1) ?? expect.fail()
+    fireEvent.change(name, { target: { value: 'n' + String(i) } })
+    fireEvent.blur(name)
+    const key = 'n' + String(i)
+    press('Edit formula for ' + key)
+    const dialog = await screen.findByRole('dialog')
+    const field = within(dialog).getByRole('textbox', { name: 'Formula' })
+    fireEvent.change(field, { target: { value: text } })
+    const apply = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Apply to draft' })
+    await waitFor(() => { expect(apply.disabled).toBe(false) })
+    fireEvent.click(apply)
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(JSON.stringify(cells()[key])).toBe(i === 5 ? '{"round":[{"abs":[-2.355]},2]}' : text)
+    expect(within(form()).getByLabelText('Sample result for ' + key).textContent).toBe(i === 5 ? '2.36' : text)
+  }
+  press('Remove n5')
+  expect(Object.keys(cells())).toHaveLength(5)
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(within(form()).getByLabelText('Sample result for n5').textContent).toBe('2.36')
+  const expected = canonicalJson(now())
+  fireEvent.click(save())
+  await waitFor(() => { expect(canonicalJson(of.posts()[0]?.['definition'])).toBe(expected) })
+}, 20_000)
+
+it('shows the current names, formula and samples in cells and sent values after rename and undo', async () => {
+  const definition = { steps: [
+    { stepId: 'fee', compute: { memo: 'due', other: { future: 1 } } },
+    { stepId: 'send', operationId: 'create_parcel', requestBody: { name: { concat: [{ ref: '$steps.fee.memo' }, '!'] } } },
+  ] }
+  await open(world({ definition }))
+  go(/^1 · Fee/)
+  expect(form().textContent).toContain('future')
+  expect(within(form()).queryByText(/Later steps read/)).toBeNull()
+  press('Remove memo')
+  expect(within(form()).getByText(/Later steps read “memo”/)).toBeTruthy()
+  expect(now()).toEqual(definition)
+  press('Edit formula for memo')
+  const dialog = () => screen.getByRole('dialog')
+  expect(within(dialog()).queryByRole('button', { name: /other/i })).toBeNull()
+  const field = () => within(dialog()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' })
+  expect(field().value).toBe('"due"')
+  press('Cancel', dialog())
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+  const cell = within(form()).getAllByRole('textbox', { name: 'Cell name' })[0] ?? expect.fail()
+  fireEvent.change(cell, { target: { value: 'total' } })
+  fireEvent.keyDown(cell, { key: 'Enter' })
+  expect(document.activeElement).toBe(within(form()).getAllByRole('textbox', { name: 'Cell name' })[0])
+  expect(now()).toMatchObject({ steps: [{ compute: { total: 'due', other: { future: 1 } } }, { requestBody: { name: { concat: [{ ref: '$steps.fee.total' }, '!'] } } }] })
+  go(/^2 · Send/)
+  press('Edit formula for Name')
+  expect(field().value).toContain('Total')
+  expect(within(dialog()).getByRole('status').textContent).toBe('Not known yet')
+  fireEvent.change(within(dialog()).getByRole('textbox', { name: /Total/ }), { target: { value: '"due"' } })
+  expect(within(dialog()).getByRole('status').textContent).toBe('"due!"')
+  fireEvent.change(field(), { target: { value: '"$steps.fee.total"' } })
+  const apply = within(dialog()).getByRole<HTMLButtonElement>('button', { name: 'Apply to draft' })
+  await waitFor(() => { expect(apply.disabled).toBe(false) })
+  fireEvent.click(apply)
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+  expect(now()['steps']).toMatchObject([{}, { requestBody: { name: { literal: '$steps.fee.total' } } }])
+  expect(within(form()).getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('$steps.fee.total')
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(within(form()).getByLabelText('Sample result for Name').textContent).toBe('"due!"')
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(now()).toEqual(definition)
+})
+
+it('keeps the open editor, undo and samples across both widths, with names grouped by source', async () => {
+  const user = userEvent.setup()
+  const observers = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(readonly resize: () => void) {}
+    observe() { observers.add(this.resize) }
+    disconnect() { observers.delete(this.resize) }
+    unobserve() { this.disconnect() }
+  })
+  const resize = (width: number) => { act(() => { window.innerWidth = width; for (const measure of observers) measure() }) }
+  const definition = { trigger: { type: 'parcel.create' }, steps: [
+    { stepId: 'work_out', compute: { name: 'x', price: { round: [5, 0] } } },
+    { stepId: 'bill', compute: { total: { '*': [{ ref: '$input.weight' }, { ref: '$steps.work_out.price' }] } } },
+  ] }
+  await open(world({ definition }))
+  go(/^2 · Bill/)
+  expect(within(form()).queryByLabelText('Sample result for total')).toBeNull()
+  press('Exactly as it is written')
+  const json = within(form()).getByRole('textbox', { name: /as it is written$/ })
+  press('Edit formula for total')
+  const box = screen.getByLabelText<HTMLTextAreaElement>('Formula')
+  expect(box.value).toBe('[Weight] × [Price]')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('heading', { name: 'The parcel that started it, as it was then' })).toBeTruthy()
+  expect(dialog.getByRole('heading', { name: 'Work out' })).toBeTruthy()
+  expect(dialog.getByRole('button', { name: 'Weight whole number' })).toBeTruthy()
+  await user.type(box, ' + 1')
+  await user.type(dialog.getByLabelText('Weight · whole number'), '12')
+  await user.type(dialog.getByLabelText('Price · number'), '5')
+  for (const width of [390, 1280]) {
+    resize(width)
+    expect(screen.getByLabelText('Formula')).toBe(box)
+    expect(dialog.getByRole('status').textContent).toBe('61')
+  }
+  press('Undo', screen.getByRole('dialog'))
+  expect(box.value).toBe('[Weight] × [Price] + ')
+  press('Cancel', screen.getByRole('dialog'))
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+  expect(within(form()).getByRole('textbox', { name: /as it is written$/ })).toBe(json)
+})
+
+it('puts matching names first and qualifies only repeated labels', async () => {
+  await open(world({ definition: { trigger: { type: 'parcel.create' }, steps: [
+    { stepId: 'fee', compute: { weight: 1, price: 2 } },
+    { stepId: 'send', operationId: 'create_parcel', requestBody: { name: 'x', weight: { '+': [{ ref: '$steps.fee.weight' }, { ref: '$steps.fee.price' }] } } },
+  ] } }))
+  go(/^2 · Send/)
+  press('Edit formula for Weight')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByLabelText<HTMLTextAreaElement>('Formula').value).toBe('[Weight · Fee] + [Price]')
+  expect(dialog.getAllByRole('button', { name: /whole number|record|text/ })[0]?.textContent).toContain('Weight')
+})
+
+it.each([
+  { name: { '+': [1, 2] } }, { name: { future: [1, 2] } }, { weight: { concat: ['a', 'b'] } },
+  { weight: { '+': [{ ref: '$steps.fee.total' }, 1] } },
+])('flags the formula at its destination in a call body %j', async requestBody => {
+  await open(world({ definition: { steps: [{ stepId: 'fee', compute: { total: 'text' } }, { stepId: 'send', operationId: 'create_parcel', requestBody: { name: 'x', ...requestBody } }] } }))
+  go(/^2 · Send/)
+  const field = form().querySelector('[data-field="/steps/1/requestBody/' + (Object.keys(requestBody)[0] ?? expect.fail()) + '"]')
+  expect(field?.textContent).toMatch(/another kind|Check/)
+})
+
+it.each([['rounded', { round: [1.5, 0] }], ['empty', null]])('offers a computed %s value to an optional integer in the formula box', async (name, value) => {
+  await open(world({ definition: { steps: [
+    { stepId: 'fee', compute: { [name]: value } },
+    { stepId: 'send', operationId: 'create_parcel', requestBody: { name: 'x', weight: { ref: '$steps.fee.' + name } } },
+  ] } }))
+  go(/^2 · Send/)
+  press('Edit formula for Weight')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByLabelText<HTMLTextAreaElement>('Formula').value).toBe('[' + words(name) + ']')
+  await waitFor(() => { expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Apply to draft' }).disabled).toBe(false) })
 })

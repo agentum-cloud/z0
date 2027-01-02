@@ -152,7 +152,7 @@ describe('an input of a rule', () => {
     const place = { ...placeIn(table, 'invoice', terms), places: { of: new Map<unknown, string>(), inputs: new Map([['gates', '/inputs/1/value']]) } }
     const lists = new Map([['warning', listOf('warning', table)]])
     const of = (name: string) => drawnInput(place, name, lists)
-    expect(['mine', 'gates', 'mean'].map((name) => plain(wordsIn(of(name).drawn)))).toEqual(['Works out: Count; List: warnings; Only those: Account: The one who asks', '(1000 − mine)', 'Works out: Average; List: warnings; Field: Points; Only those: Points > 7'])
+    expect(['mine', 'gates', 'mean'].map((name) => plain(wordsIn(of(name).drawn)))).toEqual(['Works out: Count; List: warnings; Only those: Account: The one who asks', '1000 − mine', 'Works out: Average; List: warnings; Field: Points; Only those: Points > 7'])
     expect([of('mine').opened?.whose, of('gates').opened, of('mean').opened]).toEqual(['account_id $actor.id', undefined, undefined])
     expect(wordsIn(of('gates').drawn).flatMap((part) => (typeof part === 'string' || part.kind === 'input' ? [] : [part.spot?.at]))).toEqual(['/inputs/1/value/-/0'])
   })

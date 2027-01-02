@@ -79,8 +79,11 @@ describe('a condition of whatever shape', () => {
   })
 
   it('is not opened where the box would leave something of it out', () => {
+    expect(openedOf({ field: 'due_at', gt: { now: '0h' } }, names, place)?.right).toEqual({ now: '0h' })
+    const sum = { '+': [1, 2] }
+    expect(openedOf({ field: 'discount_pct', gt: sum }, names, place)?.right).toEqual(sum)
     for (const node of [
-      { field: 'discount_pct', gt: { '+': [1, 2] } },
+      { field: 'discount_pct', gt: { future: [1, 2] } },
       { field: 'discount_pct', gt: { ref: '$old.text' } },
       { field: 'text', eq: 'a\nb' },
       { field: 'text', sounds_like: 'x' },
@@ -90,7 +93,7 @@ describe('a condition of whatever shape', () => {
       { field: '$actor.owner', ne: true },
       { field: '$nowhere.at', eq: 1 },
       { field: 'discount_pct', in: { ref: '$input.people' } },
-      { field: 'due_at', gt: { now: '0h' } },
+      { field: 'due_at', gt: { now: 'later' } },
       { not: { all: [{ field: 'text', eq: 'a' }] } },
     ])
       expect(openedOf(node, names, place), JSON.stringify(node)).toBeUndefined()

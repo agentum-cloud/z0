@@ -279,7 +279,8 @@ export function seconds(count: string): string {
   return duration(`${h > 0 ? `${String(h)}h` : ''}${m > 0 ? `${String(m)}m` : ''}${s > 0 || n === 0 ? `${String(s)}s` : ''}`) || t('words.seconds', { count: 0 })
 }
 
-const SUMS: Readonly<Record<string, string>> = { '+': '+', '-': '−', '*': '×', '/': '÷' }
+export const SUMS: Readonly<Record<string, string>> = { '+': '+', '-': '−', '*': '×', '/': '÷' }
+export const precedence = (op: string): number => op === '+' || op === '-' ? 1 : op === '*' || op === '/' ? 2 : 0
 /** The terms of the grammar that take others, by the name the grammar has for them. */
 const FUNCTIONS: ReadonlySet<string> = new Set(['round', 'trim', 'length', 'abs', 'concat', 'min', 'max', 'split_part', 'fold', 'date', 'union', 'intersection', 'difference', 'size', 'flow'])
 
@@ -329,7 +330,7 @@ export function reference(place: Place, ref: string): Words {
 }
 
 /** A value of the grammar, beside the field it is compared with. `at` is its place, when it is one that can be changed. */
-export function operand(place: Place, value: unknown, beside: Beside = {}, at?: string): Words {
+export function operand(place: Place, value: unknown, beside: Beside = {}, at?: string, priority = 0): Words {
   if (isObject(value) && Object.keys(value).length === 0) return [t('cell.open')] // (still to be said, which nothing that is saved holds)
   const { field } = beside
   const spot = (is: Kind, among = beside.among): Spot | undefined => (at === undefined ? undefined : { at, is, ...(beside.of === undefined ? {} : { of: beside.of }), ...(field === undefined ? {} : { type: field.type, ...(field.scale === undefined ? {} : { scale: field.scale }) }), ...(among === undefined ? {} : { among }) })
@@ -364,9 +365,15 @@ export function operand(place: Place, value: unknown, beside: Beside = {}, at?: 
   }
   const args = Array.isArray(of) ? listOf(of) : [of]
   if (name === 'set' && Array.isArray(of)) return args.length === 0 ? bold(t('words.set-empty')) : ['(', ...between(args.map((one, i) => operand(place, one, beside, within('set', String(i)))), ', '), ')']
-  /** One value of a formula. A number in it is changed by itself. */
-  const arg = (one: unknown, i: number) => operand(place, one, { ...(isSet(one) ? beside : {}) }, typeof one === 'string' ? undefined : Array.isArray(of) ? within(name, String(i)) : within(name))
-  if (SUMS[name] !== undefined && args.length === 2) return ['(', ...between(args.map(arg), ` ${SUMS[name]} `), ')']
+  const level = precedence(name)
+  /** A single leading space between the quotes separates the joined parts. */
+  const arg = (one: unknown, i: number) => name === 'concat' && typeof one === 'string' && /^ (?! )/.test(one)
+    ? bold(quote(one.slice(1)).replace('“', '“ '))
+    : operand(place, one, { ...(isSet(one) ? beside : {}) }, typeof one === 'string' ? undefined : Array.isArray(of) ? within(name, String(i)) : within(name), level && level + i)
+  if (level && args.length === 2) {
+    const sum = between(args.map(arg), ` ${SUMS[name] ?? name} `)
+    return level < priority ? ['(', ...sum, ')'] : sum
+  }
   return FUNCTIONS.has(name) && args.length > 0 ? [`${spaced(name)}(`, ...between(args.map(arg), ', '), ')'] : raw(value)
 }
 const isSet = (value: unknown): boolean => isObject(value) && ['set', 'union', 'intersection', 'difference'].includes(memberOf(value)?.[0] ?? '')

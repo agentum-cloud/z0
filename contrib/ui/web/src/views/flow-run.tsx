@@ -71,7 +71,8 @@ function stepText({ parts, terms, names }: About, node: string): string {
 /** The same without the record, where that stands beside it. */
 function shortText({ parts, terms }: About, node: string): string {
   const step = stepAt(parts, atOf(node))
-  const said = step === undefined ? words(atOf(node).step) : step.wait !== undefined ? t('flow.wait-for', { one: spaced(step.wait.resource) }) : calledStep((atOf(node).undo ? step.undo?.operation : step.operation) ?? '', terms)
+  const operation = atOf(node).undo ? step?.undo?.operation : step?.operation
+  const said = step?.wait ? t('flow.wait-for', { one: spaced(step.wait.resource) }) : operation ? calledStep(operation, terms) : words(atOf(node).step)
   return `“${said}”`
 }
 
@@ -385,6 +386,7 @@ function Try({ row, expected }: { row: StepRow; expected: boolean }): ReactNode 
   if (status === 'completed' || status === 'compensated') return t(row.sentAt === '' ? 'run.try-over' : 'run.try-done', { at })
   if (status === 'active') return sentAt === '' ? t('run.try-active', { at: timeText(row.at) }) : t('run.try-unknown', { at: timeText(sentAt) })
   if (code === 'outcome_unknown') return t('run.try-unknown', { at: timeText(sentAt === '' ? ended : sentAt) })
+  if (code === 'too_large' || code === 'value') return t('run.try-failed', { at })
   if (code === '') return t('run.try-unseen', { at })
   const line = row.row === '' ? undefined : t('trouble.rule', { rule: rowText(row.row, row.title) })
   const other = t(`run.no-${code}`) === `run.no-${code}` ? undefined : t(`run.no-${code}`)
@@ -447,7 +449,7 @@ function Entry({ about, step, said, node, waits, n, of, unread = false }: EntryP
   const call = callAt(parts, node, terms.operationOf)
   const ref = refOfCall(call)
   const record = ref === undefined ? undefined : names(ref)
-  const title = said === undefined ? words(step.id) : said.title
+  const title = said === undefined ? words(step.id) : step.operation === undefined && !step.wait ? said.name : said.title
   const [first] = rows
   return (
     <li className="group relative grid grid-cols-[1.75rem_1fr] gap-x-3 pb-5 last:pb-0" data-mark={mark}>

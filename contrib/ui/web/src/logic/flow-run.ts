@@ -19,6 +19,7 @@ export interface StepRow {
   readonly status: string
   /** Why it was not done; empty when nothing says so. */
   readonly code: string
+  readonly failure?: { cell: string; alias: string }
   /** The line of a rule that refused it, when the engine names one. */
   readonly row: string
   /** The title it had then. */
@@ -44,6 +45,7 @@ export function stepRowOf(doc: Doc): StepRow {
     try: typeof tries === 'number' ? tries : 1,
     status: textOf(doc, 'status'),
     code: textOf(refused, 'code'),
+    ...(textOf(refused, 'code') === 'value' && textOf(refused, 'cell') !== '' ? { failure: { cell: textOf(refused, 'cell'), alias: textOf(refused, 'alias') } } : {}),
     row: textOf(refused, 'row'),
     title: textOf(refused, 'row_title'),
     faults: errors.map((one) => textOf(one, 'code')).filter((code) => code !== ''),
@@ -125,7 +127,12 @@ export interface Call {
   readonly record: { readonly id: string } | 'made' | 'unknown'
 }
 
-export const stepAt = ({ steps }: Pick<RunParts, 'steps'>, { step }: At): Step | undefined => flat(steps).find(({ id }) => id === step)
+export function stepAt({ steps, tries }: Pick<RunParts, 'steps'> & Partial<Pick<RunParts, 'tries'>>, { step, each, item, undo }: At): Step | undefined {
+  const found = flat(steps).find(({ id }) => id === step)
+  const node = each === undefined || item === undefined ? step : `${each}:${String(item)}:${step}`
+  const row = tries && !undo ? last(tries, node) : undefined
+  return found && row?.status === 'failed' && row.failure ? { ...found, failure: row.failure } : found
+}
 
 export function callAt(parts: RunParts, node: string, operationOf: FlowTerms['operationOf']): Call | undefined {
   const at = atOf(node)

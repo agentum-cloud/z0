@@ -22,6 +22,7 @@ type Json = Readonly<Record<string, unknown>>
 /** A step of a definition as it is written, with the parts of it that a run and a page read. */
 export interface Step {
   readonly id: string
+  readonly failure?: { cell: string; alias: string }
   readonly is: Json
   /** What it calls: an operation, or the list of an each. */
   readonly operation: string | undefined
@@ -234,6 +235,7 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
             ...unworded(note, 'wait', until, ['record', 'until', 'timeout', 'deadline']),
             ...unworded(note, 'record', object(until['record']), ['resource', 'id']),
           ]),
+      ...(step.failure ? [note('failed', t('flow.compute'), step.failure.cell, [t(step.failure.alias ? 'compute.alias' : 'compute.failed', { name: step.failure.cell, alias: step.failure.alias })])] : []),
       ...Object.entries(cells).map(([name, value]) => note(`cell ${name}`, name, value, valueWords(place, '', name, value))),
       ...calls,
       ...given(place, object(is['requestBody']), 'body'),

@@ -4,9 +4,9 @@
 // What a step of a flow can read where it stands: the record that started the flow, as it was then, and what the steps gave that have surely run before it. Nothing else is
 // offered, so no value of another arm and none of a later step. What there is to read of a record is the catalogue's (its page `view=rule`), and a field is offered to a value
 // where the save takes it: of the same kind, and the id of a record of the same list.
-import type { FieldDoc, FlowDraft } from '../sdk'
+import { type FieldDoc, type FlowDraft, computeFields, readFlow } from '../sdk'
 import type { Catalogue, Operation, Readable, ResourcePage } from './catalogue'
-import type { Name } from './condition'
+import { type Name, NUMBERS } from './condition'
 import { fieldLabel, isStamp, textOf, words } from './fields'
 import { stepsIn } from './flow-edit'
 import { EVALUATE, type FlowTerms, startedBy, triggerOf } from './flow-words'
@@ -94,13 +94,25 @@ export function namesBefore(app: FlowApp, definition: unknown, draft: FlowDraft,
 /** The same with what an expected refusal would leave empty. */
 export function namesRan(app: FlowApp, definition: unknown, draft: FlowDraft, i: number, when: unknown): readonly FlowName[] {
   const ran = draft.ranBefore(i, when)
-  return [...namesOfStart(app, definition), ...stepsIn(definition).slice(0, i).filter(isObject).flatMap((step) => (ran.includes(String(step['stepId'])) ? namesOfStep(app, step) : []))]
+  const names = [...namesOfStart(app, definition)]
+  for (const step of stepsIn(definition).slice(0, i).filter(isObject)) {
+    const id = String(step['stepId'])
+    if (!ran.includes(id)) continue
+    if (!isObject(step['compute'])) names.push(...namesOfStep(app, step))
+    else for (const { kind, list, among, field } of computeFields({ stepId: id, compute: step['compute'] }, names)) {
+      if (!kind) continue
+      const cmps = kind === 'null' ? [] : ['int', 'decimal', 'time', 'date'].includes(kind) ? [...ASKED, 'lt', 'lte', 'gt', 'gte'] : ASKED
+      names.push({ ...OF_A_STEP, kind, list, among, field, step: id, cmps, computed: true })
+    }
+  }
+  return names
 }
 
 /** The definition in which each step keeps of its answer what is read of it. `names`: those that may be read by now. */
-export function keeping(definition: unknown, names: readonly FlowName[], isRead: (name: FlowName) => boolean = (name) => JSON.stringify(definition).includes(`"${name.field}"`)): unknown {
+export function keeping(definition: unknown, names: readonly FlowName[], isRead?: (name: FlowName) => boolean): unknown {
+  const reads = isRead === undefined ? new Set(readFlow(JSON.stringify(definition))?.reads.map(one => one.name)) : undefined
   return names.reduce<unknown>((next, name) => {
-    const i = name.keeps === undefined || !isRead(name) ? -1 : stepsIn(next).findIndex((step) => isObject(step) && step['stepId'] === name.step)
+    const i = name.keeps === undefined || !(isRead?.(name) ?? reads?.has(name.field)) ? -1 : stepsIn(next).findIndex((step) => isObject(step) && step['stepId'] === name.step)
     const step = stepsIn(next)[i]
     if (!isObject(step)) return next
     return putAt(next, `/steps/${String(i)}/outputs`, { ...(isObject(step['outputs']) ? step['outputs'] : {}), [name.field.split('.')[2] ?? '']: `$response.body#/${name.keeps ?? ''}` })
@@ -108,7 +120,12 @@ export function keeping(definition: unknown, names: readonly FlowName[], isRead:
 }
 
 /** Whether the save takes a name for a field that a step sends. */
-export function fits(field: FieldDoc, name: FlowName): boolean {
+export function fits(field: FieldDoc, name: Pick<Name, 'kind' | 'computed' | 'list' | 'among'>): boolean {
+  if (name.computed) {
+    if (name.kind === 'null') return !field.required
+    if (NUMBERS.has(name.kind) && NUMBERS.has(field.type)) return true
+    if (field.type === 'string' && name.kind === 'string' && !name.among) return true
+  }
   if (field.type === 'json' || field.type === 'file' || name.kind !== field.type) return false
   if (field.type === 'ref') return name.list !== undefined && name.list === listAt(refOptions(field)?.href)
   const options = Array.isArray(field.options) ? (field.options as readonly unknown[]) : undefined

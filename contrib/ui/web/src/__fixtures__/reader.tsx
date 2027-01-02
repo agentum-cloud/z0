@@ -63,16 +63,27 @@ function rightIn(tokens: readonly Token[]): unknown {
     if (all[at] === '(') { at++; return many(String(now)) }
     return { name: now }
   }
-  const many = (called: string): unknown => {
-    const of = [one()]
-    const between = new Set<unknown>()
-    while (all[at] !== ')') { between.add(all[at++]); of.push(one()) }
-    at++
-    const [by = ', '] = between
-    return { [called !== '' ? called : by === ', ' ? 'set' : String(by).trim()]: of }
+  const expression = (min = 1, first = one()): unknown => {
+    let left = first
+    while (typeof all[at] === 'string') {
+      const sign = String(all[at]).trim()
+      const strength = ['×', '÷'].includes(sign) ? 2 : ['+', '−'].includes(sign) ? 1 : 0
+      if (strength < min) break
+      at++
+      left = { [sign]: [left, expression(strength + 1)] }
+    }
+    return left
   }
-  const found = [one()]
-  while (all[at] === ' or ' || all[at] === ', ') { at++; found.push(one()) }
+  const many = (called: string): unknown => {
+    const first = one()
+    const grouped = /^ [+−×÷] $/.test(String(all[at]))
+    const of = [expression(1, first)]
+    while (all[at] === ', ') { at++; of.push(expression()) }
+    if (all[at++] !== ')') throw new Error('missing closing bracket')
+    return called === '' && grouped && of.length === 1 ? of[0] : { [called || 'set']: of }
+  }
+  const found = [expression()]
+  while (all[at] === ' or ' || all[at] === ', ') { at++; found.push(expression()) }
   if (at !== all.length) throw new Error(`more is drawn than was read: ${JSON.stringify(all)}`)
   return found.length === 1 ? found[0] : { or: found }
 }

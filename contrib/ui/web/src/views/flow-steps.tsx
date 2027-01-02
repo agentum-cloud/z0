@@ -3,7 +3,7 @@
 
 // The steps of a flow as they are done, from what starts it to the last: a list in the document, with the lines between drawn by the style sheet. A "+" between two steps, and in
 // each arm of an "if", puts one there. What is chosen is changed in its form (flow-step.tsx), which stands beside the list, or under its step where there is no room.
-import { ArrowDown, ArrowUp, CircleAlert, Clock, GitBranch, type LucideIcon, Plus, SquareCode, TimerReset, Trash2, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, Calculator, CircleAlert, Clock, GitBranch, type LucideIcon, Plus, SquareCode, TimerReset, Trash2, Zap } from 'lucide-react'
 import { type ReactNode, createContext, use, useId, useMemo, useRef } from 'react'
 import { Draw, Notes } from '../components/drawn'
 import { ChangingContext } from '../components/rule-value'
@@ -19,10 +19,11 @@ import { type Build, type Makes, START, calledKey, doesOf, faultsAt, firstNew, m
 
 const KINDS: Readonly<Record<Makes, { readonly icon: LucideIcon; readonly label: string; readonly what: string }>> = {
   call: { icon: SquareCode, label: 'build.add-call', what: 'build.add-call-what' },
+  compute: { icon: Calculator, label: 'compute.add', what: 'compute.what' },
   wait: { icon: TimerReset, label: 'build.add-wait', what: 'build.add-wait-what' },
   delay: { icon: Clock, label: 'build.add-delay', what: 'build.add-delay-what' },
 }
-export const KIND_NAMES = ['call', 'wait', 'delay'] as const
+export const KIND_NAMES = ['call', 'compute', 'wait', 'delay'] as const
 
 /** A new step of this kind in its place, which is chosen then. */
 function put(build: Build, slot: Slot, kind: Makes): void {
@@ -128,14 +129,14 @@ function Conditions({ said, when, of }: { /** Over the condition of a step; that
   return <div className={cn('flex min-w-0 flex-col gap-1 text-sm wrap-anywhere', said === undefined ? 'px-2' : 'border-t px-3 py-2')}>{said !== undefined && <p className="text-xs text-muted-foreground">{said}</p>}<div><ChangingContext value={undefined}><Draw of={treeOf(place, when)} /></ChangingContext></div></div>
 }
 
-const ICONS = { call: SquareCode, wait: TimerReset, delay: Clock, open: CircleAlert } as const
+const ICONS = { compute: Calculator, call: SquareCode, wait: TimerReset, delay: Clock, open: CircleAlert } as const
 function StepCard({ here }: { here: Here }) {
   const { definition, app } = useBuild()
   const kind = kindOf(here.step, app)
   const words = stepWords(definition, stepsOf(definition)[here.index] as Step, app.terms)
   const what = kind === 'open' || here.step['operationId'] === '' ? t('build.choose-what') : words.title
   // (what it waits for, and what it gives: the record it is about, and when it is done, stand elsewhere)
-  const brief = words.notes.filter(({ name }) => / (until|at-most|body .+)$/.test(name) || (kind === 'call' && / expects \d+$/.test(name)) || (kind === undefined && !/ when$/.test(name)))
+  const brief = words.notes.filter(({ name }) => / (until|at-most|body .+|cell .+)$/.test(name) || (kind === 'call' && / expects \d+$/.test(name)) || (kind === undefined && !/ when$/.test(name)))
   return (
     <Card of={here.key} icon={kind === undefined ? SquareCode : ICONS[kind]} number={here.index + 1} name={calledKey(here.key)} what={what}>
       {brief.length > 0 && <div className="border-t px-3 py-2 text-sm wrap-anywhere"><ChangingContext value={undefined}><Notes of={brief} /></ChangingContext></div>}

@@ -6,6 +6,7 @@
 // these cells, and what is chosen in one of them takes the place of its conditions and of nothing else.
 import { listText, t } from '../i18n'
 import { type Names, who as whoIs } from './actors'
+import { formula } from './expression'
 import { capital, spaced } from './fields'
 import type { People } from './templates'
 import { ACTION, UNSAID, addCondition, groupIn, isBlank, isYes, literalAt, partsOfLine, putAt, rowAt, sameTable, takeAt, valuesOf, waitsIn, withActions, withEffect, withInput, withoutLeft } from './rule-edit'
@@ -51,6 +52,11 @@ function isSimple({ slot, op, right }: Atom): boolean {
   if (op === 'in' || op === 'not_in') return Array.isArray(right) && right.every(isLiteral)
   return right === null ? op === 'eq' || op === 'ne' : ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(op) && (isLiteral(right) || isBlank(right))
 }
+const hasCard = (atom: Atom) => isSimple(atom) || (
+  ['', '$old', '$new'].includes(atom.slot) && ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(atom.op)
+  && isObject(atom.right) && !('ref' in atom.right) && formula(atom.right) !== ''
+)
+
 export const atomOf = (node: unknown): Atom | undefined => { const one = shape(node); return one !== undefined && 'slot' in one ? one : undefined }
 
 /** A comparison of a field that takes what has no value too, "above 1,000, or none": the comparison, and where it stands in the condition. */
@@ -59,7 +65,7 @@ export function orNone(node: unknown): { readonly node: unknown; readonly at: st
   if (group?.how !== 'any' || group.of.length !== 2) return undefined
   const k = group.of.findIndex((one) => { const atom = atomOf(one); return atom?.op === 'eq' && atom.right === null })
   const [nothing, is] = [atomOf(group.of[k]), atomOf(group.of[1 - k])]
-  return k < 0 || nothing === undefined || is === undefined || is.right === null || !isSimple(is) || nothing.slot !== is.slot || nothing.name !== is.name ? undefined : { node: group.of[1 - k], at: `${group.list}/${String(1 - k)}` }
+  return k < 0 || nothing === undefined || is === undefined || is.right === null || !hasCard(is) || nothing.slot !== is.slot || nothing.name !== is.name ? undefined : { node: group.of[1 - k], at: `${group.list}/${String(1 - k)}` }
 }
 
 /** The people in a list: a count of the records that name whoever asks, above none. `only`: which of the records, each a comparison that a few words say. */
@@ -117,7 +123,7 @@ function sortOf(table: unknown, node: unknown, waits: boolean): Pick<Piece, 'cel
       return isSimple(atom) ? { cell: 'when', is: 'card' } : advanced
     default:
       if (listIn(table, node) !== undefined) return { cell: 'who', is: 'subject' }
-      return isSimple(atom) ? { cell: 'when', is: 'card' } : advanced
+      return hasCard(atom) ? { cell: 'when', is: 'card' } : advanced
   }
 }
 

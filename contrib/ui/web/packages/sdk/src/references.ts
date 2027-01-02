@@ -133,6 +133,8 @@ export interface FlowDraft {
   readonly unread: readonly string[]
   /** The steps before the step `i` that have run wherever `when` holds there. */
   readonly ranBefore: (i: number, when: unknown) => readonly string[]
+  /** Rename one computed cell and every reference to it, keeping all other bytes. */
+  readonly renameCell: (step: string, from: string, to: string) => string | undefined
   /** The text with a step under another name, in every place that reads it. Undefined for a name that is taken or not allowed, and where a place that is not known here has the old one. */
   readonly rename: (from: string, to: string) => { readonly edits: readonly { readonly pointer: string; readonly before: string; readonly after: string }[]; readonly text: string } | undefined
 }
@@ -245,6 +247,30 @@ export function readFlow(text: string): FlowDraft | undefined {
     return {
       steps: [...ids.keys()], reads, unread,
       ranBefore: (i, when) => list.slice(0, i).flatMap(one => ranWith(withWhen(always, when), one.guard) ? [one.id] : []),
+      renameCell(step, from, to) {
+        const id = ids.get(step)
+        if (!id || !/^[a-z][a-z0-9_]{0,39}$/.test(to)) return
+        const at = id.slice(0, -'/stepId'.length) + '/compute'
+        const key = spans.get(at + pointer(from))?.key
+        if (!key || spans.has(at + pointer(to))) return
+        const before = '$steps.' + step + '.' + from
+        const after = '$steps.' + step + '.' + to
+        if (reads.some(site => site.name === after)) return
+        for (const path of unread) {
+          const span = spans.get(path)
+          if (!span) return
+          const raw = JSON.stringify(parseJson(text.slice(span.start, span.end)))
+          if (raw.includes(before) || raw.includes(after) || raw.includes('"stepId":' + JSON.stringify(step))) return
+        }
+        const patches = [{ ...key, text: JSON.stringify(to) }]
+        for (const site of reads) {
+          if (site.name !== before) continue
+          const span = spans.get(site.pointer)
+          if (!span) return
+          patches.push({ ...span, text: JSON.stringify(after) })
+        }
+        return spliced(text, patches)
+      },
       rename(from, to) {
         const declaration = ids.get(from)
         const written = (at: string) => { const span = spans.get(at); return span === undefined ? '' : text.slice(span.start, span.end) }

@@ -1626,11 +1626,21 @@ describe('editing one result of a FIRST table', () => {
     fireEvent.click(apply)
     expect(screen.getByRole('button', { name: 'Save new version' }).hasAttribute('disabled')).toBe(false)
   })
+  it('uses the shared names, samples and signs with the operators of the numeric table', async () => {
+    const priced = { ...result, inputs: [{ name: 'units', type: 'int' }], rows: [{ key: 'amount', then: { price: { '*': [{ ref: '$input.units' }, 3] } } }] }
+    open(`/decisions/${RULE}`, { versions: [version(SECOND, NOW, priced)], rule: source('1'), answers: a => a.path === '/decision_versions' ? collectionOf(a.path, [], [version(SECOND, NOW, priced)], undefined, make) : undefined })
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit formula' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByLabelText<HTMLTextAreaElement>('Formula').value).toBe('[Units] × 3')
+    expect(dialog.getByLabelText('Units · whole number')).toBeTruthy()
+    expect(dialog.queryByRole('button', { name: 'Insert abs' })).toBeNull()
+    expect(dialog.getByRole('button', { name: 'Insert round' })).toBeTruthy()
+  })
   it('keeps focus on the result picker for consecutive changes, with fresh samples', async () => {
     const many = { ...result, inputs: [{ name: 'n', type: 'int' }], rows: ['a', 'b', 'c'].map((key, n) => ({ key, then: { price: n } })) }
     open(`/decision_versions/${SECOND}`, { versions: [version(SECOND, NOW, many)], rule: source('1') })
     const picker = () => screen.getByRole('combobox', { name: 'Result cell' })
-    const input = () => screen.getByRole('textbox', { name: /\$input\.n/ })
+    const input = () => screen.getByRole('textbox', { name: 'N · whole number' })
     await screen.findByRole('combobox', { name: 'Result cell' })
     expect(document.activeElement).not.toBe(picker())
     fireEvent.change(input(), { target: { value: '42' } })
@@ -1671,7 +1681,7 @@ describe('editing one result of a FIRST table', () => {
         return undefined
       },
     })
-    const input = await screen.findByRole('textbox', { name: /\$input\.units/ })
+    const input = await screen.findByRole('textbox', { name: 'Units · whole number' })
     fireEvent.change(input, { target: { value: '89' } })
     await screen.findByText('862', { selector: 'output' })
     revoked = change !== 'denied trial'
@@ -1680,7 +1690,7 @@ describe('editing one result of a FIRST table', () => {
     await waitFor(() => { expect(afterLoss).toBeGreaterThan(change === 'denied trial' ? 0 : 1) })
     expect(screen.queryByRole('button', { name: 'Try saved table' })).toBeNull()
     expect(input.isConnected).toBe(false)
-    expect(main()).not.toMatch(/773|862|\$input\.units/)
+    expect(main()).not.toMatch(/773|862|\$input\.units|Units · whole number/)
     expect(writes()).toHaveLength(change === 'denied trial' ? 1 : 0)
   })
   it.each([

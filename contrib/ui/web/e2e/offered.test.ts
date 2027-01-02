@@ -17,7 +17,7 @@ import { type Asked, type Fresh, type Listed, type Offer, ONE_YES, SIGHT, type Y
 import { undoneIn } from '../src/logic/rule-also'
 import { type Place, type Terms, placeIn, rowsIn } from '../src/logic/words'
 import { type PermissionAnswer, parseJson } from '../src/sdk'
-import { ID, made } from './offer'
+import { ID, made, withFormulas } from './offer'
 
 const url = process.env['Z0_E2E_URL'] ?? ''
 const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${process.env['Z0_E2E_TOKEN'] ?? ''}` }
@@ -85,7 +85,7 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
     const { names, actions, decision, resource } = of
     const isPrivate = !names.some(({ from }) => from === 'record') || resource === 'outbox_message'
     const rows: { readonly name: Name; readonly when: unknown }[] = comparedIn(names, of.place).flatMap((name) => {
-      return made(name, of).map((node) => {
+      return [...made(name, of), ...withFormulas(name, of)].map((node) => {
         // (a line of an action that can read both sides)
         const action = actions.find((one) => !namesRead(node, names).some(({ refused }) => refused.includes(one))) ?? expect.fail(`${JSON.stringify(node)} is offered and no line reads it`)
         return { name, when: { all: [{ field: '$request.action', eq: action }, node] } }

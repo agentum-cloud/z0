@@ -162,3 +162,12 @@ it('compute reads earlier steps, keeps exact numbers and publishes cells togethe
   expect(readFlow(text)?.rename('a', 'start')?.text).toBe(text.replaceAll('"a"', '"start"').replaceAll('$steps.a.', '$steps.start.'))
   expect(readFlow(text.replace('$steps.a.x', '$steps.b.s'))?.reads[0]).toMatchObject({ code: 'unknown_path', pointer: '/steps/1/compute/n/ref' })
 })
+
+it('renames just a cell and its readers, even in an each, and refuses ambiguous changes', () => {
+  const text = '{"steps":[{"stepId":"fee","compute":{"x": 9007199254740993.00,"y":0},"end":{"field":"$steps.fee.x","gt":1}},{"stepId":"a","each":{"operationId":"list_rows"},"steps":[{"stepId":"b","operationId":"create_row","requestBody":{"x":"$steps.fee.x","y":{"literal":"$steps.fee.x"}},"compensate":{"requestBody":{"x":{"+":[{"ref":"$steps.fee.x"},1]}}}}]}]}'
+  const draft = readFlow(text)
+  const changed = draft?.renameCell('fee', 'x', 'due')
+  expect(changed).toBe(text.replace('"x": ', '"due": ').replaceAll('$steps.fee.x', '$steps.fee.due').replace('"literal":"$steps.fee.due"', '"literal":"$steps.fee.x"'))
+  for (const to of ['y', 'x', '', 'Bad', 'a.b', 'a'.repeat(41)]) expect(draft?.renameCell('fee', 'x', to)).toBeUndefined()
+  expect(readFlow(text.replace('"each":', '"future":"$steps.fee.x","each":'))?.renameCell('fee', 'x', 'due')).toBeUndefined()
+})

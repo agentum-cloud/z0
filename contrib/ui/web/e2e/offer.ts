@@ -3,7 +3,8 @@
 
 // Every comparison that the box of a condition can make of the names it offers, each with a value as its box gives it: what offered.test.ts and counted.test.ts ask a service about.
 import { expect } from 'vitest'
-import { type Name, type Other, type Way, atomWith, beginWith, nameTurned, openedOf, othersOf, valueOf, waysOf } from '../src/logic/condition'
+import { canCalculate, type Name, type Other, type Way, atomWith, beginWith, nameTurned, openedOf, othersOf, valueOf, waysOf } from '../src/logic/condition'
+import { operatorsFor, parseFormula } from '../src/logic/expression'
 import { isUnsaid, taken } from '../src/logic/rule-edit'
 import type { Place } from '../src/logic/words'
 
@@ -45,4 +46,26 @@ export function made(name: Name, of: Offered): readonly unknown[] {
 /** All the names that may stand on the other side: each press of the choice of them. */
 function namedSides(name: Name, way: Way, { names, place }: Offered): readonly unknown[] {
   return names.map((one) => atomWith(name.field, way.op, { ref: one.field })).filter((node) => openedOf(node, names, place)?.other === 'name')
+}
+
+// Each button has one example. A new button needs an example of its own.
+export function formulas(place: Place) {
+  const samples: Record<string, readonly [string, string]> = {
+    '+': ['decimal', '1 + 2'], '-': ['decimal', '3 − 2'], '*': ['decimal', '2 × 3'], '/': ['decimal', '4 ÷ 2'],
+    min: ['decimal', 'min(2,3)'], max: ['decimal', 'max(2,3)'], round: ['decimal', 'round(1.5,0)'], abs: ['decimal', 'abs(-1)'],
+    length: ['decimal', 'length("a")'], trim: ['string', 'trim(" ab ")'], fold: ['string', 'fold("ABC")'],
+    split_part: ['string', 'split_part("a/b","/",2)'], concat: ['string', 'concat("a"," b")'],
+    now: ['time', 'now("0s")'], date: ['date', 'date(now("0s"),"UTC")'],
+  }
+  const operators = operatorsFor(place)
+  return operators.map(op => {
+    const [kind, text] = samples[op] ?? expect.fail(op)
+    const parsed = parseFormula(text, undefined, undefined, operators)
+    return { op, kind, value: parsed.ok ? parsed.value : expect.fail(text) }
+  })
+}
+
+export function withFormulas(name: Name, { place }: Offered) {
+  if (!canCalculate(name.kind) || name.from !== 'record' || !name.cmps.includes('eq') || valueOf(name, place)?.is === 'choice' || valueOf(name, place)?.is === 'who') return []
+  return formulas(place).filter(one => one.kind === name.kind || (one.kind === 'decimal' && name.kind === 'int')).map(one => atomWith(name.field, 'eq', one.value))
 }

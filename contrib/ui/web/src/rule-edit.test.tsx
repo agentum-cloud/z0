@@ -295,6 +295,32 @@ describe('a line', () => {
   const pressed0 = (group: string) => within(screen.getByRole('group', { name: group })).queryAllByRole('button', { pressed: true })
   const rowsNow = () => (parseJson(ruleDraftOf(config.user.mark, RULE)?.table ?? '{}') as { rows: Json[] }).rows
 
+  it('edits a comparison with the same formula box and restores its literal on undo', async () => {
+    show(world(), EDIT)
+    const line = await choose('Over 500')
+    const edit = () => fireEvent.click(within(line).getByRole('button', { name: 'Edit formula for Amount' }))
+    expect(within(line).queryByRole('button', { name: 'Edit formula for Amount' })).toBeNull()
+    within(line).getByRole('textbox', { name: 'The value' }).focus()
+    await within(line).findByRole('button', { name: 'Edit formula for Amount' })
+    edit()
+    const dialog = await screen.findByRole('dialog', { name: 'Amount' })
+    const input = within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' })
+    expect(input.value).toBe('500')
+    fireEvent.change(input, { target: { value: 'max(2, 9007199254740993)' } })
+    expect(within(dialog).getByRole('status').textContent).toBe('9007199254740993')
+    const apply = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Apply to draft' })
+    await waitFor(() => { expect(apply.disabled).toBe(false) })
+    fireEvent.click(apply)
+    await waitFor(() => { expect(JSON.stringify(rowsNow()[0])).toContain('{"max":[2,9007199254740993]}') })
+    expect(within(line).getByLabelText('Sample result for Amount').textContent).toBe('9007199254740993')
+    edit()
+    const reopened = await screen.findByRole('dialog', { name: 'Amount' })
+    expect(within(reopened).getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' }).value).toBe('max(2, 9007199254740993)')
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Cancel' }))
+    await press('Undo')
+    expect(within(line).getByRole<HTMLInputElement>('textbox', { name: 'The value' }).value).toBe('500')
+  })
+
   it('has one choice for to open and to list, loses one of its actions and keeps the others, and is for nothing without the last; anything is said with what it takes in', async () => {
     const service = world()
     show(service, EDIT)

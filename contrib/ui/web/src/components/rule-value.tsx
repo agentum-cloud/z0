@@ -14,6 +14,7 @@ import { namesOf } from '../logic/names'
 import { heldOf, taken } from '../logic/rule-edit'
 import { holderOf } from '../logic/rule-read'
 import type { IdPart, Spot } from '../logic/words'
+import { canonicalJson } from '../sdk'
 import { useNamed } from './actor'
 import { Fault } from './fault'
 import { DurationInput } from './duration-input'
@@ -293,4 +294,15 @@ export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it 
       </PopoverContent>
     </Popover>
   )
+}
+
+/**
+ * The number of a box that holds a text of its own while somebody types in it, and what it gave last: where the definition has another value there, whoever changed it, the box
+ * begins anew with that (as its `key`).
+ */
+export function useOwn(value: unknown): readonly [turn: number, gives: (value: unknown) => void] {
+  const now = canonicalJson(value ?? null)
+  const [own, setOwn] = useState({ gave: now, turn: 0 })
+  if (own.gave !== now) setOwn({ gave: now, turn: own.turn + 1 })
+  return [own.turn, (next) => { setOwn({ ...own, gave: canonicalJson(next ?? null) }) }]
 }

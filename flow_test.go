@@ -4257,6 +4257,22 @@ func TestDecisionBridge(t *testing.T) {
 	source := activateTable(prices, original, 200)
 	const echo = `{"hit":"FIRST","inputs":[{"name":"price","type":"decimal"}],"outputs":[{"name":"received","type":"decimal"}],"default":{"received":0},"rows":[{"key":"r1","then":{"received":{"ref":"$input.price"}}}]}`
 	target := activateTable(quote, echo, 200)
+	t.Run("ComputeFeeSentTwice", func(t *testing.T) {
+		fid, vid := w.flow("fees", defOf(
+			`{"stepId":"fee","compute":{"total":{"round":[{"/":[105,2]},0]}}}`,
+			`{"stepId":"one","operationId":"evaluate_decision","parameters":{"id":"quote"},"requestBody":{"inputs":{"price":"$steps.fee.total"}},"outputs":{"echo":"$response.body#/outputs/received"}}`,
+			`{"stepId":"two","operationId":"evaluate_decision","parameters":{"id":"quote"},"requestBody":{"inputs":{"price":{"ref":"$steps.fee.total"}}},"outputs":{"echo":"$response.body#/outputs/received"}}`))
+		run := w.start(fid, vid, "bob", "", "fees")
+		if w.ends(run) != fl.RunCompleted || len(w.stepRows(run, "fee")) != 1 {
+			t.Fatal(w.run(run), w.steps(run))
+		}
+		rows := w.steps(run)
+		for _, id := range []string{"one", "two"} {
+			if got := rows[id]["outcome"].(map[string]any)["ok"].(map[string]any)["echo"]; got != float64(52) {
+				t.Fatal(rows)
+			}
+		}
+	})
 	const ask = `{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"prices"},"requestBody":{"inputs":{"amount":21,"heads":2}},"outputs":{"price":"$response.body#/outputs/per"}}`
 	flowID := w.make("/flows", `{"name":"check_prices"}`)
 	save := func(step, term string, want int) string {

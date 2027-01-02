@@ -250,9 +250,10 @@ describe('a tree of the grammar', () => {
     const [a, b] = [{ ref: '$record.total' }, { ref: '$record.floor' }]
     const all = [{ '-': [{ '-': [a, b] }, 1] }, { '-': [a, { '-': [b, 1] }] }, { '-': [{ '-': [b, a] }, 1] }, { '*': [{ '+': [a, 1] }, 2] }, { '+': [a, { '*': [1, 2] }] }, { min: [a, b] }, { max: [a, b] }, { max: [b, a] }, { round: [{ '/': [a, 3] }, 2] }]
     const drawn = all.map((gt) => text({ field: 'discount_pct', gt }))
-    expect(drawn[0]).toBe('Discount in % > ((This quote · Total − This quote · Floor) − 1)')
-    expect(drawn[1]).toBe('Discount in % > (This quote · Total − (This quote · Floor − 1))')
-    expect(drawn[8]).toBe('Discount in % > round((This quote · Total ÷ 3), 2)')
+    expect(drawn[0]).toBe('Discount in % > This quote · Total − This quote · Floor − 1')
+    expect(drawn[1]).toBe('Discount in % > This quote · Total − (This quote · Floor − 1)')
+    expect(drawn[8]).toBe('Discount in % > round(This quote · Total ÷ 3, 2)')
+    expect(text({ field: 'text', eq: { concat: ['a', ' b'] } })).toContain('“ b”')
     expect(new Set(drawn).size).toBe(all.length)
     for (const gt of all) expect(back(one({ field: 'discount_pct', gt }).when)).toEqual(walked({ field: 'discount_pct', gt }, labelsOf('quote')))
   })

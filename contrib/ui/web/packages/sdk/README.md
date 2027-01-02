@@ -207,12 +207,18 @@ keep the original text, and use `parseJson`. If the runtime cannot retain the di
 
 These read a draft in the runtime. They make no request and confer no permission to save, activate or run. Let the server validate the complete document.
 
-- `readFlow(text)` lists what each step of a draft reads of the others, with JSON pointers: in `when` and `end`, in the values a call sends, in a wait, in an `each`
+- `readFlow(text)` lists what each step of a draft reads of the others, with JSON pointers: in `when` and `end`, in a calculation, in the values a call sends, in a wait, in an `each`
   and its body, and in what undoes a step. A draft with faults is read too: each of its `reads` that the save would refuse has the `code` of that, and `unread` lists the places that read in a way
   the package does not know. A text that is no JSON, or has a member or a `stepId` twice, gives undefined.
 - Try `rename("ask", "quote")` on the result. Review the returned `edits` before replacing the draft with its `text`.
   A name that is taken or not allowed, or a place in `unread` that may read the step, leaves the rename unavailable. Literals, texts in a condition, JSON keys,
   extractor paths and the spelling of numbers are preserved.
+- `renameCell("fee", "total", "amount")` on that draft returns the revised text, including the references to the cell.
+  It returns `undefined` if the rename is unsafe. Review the text before replacing the draft.
+- `computeFields(step, scope, sample?)` takes a `ComputeStep` with its `stepId` and `compute` map. Give it the fields available **before** that step,
+  each with `field` (full reference), `kind` and any `list` or `among`. Each returned `ComputeCell` has its name, full reference, kind and sample result.
+  An empty kind means the expression or source was not understood. Pass samples keyed by full reference. The result is JSON text, including quotes
+  for strings, or `unknown` (no sample, run time or search fold), `hidden` (unavailable source or explicit `undefined`) or `error`.
 - `ranBefore(i, when)` of the result names the steps that are done for certain where the step at `i` is done with that condition, so a form offers what is there.
 - `rewriteFlow(text, definition)` writes a changed definition over its text. What is the same keeps every byte, and steps are known by their `stepId`.
   `jsonAt(text, pointer)` is the text of one place, and `putJsonAt(text, pointer, value)` the whole with that place replaced by `value`, or undefined where there is no such place. It does not look at `value`: check first that it is JSON.
