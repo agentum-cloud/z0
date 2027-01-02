@@ -252,6 +252,24 @@ test('a field that a line leaves out is not seen and not changed, and the others
   await bob.context().close()
 })
 
+test('what stands under “Advanced” is read to its end in a low window, by the keyboard, however long it is', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 })
+  const names = Array.from({ length: 24 }, (_, i) => `Customer number ${String(i + 1)}`)
+  const rule = await begin(page, 'invoice', [OWNERS, row('some', 'Some of them', 'allow', [asks('get'), { any: names.map((eq) => ({ field: 'customer', eq })) }])])
+  for (const path of [`/decisions/${rule}`, `/decision_versions/new?decision_id=${rule}`]) {
+    await go(page, 'lan', path)
+    await lines(page).getByRole('button', { name: /^Advanced: either/ }).press('Enter')
+    const whole = page.getByRole('dialog', { name: 'Advanced' })
+    await expect(whole).toBeFocused()
+    await looksRight(page)
+    await expect(whole).toBeInViewport({ ratio: 1 })
+    const last = whole.getByText('Customer number 24')
+    await expect(last).not.toBeInViewport()
+    await page.keyboard.press('End')
+    await expect(last).toBeInViewport({ ratio: 1 })
+  }
+})
+
 test('a resource with 27 fields and three steps of its own has all of them to choose from, in a window, at 200 % and on a phone', async ({ page, watch }) => {
   test.setTimeout(120_000)
   watch.forgive(/40[03]|422/)

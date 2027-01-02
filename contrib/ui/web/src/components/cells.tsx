@@ -31,7 +31,8 @@ function Behind({ tag, place, children }: { tag: Tag; place: Place; children: Re
   return (
     <Popover>
       <PopoverTrigger className={PRESSED} aria-label={`${plain(tag.says, (id) => names(id).text)}: ${said}`}>{children}</PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={16} aria-label={plain(tag.says, (id) => names(id).text)} className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2 text-sm wrap-anywhere">
+      {/* (it has no control, so the focus is on itself, and the keys move what is longer than the window) */}
+      <PopoverContent tabIndex={0} align="start" collisionPadding={16} aria-label={plain(tag.says, (id) => names(id).text)} className="flex max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto text-sm wrap-anywhere">
         <Line of={full} />
         <Notes of={notesOfTag(place, tag)} />
       </PopoverContent>

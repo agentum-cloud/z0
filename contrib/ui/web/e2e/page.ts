@@ -966,11 +966,12 @@ export function geometry(page: Page): Promise<string[]> {
     }
     const scope = [...document.querySelectorAll(panel)].at(-1) ?? document.body // (of a box over another the upper one)
     const controls = [...scope.querySelectorAll<HTMLElement>(':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([aria-hidden="true"])')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
-    // (a box that is there to be read alone has none: then all of its words stand in the window, and none is cut)
+    // (a box that is there to be read alone has none: then it stands in the window, where it may scroll, and none of its words is cut. The page stays where it is, for the box goes with it)
     if (controls.length === 0) {
       const [of, text] = [scope.getBoundingClientRect(), (scope as HTMLElement).innerText.trim()]
       if (scope === document.body || text === '') faults.push('no control was found: nothing was measured')
       else if (of.left < 0 || of.top < 0 || of.right > window.innerWidth || of.bottom > window.innerHeight || scope.scrollWidth > scope.clientWidth + 1) faults.push(`the box "${text.slice(0, 40)}" does not stand in the window`)
+      return faults
     }
     const OVER = '[data-over="true"], [data-sonner-toaster]'
     const name = (e: HTMLElement) => `"${(e.getAttribute('aria-label') ?? e.innerText).trim().slice(0, 40)}"`
