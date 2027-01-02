@@ -74,7 +74,7 @@ func (tx *pgTx) platformSQL(sql string) string {
 	if !tx.Protected() {
 		return sql
 	}
-	return strings.NewReplacer(`"z0_known"`, `"public"."z0_known"`, `"z0_owner"`, `"public"."z0_owner"`, `"z0_idempotency"`, `"public"."z0_idempotency"`, `"z0_outbox"`, `"public"."z0_outbox"`).Replace(sql)
+	return strings.NewReplacer(`"z0_flow_triggers"`, `"public"."z0_flow_triggers"`, `"z0_known"`, `"public"."z0_known"`, `"z0_owner"`, `"public"."z0_owner"`, `"z0_idempotency"`, `"public"."z0_idempotency"`, `"z0_outbox"`, `"public"."z0_outbox"`).Replace(sql)
 }
 
 // Check liveness after picking the last binding. Restoring an earlier flow

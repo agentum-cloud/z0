@@ -488,6 +488,10 @@ The page says that an action waits only where the service does ([policy-referenc
 Use New flow to name a flow, and **New version** on its page to [build it](#building-a-flow).
 Use Check again after a rule changes. Review and activate one version at a time. If activation fails, reopen both parents and check which versions are active. Review an older version to roll back.
 
+The report links each requirement to the steps and fields that need it. When two steps write the same field, follow either link.
+**Why didn’t a run start?** On a saved version, choose the record. On a record, the question appears only for flows that start from that resource. Choose a flow and a numbered version. The current version says **In force**.
+The 100 newest [visible decisions](flow.md#a-run) from the past seven days say when another run was active, the flow could not read the record or the conditions of a date trigger were not met.
+
 **A flow is read step by step.** "Flows", in the group "System", says of each what starts it. Its page has the steps in their order, each with what it does, when, with which values, what it keeps and what undoes it. A member that has no words stands as it is written.
 
 - **A new version is judged by its difference**, step by step, with the exact list under each: a step is known by its `stepId`, one that goes into the list of another or out of it is a change, and so is the order. It is put in force, asked for and approved as a rule is.
@@ -531,11 +535,14 @@ For **My own sample**, enter a JSON object with the fields the steps read. For a
 A manual flow or a schedule needs no record.
 
 Choose **Preview**. The diagram marks the path. Follow a step to its values and their sources beside the diagram.
-On a phone the details come first. The preview stops at a hidden or missing value, a wait or the first call.
+A **Compute** step shows the formula for each cell. The preview and the run show the result by the same name.
+If a formula fails, look for the name of the cell that failed. On a phone the details come first. The preview stops at a hidden or missing value, a wait or the first call.
 The page shows what would be sent and leaves the call unsent. It uses your view of the record.
 [Trying a saved version](flow.md#trying-a-saved-version) explains when a start is assumed.
 
 ### Runs of a flow
+
+A refusal or an expired wait that the flow expected appears as a completed step. Its history says what happened.
 
 **A stopped run says why first.** "Flow runs" begins with those that stopped: the flow, the record, why, and since.
 The page of a run says it in a sentence, with the name of the record: which line of which rule refused what, with the way to that line, or what did not come in time. Then there is one thing to do next:

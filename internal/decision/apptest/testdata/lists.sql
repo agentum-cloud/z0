@@ -548,6 +548,19 @@ CREATE TABLE "z0_known" (
   PRIMARY KEY ("resource")
 );
 
+CREATE TABLE "z0_flow_triggers" (
+  "trigger_key" text NOT NULL,
+  "result" text NOT NULL,
+  "decided_at" timestamptz NULL,
+  "version_id" uuid NULL,
+  "record_id" uuid NULL,
+  "run_id" uuid NULL,
+  PRIMARY KEY ("trigger_key"),
+  CONSTRAINT "z0_flow_triggers_result_check" CHECK (result = ANY (ARRAY['started'::text, 'live_run'::text, 'unread'::text, 'not_matched'::text]))
+);
+
+CREATE INDEX "z0_flow_triggers_record_idx" ON "z0_flow_triggers" ("record_id", "decided_at") WHERE (record_id IS NOT NULL);
+
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 

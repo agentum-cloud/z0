@@ -26,9 +26,9 @@ import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useFlowTerms } from '../logic/flow-read'
-import { type Call, type Next, type RunParts, type StepRow, atOf, callAt, callsIn, canHaveLanded, isOpen, isRead, itemsOf, last, nextOf, saysAll, settledFrom, spanText, stepAt, stepRowOf, triesOf, undoOf, whyOf } from '../logic/flow-run'
+import { type Call, type Next, type RunParts, type StepRow, atOf, callAt, callsIn, canHaveLanded, expectedBy, isOpen, isRead, itemsOf, last, nextOf, saysAll, settledFrom, spanText, stepAt, stepRowOf, triesOf, undoOf, whyOf } from '../logic/flow-run'
 import { type RunRead, type RunsRead, readRun, readRuns, seen, startOf } from '../logic/flow-run-read'
-import { type FlowTerms, type Step, type StepWords, calledStep, flowWords, stepWords, stepsOf } from '../logic/flow-words'
+import { type FlowTerms, type Step, type StepWords, calledStep, cellNotes, flowWords, stepHeading, stepWords, stepsOf } from '../logic/flow-words'
 import { useLoad } from '../logic/load'
 import { idsOfNotes } from '../logic/rule'
 import { type RecordNames, type Ref, callText, recordOf, refOfCall, refsOf, useRecordNames } from '../logic/run-names'
@@ -385,6 +385,7 @@ function Try({ row, expected }: { row: StepRow; expected: boolean }): ReactNode 
   }
   if (status === 'completed' || status === 'compensated') return t(row.sentAt === '' ? 'run.try-over' : 'run.try-done', { at })
   if (status === 'active') return sentAt === '' ? t('run.try-active', { at: timeText(row.at) }) : t('run.try-unknown', { at: timeText(sentAt) })
+  if (expected && code === 'wait_timeout') return t('skips.timeout', { at })
   if (code === 'outcome_unknown') return t('run.try-unknown', { at: timeText(sentAt === '' ? ended : sentAt) })
   if (code === 'too_large' || code === 'value') return t('run.try-failed', { at })
   if (code === '') return t('run.try-unseen', { at })
@@ -395,6 +396,7 @@ function Try({ row, expected }: { row: StepRow; expected: boolean }): ReactNode 
 
 /** What a step keeps of the answer, the id of a record as its name. */
 function Kept({ row, step, about }: { row: StepRow; step: Step; about: About }) {
+  if ('compute' in step.is) return <Notes of={cellNotes(step.id, row.ok)} />
   const call = callAt(about.parts, row.node, about.terms.operationOf)
   const fields = Object.entries(row.ok).flatMap(([name, value]): readonly (readonly [string, ReactNode])[] => {
     const from = /^\$response\.body#\/(.+)$/.exec(textOf(step.outputs, name))?.[1]
@@ -443,13 +445,13 @@ function Entry({ about, step, said, node, waits, n, of, unread = false }: EntryP
   const own = waits.filter((wait) => textOf(wait, 'node') === node)
   const items = step.body === undefined ? NONE : itemsOf(parts, node)
   const live = textOf(parts.run, 'status') !== 'terminated'
-  const mark = step.body !== undefined && rows.length === 0 && row?.status === 'completed' && live ? 'runs' : markOf(row, own.some((wait) => textOf(wait, 'status') === 'waiting'))
+  const mark = row !== undefined && expectedBy(step, row) ? 'done' : step.body !== undefined && rows.length === 0 && row?.status === 'completed' && live ? 'runs' : markOf(row, own.some((wait) => textOf(wait, 'status') === 'waiting'))
   const { icon: Icon, look } = mark === 'ahead' ? { icon: undefined, look: '' } : MARKS[mark]
   const undo = last(parts.tries, `undo:${node}`)
   const call = callAt(parts, node, terms.operationOf)
   const ref = refOfCall(call)
   const record = ref === undefined ? undefined : names(ref)
-  const title = said === undefined ? words(step.id) : step.operation === undefined && !step.wait ? said.name : said.title
+  const title = said === undefined ? words(step.id) : step.operation === undefined && !step.wait && !said.computes ? said.name : stepHeading(said)
   const [first] = rows
   return (
     <li className="group relative grid grid-cols-[1.75rem_1fr] gap-x-3 pb-5 last:pb-0" data-mark={mark}>
@@ -467,12 +469,12 @@ function Entry({ about, step, said, node, waits, n, of, unread = false }: EntryP
         ) : (
           <div className="flex flex-col gap-1 text-muted-foreground">
             {record !== undefined && first?.status !== 'skipped' && <p>{record.to === undefined ? record.text : <Link to={record.to} className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">{record.text}</Link>}</p>}
-            {own.map((wait) => (
+            {own.filter((wait) => textOf(wait, 'status') !== 'timed_out' || !rows.some((one) => one.code === 'wait_timeout' && one.try === member(wait, 'try') && expectedBy(step, one))).map((wait) => (
               <p key={textOf(wait, 'id')}>{waitText(wait, names)}</p>
             ))}
             {rows.filter((one) => own.length === 0 || one.status !== 'completed').map((one) => (
               <p key={one.try}>
-                <Try row={one} expected={one.status === 'failed' && step.is['expect'] !== undefined && one !== last(parts.tries, textOf(parts.run, 'node'))} />
+                <Try row={one} expected={expectedBy(step, one)} />
               </p>
             ))}
             {row !== undefined && step.body === undefined && <Kept row={row} step={step} about={about} />}

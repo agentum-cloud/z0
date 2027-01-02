@@ -23,6 +23,7 @@ import (
 // site fails TestEveryReadCommittedSiteIsListed until it is named here with its fence: txonly does not see the level inside
 // Run's options, so this list is the one machine check of where z0 leaves SERIALIZABLE.
 var rcSites = map[string]string{
+	"retention.go: expireTriggers":                    "TestFE053ExpiryBatches",
 	"owners_database.go: holdOwners":                  "TestProtectedOwnersHeldThroughCommit",        // ordered locks during the declaration
 	"internal/postgres/store.go: Run":                 "TestRunLevelsAreTheOptions",                  // the one runner: the level is the option's
 	"internal/postgres/store.go: ReadCommitted":       "TestNoSerializableTransactionReadsTheOutbox", // the outbox's claim, end and purge, the registry's prune

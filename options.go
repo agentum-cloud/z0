@@ -102,13 +102,13 @@ func closedNote(closed, own []string, pages string, stderr io.Writer) {
 }
 
 // extra is the tables beyond the resources': the outbox and the registry of its instances, when a handler is registered, the owner
-// declarations, the resources served, and the two tables of the files, when a resource has a File field.
+// declarations, the resources served, trigger decisions, and the two tables of the files, when a resource has a File field.
 func (c config) extra(rs []model.Resource) []model.Table {
 	var ts []model.Table
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable, model.OutboxInstancesTable)
 	}
-	ts = append(ts, model.OwnerTable, model.KnownTable)
+	ts = append(ts, model.OwnerTable, model.KnownTable, model.TriggerTable)
 	if model.HasFile(rs) {
 		ts = append(ts, model.FilesTable, model.FileChunksTable)
 	}

@@ -28,6 +28,9 @@ run NoCodeOfTheProgramWritesAPolicy AFlowWritesNoRule AnOwnersOwnRequestStillWri
     ApprovalRequestLife VoteLife FourEyesActivation HandOverCancelsRequests \
     ACitedOutboxRetryBindsItsRevision TheOutboxRowOfAnInternalWriteNamesTheHandler \
     ARetryAndADiscardAreLogged ASeedActivationEmitsTheAPIEvents \
+    FE052TwoWorkers FE052Crash FE053Duties FE053EraseRedrive FE053ExpiredRedrive \
+    FE052Pending FE052OtherErrors FE052ScanPending FE052RefusedCreate FE052Permanent FE052ScanWarning FE052Resume FE052DateConditions \
+    FE052Log FE053DateDigest FE053Newest FE053ExpiryBatches FE052PageLoad FE053ExpiryLoad \
     ScheduleTwoRunnersOneRun AtRowAndScanOneRun AVoteStartsTheFlowOfApprovalCreate \
     RestartAndNewVersion WaitSurvivesRestart ReplacementNamesAffectedFlowsAndHandlers \
     RetentionLeavesTheRulesAndGoesOn RetentionNeverReadsAControlTable \

@@ -124,7 +124,8 @@ export const FLOW_SCREENS: readonly Screen[] = [
     name: 'a flow preview with a sample',
     part: 'main [aria-live="polite"] ol',
     show: async (page) => {
-      await open(page, 'owner', (await largerCompanies(page)).path)
+      const [flow] = await itemsOf(page, 'owner', '/flows?name=support-lead-intake') // (the one in force: another test may have put a new one there)
+      await open(page, 'owner', `/flow_versions/${String(flow?.['active_version_id'])}`)
       await button(page, 'Try this flow').click()
       await button(page, 'My own sample').click()
       await page.getByRole('textbox', { name: 'Sample record' }).fill('{"email_domain":"sample.example"}')

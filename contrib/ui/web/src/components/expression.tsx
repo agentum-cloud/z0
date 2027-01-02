@@ -107,8 +107,8 @@ function Editing({ initial, apply, close, label, at, title, about, value, source
               <div key={group}>
                 <h4 className="mb-1 text-sm font-medium wrap-anywhere">{group}</h4>
                 {visible.filter(s => s.group === group).map(s => (
-                  <Button key={s.ref} aria-label={`${s.name} ${s.detail}`} variant="ghost" className="h-auto min-h-9 w-full justify-between px-1 text-left font-normal whitespace-normal" onClick={() => { insert(s.ref) }}>
-                    <span className="min-w-0 wrap-anywhere">{s.name}</span>
+                  <Button key={s.ref} variant="ghost" className="h-auto min-h-9 w-full justify-between px-1 text-left font-normal whitespace-normal" onClick={() => { insert(s.ref) }}>
+                    <span className="min-w-0 wrap-anywhere">{s.name}</span>{' '}
                     <span className="text-xs text-muted-foreground">{s.detail}</span>
                   </Button>
                 ))}

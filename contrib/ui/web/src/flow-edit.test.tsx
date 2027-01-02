@@ -4,14 +4,13 @@
 // @vitest-environment jsdom
 // The page on which a flow is built, in the whole app, against a service whose catalogue and whose rule a test may take away. The way of an owner through a real app, and through
 // the driver, is e2e/build.spec.ts.
-import { userEvent } from '@testing-library/user-event'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
-import { standInForABrowser } from './__fixtures__/browser'
+import { standInForABrowser, typeIn } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
@@ -452,6 +451,27 @@ describe('a flow of several steps', () => {
     expect(document.activeElement).toBe(days())
   })
 
+  it.each(['call', 'calculation'])('keeps Save on for reads of a conditional %s', async source => {
+    const first = source === 'call'
+      ? { operationId: 'get_parcel', parameters: { id: '$input.id' }, outputs: { weight: '$response.body#/weight', id: '$response.body#/id' } }
+      : { compute: { weight: '$input.weight', id: '$input.id' } }
+    const weight = '$steps.a.weight'
+    const plus = { '+': [{ ref: weight }, 1] }
+    const definition = { trigger: { type: 'parcel.create' }, steps: [
+      { stepId: 'a', when: heavy, ...first },
+      { stepId: 'copy', compute: { weight, total: plus } },
+      { ...note('send'), parameters: { id: '$steps.a.id' }, requestBody: { weight: plus } },
+      { ...note('again'), requestBody: { weight } },
+      { stepId: 'rest', delay: '24h' },
+    ] }
+    const of = await open(world({ definition }))
+    go(/^5 · Rest/)
+    fireEvent.change(within(form()).getByRole('textbox', { name: 'Days' }), { target: { value: '3' } })
+    await waitFor(() => { expect(save().getAttribute('aria-disabled'), about()).toBe('false') })
+    fireEvent.click(save())
+    await waitFor(() => { expect(of.posts()[0]?.['definition']).toMatchObject({ steps: [...definition.steps.slice(0, 4), { stepId: 'rest' }] }) })
+  })
+
   const refusable = { stepId: 'made', operationId: 'create_parcel', requestBody: { name: 'x' }, outputs: { weight: '$response.body#/weight' }, expect: [{ row: 'dear' }, 'action_refused'] }
   it('offers nothing of a step that may have been refused, notes what reads it all the same, and says what is normal', async () => {
     const reads = { ...note('next'), requestBody: { weight: '$steps.made.weight' } }
@@ -662,7 +682,6 @@ it('shows the current names, formula and samples in cells and sent values after 
 })
 
 it('keeps the open editor, undo and samples across both widths, with names grouped by source', async () => {
-  const user = userEvent.setup()
   const observers = new Set<() => void>()
   vi.stubGlobal('ResizeObserver', class {
     constructor(readonly resize: () => void) {}
@@ -686,10 +705,13 @@ it('keeps the open editor, undo and samples across both widths, with names group
   const dialog = within(screen.getByRole('dialog'))
   expect(dialog.getByRole('heading', { name: 'The parcel that started it, as it was then' })).toBeTruthy()
   expect(dialog.getByRole('heading', { name: 'Work out' })).toBeTruthy()
-  expect(dialog.getByRole('button', { name: 'Weight whole number' })).toBeTruthy()
-  await user.type(box, ' + 1')
-  await user.type(dialog.getByLabelText('Weight · whole number'), '12')
-  await user.type(dialog.getByLabelText('Price · number'), '5')
+  const weight = dialog.getByRole('button', { name: 'Weight whole number' })
+  expect(weight).toBeTruthy()
+  expect(weight.textContent).toBe('Weight whole number')
+  expect(weight.hasAttribute('aria-label')).toBe(false)
+  typeIn(box, ' + 1', true)
+  typeIn(dialog.getByLabelText<HTMLInputElement>('Weight · whole number'), '12')
+  typeIn(dialog.getByLabelText<HTMLInputElement>('Price · number'), '5')
   for (const width of [390, 1280]) {
     resize(width)
     expect(screen.getByLabelText('Formula')).toBe(box)
@@ -722,6 +744,21 @@ it.each([
   go(/^2 · Send/)
   const field = form().querySelector('[data-field="/steps/1/requestBody/' + (Object.keys(requestBody)[0] ?? expect.fail()) + '"]')
   expect(field?.textContent).toMatch(/another kind|Check/)
+})
+
+it('asks for a cell when a sent formula is null', async () => {
+  await open(world({ definition: { steps: [{ stepId: 'send', operationId: 'create_parcel', requestBody: { name: 'x', weight: null } }] } }))
+  go(/^1 · Send/)
+  expect(form().textContent).toContain('Put null in a cell')
+  press('Edit formula for Weight')
+  const dialog = within(screen.getByRole('dialog'))
+  const box = dialog.getByLabelText<HTMLTextAreaElement>('Formula')
+  const apply = dialog.getByRole<HTMLButtonElement>('button', { name: 'Apply to draft' })
+  fireEvent.change(box, { target: { value: '1' } })
+  await waitFor(() => { expect(apply.disabled).toBe(false) })
+  fireEvent.change(box, { target: { value: 'null' } })
+  expect(apply.disabled).toBe(true)
+  expect(dialog.getByRole('status').textContent).toContain('Put null in a cell')
 })
 
 it.each([['rounded', { round: [1.5, 0] }], ['empty', null]])('offers a computed %s value to an optional integer in the formula box', async (name, value) => {

@@ -6,7 +6,7 @@ import { useMemo } from 'react'
 import { t } from '../i18n'
 import type { FlowPreview } from '../sdk'
 import { useFlowWords } from '../logic/flow-read'
-import type { FlowWords, StepWords } from '../logic/flow-words'
+import { type FlowWords, type StepWords, stepHeading } from '../logic/flow-words'
 import { idsOfNotes } from '../logic/rule'
 import { Actors } from './actor'
 import { useComing } from './coming'
@@ -27,12 +27,12 @@ function Steps({ of, label, preview }: { of: readonly StepWords[]; label: string
             <div className="flex min-w-0 flex-col gap-2 pt-0.5 wrap-anywhere">
               <p className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium">
-                  <bdi>{step.title}</bdi>
+                  <bdi>{stepHeading(step)}</bdi>
                 </span>
-                <bdi className="text-xs text-muted-foreground">{step.name}</bdi>
+                <bdi className="text-xs text-muted-foreground">{step.computes ? step.title : step.name}</bdi>
               </p>
               {status !== undefined && <a className="inline-flex min-h-6 w-fit items-center font-medium underline underline-offset-4" href={`#preview-${step.id}`}>{t(`preview.status-${status.replaceAll('_', '-')}`)}</a>}
-              <Notes of={step.notes} />
+              <Notes of={step.notes} anchor={(name) => `flow-field-${name.replaceAll(' ', '-')}`} />
               {step.steps.length > 0 && (
                 <div className="mt-3 border-l pl-4">
                   <Steps of={step.steps} label={t('flow.steps-of', { name: step.name })} />
@@ -64,7 +64,7 @@ export function FlowDrawing({ words, preview }: { words: FlowWords | undefined; 
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1 text-sm wrap-anywhere">
+          <div id="flow-trigger" tabIndex={-1} className="flex scroll-mt-24 flex-col gap-1 text-sm wrap-anywhere">
             <p className="font-medium">
               {words.starts}
             </p>

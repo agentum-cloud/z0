@@ -112,6 +112,7 @@ const maxBound = math.MaxInt32
 type Store struct {
 	control    *pgxpool.Pool
 	privileged bool
+	triggers   bool
 	pool       *pgxpool.Pool
 	tables     map[string]*table   // by resource name
 	unique     map[string][]string // the columns of each unique index or exclusion of every table, by name: a constraint checked at COMMIT is told here
@@ -176,6 +177,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		return nil, err
 	}
 	for _, t := range extra {
+		if t.Name == model.TriggerTable.Name {
+			s.triggers = true
+		}
 		if err := s.needTable(ctx, t.Name, "an extra table (the outbox of a handler, the files)"); err != nil {
 			return nil, err
 		}

@@ -126,7 +126,7 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 	// Compare the whole tables of the cases with those of the release.
 	// A flow's id and a client's id are local to their database. The weekly
 	// run no longer needs the due row, as the upgrade in the README says.
-	// Remove only the new assistant lookup and requirements action from
+	// Remove only the new assistant lookup and the three read actions of a flow's version from
 	// the comparison with fresh defaults. The old rows above must be identical.
 	w := erptest.New(t)
 	rules := func(pool *pgxpool.Pool) []string {
@@ -143,7 +143,7 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 				AND jsonb_array_length(v."table"->'inputs')=1 THEN
 			jsonb_set(v."table" - 'inputs', '{rows}', (SELECT jsonb_agg(r ORDER BY n)
 				FROM jsonb_array_elements(v."table"->'rows') WITH ORDINALITY item(r,n) WHERE r->>'key'<>'people-find-assistants'))
-			WHEN NOT $1 AND d.resource='flow_version' AND v."table"#>>'{rows,0,when,all,0,in,4}'='requirements' THEN v."table" #- '{rows,0,when,all,0,in,4}'
+			WHEN NOT $1 AND d.resource='flow_version' AND v."table"#>>'{rows,0,when,all,0,in,4}'='requirements' THEN v."table" #- '{rows,0,when,all,0,in,6}' #- '{rows,0,when,all,0,in,5}' #- '{rows,0,when,all,0,in,4}'
 			ELSE v."table" END)::text
 			FROM decisions d JOIN decision_versions v ON d.active_version_id=v.id
 			UNION ALL SELECT 'flow ' || f.name || ':' || v.definition::text

@@ -28,7 +28,11 @@ import (
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ---- flow_decide ----
@@ -5319,4 +5323,1159 @@ func TestComputeIntegerCalls(t *testing.T) {
 			}
 		}
 	}
+}
+
+// ---- flow_delivery ----
+
+type deliveryCase struct {
+	*flowWorld
+	fid, vid string
+	ev       Event
+	due      time.Time
+}
+
+func deliveryFor(t *testing.T, mk appMaker, date bool) *deliveryCase {
+	w := newAtWorld(t, mk)
+	d := &deliveryCase{flowWorld: w, ev: Event{Actor: "ann", ID: model.NewID(), Op: OpPatch}}
+	if date {
+		fid, vid, began := w.atFlow("bill", "due_at", "")
+		d.fid, d.vid, d.due = fid, vid, atDue(began, 0)
+		d.ev.Resource, d.ev.Tags = "receipt", []string{"due:" + vid}
+		d.ev.RecordID = w.invoice("due_at", d.due, "")
+		w.quiet()
+	} else {
+		d.fid, d.vid = w.flow("bill", trigDef(`{"type":"refund.patch"}`, "1h"))
+		w.rows(d.fid)
+		w.activateVersion(d.vid)
+		d.ev.Resource, d.ev.Tags = "refund", []string{"start:" + d.vid}
+		d.ev.RecordID = w.make("/refunds", `{"amount":1}`)
+	}
+	return d
+}
+
+func (d *deliveryCase) deliverEvent(ctx context.Context, ev Event) error {
+	return d.app.flow.Deliver(d.app.carry(ctx), d.app.engineAPI, ev)
+}
+
+func (d *deliveryCase) again() {
+	d.t.Helper()
+	if err := d.deliverEvent(d.t.Context(), d.ev); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *deliveryCase) first() {
+	if d.due.IsZero() {
+		d.again()
+		return
+	}
+	d.setNow(d.due.Add(time.Hour))
+	d.fired(d.vid)
+}
+
+func (d *deliveryCase) phase(status string) {
+	d.t.Helper()
+	if tag, err := d.pool.Exec(d.t.Context(), `UPDATE flow_runs SET status=$1 WHERE flow_id=$2`, status, d.fid); err != nil || tag.RowsAffected() != 1 {
+		d.t.Fatalf("move to %s: %v %v", status, tag, err)
+	}
+}
+
+func (d *deliveryCase) next() {
+	d.ev.ID = model.NewID()
+	if !d.due.IsZero() {
+		d.due = d.due.Add(24 * time.Hour)
+		d.patchInvoice(d.ev.RecordID, `{"due_at":"`+stored("due_at", d.due)+`"}`)
+		d.quiet()
+	}
+}
+
+func (d *deliveryCase) replay() {
+	if !d.due.IsZero() {
+		d.patchInvoice(d.ev.RecordID, `{"amount":9}`)
+		d.quiet()
+	}
+	d.again()
+}
+
+func deliveries(t *testing.T, test func(*testing.T, *deliveryCase)) {
+	t.Helper()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		for _, kind := range []string{"event", "date"} {
+			t.Run(kind, func(t *testing.T) { test(t, deliveryFor(t, mk, kind == "date")) })
+		}
+	})
+}
+
+func TestFE051LiveStates(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.first()
+		d.waitRuns(d.fid, 1)
+		for _, status := range []string{"running", "paused", "incident", "compensating"} {
+			d.phase(status)
+			d.next()
+			d.first()
+			if got := d.keys(d.fid); len(got) != 1 {
+				t.Fatalf("%s did not block: %v", status, got)
+			}
+			d.phase("completed")
+			d.replay()
+			if got := d.keys(d.fid); len(got) != 1 {
+				t.Fatalf("delivery skipped during %s started late: %v", status, got)
+			}
+		}
+		path := "/flows/" + d.fid
+		if c, _, b := hdo(t, "PATCH", d.base+path, `{"one_run_per_record":false}`, "If-Match", d.etag(path), "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Fatal(c, b)
+		}
+		d.again()
+		if got := d.keys(d.fid); len(got) != 1 {
+			t.Fatal("late after limit off", got)
+		}
+		for range 2 {
+			d.next()
+			d.first()
+		}
+		if got := d.keys(d.fid); len(got) != 3 {
+			t.Fatal("limit off", got)
+		}
+	})
+}
+
+func TestFE051Unread(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		var res Interface = Refund{}
+		if !d.due.IsZero() {
+			res = Receipt{}
+		}
+		activate(t, d.app, "", res, invoiceRows(model.NewID()))
+		d.first()
+		d.check("unread", true)
+		d.skips("unread")
+		if got := d.keys(d.fid); len(got) != 0 {
+			t.Fatal("started while denied", got)
+		}
+		activate(t, d.app, "", res, invoiceRows(d.fid))
+		d.replay()
+		if got := d.keys(d.fid); len(got) != 0 {
+			t.Fatal("started after grant", got)
+		}
+	})
+}
+
+// deliveryStore stops a single worker at the boundary of the real transaction.
+type deliveryStore struct {
+	model.Store
+	before   func() error
+	after    error
+	snapshot func(model.Tx) error
+}
+
+func (s deliveryStore) Do(ctx context.Context, fn func(model.Tx) error) error {
+	err := s.Store.Do(ctx, func(tx model.Tx) error {
+		if s.snapshot != nil {
+			if err := s.snapshot(tx); err != nil {
+				return err
+			}
+		}
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return s.before()
+	})
+	if err != nil {
+		return err
+	}
+	return s.after
+}
+
+func (d *deliveryCase) worker(before func() error, after error) error {
+	return d.using(deliveryStore{Store: d.app.store, before: before, after: after})
+}
+func (d *deliveryCase) using(s deliveryStore) error {
+	a := &App{store: s, peers: d.app.peers, marks: d.app.marks, snap: d.app.snap, flow: d.app.flow}
+	return a.flow.Deliver(a.carry(d.t.Context()), d.app.engineAPI, d.ev)
+}
+
+func (d *deliveryCase) reach() {
+	if !d.due.IsZero() {
+		if _, err := d.pool.Exec(d.t.Context(), `UPDATE flow_scans SET scan_reach=$1 WHERE flow_version_id=$2`, d.due, d.vid); err != nil {
+			d.t.Fatal(err)
+		}
+	}
+}
+
+func (d *deliveryCase) key() string {
+	if !d.due.IsZero() {
+		return model.DateDigest(d.fid, d.ev.RecordID, d.due)
+	}
+	return d.ev.ID + ":" + d.vid
+}
+
+func (d *deliveryCase) check(result string, details bool) {
+	d.t.Helper()
+	var got string
+	var has bool
+	err := d.pool.QueryRow(d.t.Context(), `SELECT result, decided_at IS NOT NULL OR version_id IS NOT NULL OR record_id IS NOT NULL OR run_id IS NOT NULL FROM z0_flow_triggers WHERE trigger_key=$1`, d.key()).Scan(&got, &has)
+	if result == "" && errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err != nil || got != result || has != details {
+		d.t.Fatalf("outcome %q details %t: %v, want %q details %t", got, has, err, result, details)
+	}
+}
+
+func TestFE052Crash(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.reach()
+		if err := d.worker(func() error { return model.ErrOutcomeUnknown }, nil); !isDeliveryWait(err) || len(d.keys(d.fid)) != 0 {
+			t.Fatalf("before commit: %v", err)
+		}
+		d.check("", false)
+		if err := d.worker(func() error { return nil }, model.ErrOutcomeUnknown); !isDeliveryWait(err) || len(d.keys(d.fid)) != 1 {
+			t.Fatalf("lost reply: %v", err)
+		}
+		d.check("started", true)
+		d.again()
+		d.next()
+		d.reach()
+		both := d.ev
+		both.Tags = append(both.Tags, "start:"+model.NewID())
+		if err := d.deliverEvent(t.Context(), both); err == nil {
+			t.Fatal("acknowledged failed second tag")
+		}
+		d.check("live_run", true)
+		d.phase("completed")
+		if err := d.deliverEvent(t.Context(), both); err == nil || len(d.keys(d.fid)) != 1 {
+			t.Fatalf("replay of two tags: %v", err)
+		}
+	})
+}
+
+func TestFE052OtherErrors(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.reach()
+		for _, fault := range []error{
+			&model.Answer{Status: 429}, model.ErrTimeout, &model.Answer{Status: 409}, model.ErrContention,
+			&pgconn.PgError{Code: "23505"}, &pgconn.PgError{Code: "23P01"}, &pgconn.PgError{Code: "08006"},
+			&pgconn.PgError{Code: "53100"}, &pgconn.PgError{Code: "57014"}, &pgconn.PgError{Code: "58030"}, &pgconn.PgError{Code: "25006"}, &pgconn.PgError{Code: "55P03"},
+			&pgconn.PgError{Severity: "FATAL"}, io.EOF, context.DeadlineExceeded, context.Canceled,
+		} {
+			tries := 0
+			err := d.worker(func() error { tries++; return fault }, nil)
+			if !isDeliveryWait(err) || len(d.keys(d.fid)) != 0 {
+				t.Fatalf("acknowledged %v", fault)
+			}
+			if pe, ok := fault.(*pgconn.PgError); ok && (pe.Code == "23505" || pe.Code == "23P01") && tries != 2 {
+				t.Fatalf("unique tried %d times", tries)
+			}
+			d.check("", false)
+		}
+		for _, fault := range []error{&model.Answer{Status: 400}, model.FieldError{Code: "invalid"}, &model.Refusal{}, &pgconn.PgError{Code: "23503"}, errors.New("invalid body")} {
+			err := d.worker(func() error { return fault }, nil)
+			if d.due.IsZero() && err != fault || !d.due.IsZero() && err != nil {
+				t.Fatalf("permanent failure %v: %v", fault, err)
+			}
+			d.check("", false)
+		}
+		d.again()
+		d.check("started", true)
+	})
+}
+
+// A separate clock puts the message beyond the app runner's reach.
+// Hold the scan row aside so Step claims just the delivery under test.
+func TestFE052Pending(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.reach()
+		d.quiet()
+		ctx := t.Context()
+		hold, err := d.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := hold.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+				t.Error(err)
+			}
+		}()
+		if _, err = hold.Exec(ctx, `SELECT id FROM z0_outbox WHERE status='pending' FOR UPDATE`); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().Add(24 * time.Hour)
+		if _, err = d.pool.Exec(ctx, `INSERT INTO z0_outbox(id,handler,resource,record_id,op,actor,tags,version,created_at,status,attempts,due_at)
+ VALUES ($1,'z0_flow',$2,$3,'patch','ann',$4,2,now(),'pending',0,$5)`, d.ev.ID, d.ev.Resource, d.ev.RecordID, d.ev.Tags, now); err != nil {
+			t.Fatal(err)
+		}
+		for _, fault := range []error{&model.Answer{Status: 429}, model.ErrTimeout, &model.Answer{Status: 409}, &pgconn.PgError{Code: "23505"}} {
+			r := outbox.New(d.app.store, fl.HandlerName, func(_ context.Context, m model.Message) error {
+				return d.worker(func() error { return fault }, nil)
+			})
+			r.Now = func() time.Time { return now }
+			if worked, err := r.Step(ctx); !worked || err != nil {
+				t.Fatal(worked, err)
+			}
+			var status string
+			var attempts int
+			if err := d.pool.QueryRow(ctx, `SELECT status,attempts,due_at FROM z0_outbox WHERE id=$1`, d.ev.ID).Scan(&status, &attempts, &now); err != nil || status != "pending" || attempts != 0 {
+				t.Fatalf("after %v: %s %d %v", fault, status, attempts, err)
+			}
+			d.check("", false)
+		}
+	})
+}
+
+// Start a competing delivery after the first worker has its snapshot.
+func (d *deliveryCase) raceDelivery(compete func()) {
+	d.t.Helper()
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	var once sync.Once
+	key := d.key()
+	go func() {
+		done <- d.using(deliveryStore{Store: d.app.store, before: func() error { return nil }, snapshot: func(tx model.Tx) error {
+			if _, err := tx.(model.TriggerTx).TriggerDecided(key); err != nil {
+				return err
+			}
+			once.Do(func() { close(held); <-release })
+			return nil
+		}})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		d.t.Fatalf("no transaction: %v", err)
+	case <-time.After(pgtest.Patience):
+		close(release)
+		d.t.Fatal("no worker")
+	}
+	func() { defer close(release); compete() }()
+	if err := <-done; err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func TestFE052TwoWorkers(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.reach()
+		d.raceDelivery(d.again)
+		if len(d.keys(d.fid)) != 1 {
+			t.Fatal("workers disagreed")
+		}
+		d.check("started", true)
+		d.next()
+		d.reach()
+		d.raceDelivery(func() { d.phase("completed"); d.again() })
+		d.check("started", true)
+		if len(d.keys(d.fid)) != 2 {
+			t.Fatal("the losing skip survived")
+		}
+	})
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, false)
+		other := d.ev
+		other.ID = model.NewID()
+		d.raceDelivery(func() {
+			if err := d.deliverEvent(t.Context(), other); err != nil {
+				t.Fatal(err)
+			}
+		})
+		d.check("live_run", true)
+		if len(d.keys(d.fid)) != 1 {
+			t.Fatal("two live runs")
+		}
+	})
+}
+
+func (d *deliveryCase) skips(want string) {
+	d.t.Helper()
+	code, _, b := hdo(d.t, "POST", d.base+"/flow_versions/"+d.vid+"/skips", `{"record_id":"`+d.ev.RecordID+`"}`)
+	if code != 200 || strings.Contains(b, d.ev.RecordID) || strings.Contains(b, "_id") || (want == "" && strings.TrimSpace(b) != `{"items":[]}`) || (want != "" && (!strings.Contains(b, `"reason":"`+want+`"`) || !strings.Contains(b, `"at":`))) {
+		d.t.Fatalf("skips: %d %s", code, b)
+	}
+}
+
+// The usual test server serves the schemas alone. Include the outbox
+// view and its overrides here, as New does, for the owner's retry.
+func deliveryApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+	t.Helper()
+	opts = append(allowAllSeed(schemas), opts...)
+	opts = append(opts, asTestActor)
+	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
+	rs, err := c.resources(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(t.Context(), rs, ownedEnv(os.Getenv, opts), os.Stderr, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return a, ts
+}
+
+func (d *deliveryCase) redrive() {
+	t := d.t
+	t.Helper()
+	var message string
+	err := d.pool.QueryRow(t.Context(), `INSERT INTO z0_outbox(id,handler,resource,record_id,op,actor,tags,version,created_at,status,attempts,due_at)
+ VALUES ($1,'z0_flow',$2,$3,'patch','ann',$4,2,now(),'dead',10,now()) RETURNING message_id::text`, d.ev.ID, d.ev.Resource, d.ev.RecordID, d.ev.Tags).Scan(&message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _, b := d.as(tableOwnerActor, "POST", "/outbox_messages/"+message+"/retry", ""); c != 204 {
+		t.Fatal(c, b)
+	}
+	eventually(t, "the dead message is delivered", func() bool {
+		var status string
+		return d.pool.QueryRow(t.Context(), `SELECT status FROM z0_outbox WHERE message_id=$1`, message).Scan(&status) == nil && status == "delivered"
+	})
+	d.check("live_run", false)
+	if len(d.keys(d.fid)) != 1 {
+		t.Fatal("started after redelivery")
+	}
+}
+
+func (d *deliveryCase) eraseSource() {
+	t := d.t
+	t.Helper()
+	path := "/" + d.ev.Resource + "s/" + d.ev.RecordID
+	if c, _, b := hdo(t, "DELETE", d.base+path, "", "If-Match", d.etag(path)); c != 204 {
+		t.Fatal(c, b)
+	}
+	version := `"2"`
+	if !d.due.IsZero() {
+		version = `"3"`
+	}
+	if c, b := erase(t, d.base, d.ev.Resource+"s", d.ev.RecordID, version); c != 204 {
+		t.Fatal(c, b)
+	}
+}
+
+func TestFE053EraseRedrive(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"event", "date"} {
+		t.Run(kind, func(t *testing.T) {
+			d := deliveryFor(t, deliveryApp, kind == "date")
+			d.first()
+			d.next()
+			d.first()
+			d.phase("completed")
+			d.skips("live_run")
+			var res Interface = Refund{}
+			if !d.due.IsZero() {
+				res = Receipt{}
+			}
+			activate(t, d.app, "", res, `[{"key":"other","when":{"field":"$actor.id","eq":"other"},"then":{"effect":"allow"}}]`)
+			d.skips("")
+			if c, _, b := d.as("other:person", "POST", "/flow_versions/"+d.vid+"/skips", `{"record_id":"`+d.ev.RecordID+`"}`); c != 200 || !strings.Contains(b, `"reason":"live_run"`) {
+				t.Fatal(c, b)
+			}
+			activate(t, d.app, "", res, invoiceRows(d.fid))
+			d.eraseSource()
+			d.check("live_run", false)
+			d.redrive()
+		})
+	}
+}
+
+func TestFE053ExpiredRedrive(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"event", "date"} {
+		t.Run(kind, func(t *testing.T) {
+			d := deliveryFor(t, deliveryApp, kind == "date")
+			d.first()
+			d.next()
+			d.first()
+			d.phase("completed")
+			d.skips("live_run")
+			if _, err := d.pool.Exec(t.Context(), `UPDATE z0_flow_triggers SET decided_at=now()-interval '8 days' WHERE record_id=$1`, d.ev.RecordID); err != nil {
+				t.Fatal(err)
+			}
+			d.skips("")
+			d.app.retain(t.Context(), io.Discard)
+			d.check("live_run", false)
+			d.redrive()
+		})
+	}
+}
+
+func TestFE053EraseAndActor(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.first()
+		d.next()
+		d.first()
+		d.phase("completed")
+		d.skips("live_run")
+		var res Interface = Refund{}
+		if !d.due.IsZero() {
+			res = Receipt{}
+		}
+		activate(t, d.app, "", res, `[{"key":"other","when":{"field":"$actor.id","eq":"other"},"then":{"effect":"allow"}}]`)
+		d.skips("")
+		activate(t, d.app, "", res, invoiceRows(d.fid))
+		d.skips("live_run")
+		d.eraseSource()
+		d.check("live_run", false)
+		d.skips("")
+		d.again()
+		d.check("live_run", false)
+	})
+}
+
+// Two starts can have the same blocker. A third, unread by the flow,
+// must still be visible to someone who may see only the source.
+func TestFE053VisibleHistory(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.first()
+		for range 2 {
+			d.next()
+			d.first()
+		}
+		var source Interface = Refund{}
+		if !d.due.IsZero() {
+			source = Receipt{}
+		}
+		d.next()
+		activate(t, d.app, "", source, invoiceRows(model.NewID()))
+		d.first()
+		d.check("unread", true)
+		path := "/flow_versions/" + d.vid + "/skips"
+		body := `{"record_id":"` + d.ev.RecordID + `"}`
+		history := func(live int) {
+			t.Helper()
+			code, _, b := hdo(t, "POST", d.base+path, body)
+			if code != 200 || strings.Count(b, "live_run") != live || strings.Count(b, "unread") != 1 || strings.Index(b, "unread") > strings.LastIndex(b, "live_run") && live > 0 || strings.Contains(b, "count") || strings.Contains(b, "_id") {
+				t.Fatal(code, b)
+			}
+		}
+		history(2)
+		activate(t, d.app, "", flowRun{}, `[{"key":"other","when":{"field":"$actor.id","eq":"other"},"then":{"effect":"allow"}}]`)
+		history(0)
+	})
+}
+
+func TestFE053HiddenEvidence(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		d.first()
+		d.next()
+		d.first()
+		d.skips("live_run")
+		if !d.due.IsZero() {
+			doc := tableOf(`[{"key":"partial","then":{"effect":"allow","fields":["amount"]}}]`)
+			doc["outputs"] = append(doc["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+			activateTable(t, d.app, "", Receipt{}, doc)
+			d.skips("")
+			activate(t, d.app, "", Receipt{}, invoiceRows(d.fid))
+		}
+		activate(t, d.app, "", flowRun{}, `[{"key":"other","when":{"field":"$actor.id","eq":"other"},"then":{"effect":"allow"}}]`)
+		d.skips("")
+	})
+}
+
+func TestFE051EarlierRunWithoutLimit(t *testing.T) {
+	t.Parallel()
+	deliveries(t, func(t *testing.T, d *deliveryCase) {
+		path := "/flows/" + d.fid
+		for _, limit := range []string{"false", "true"} {
+			if c, _, b := hdo(t, "PATCH", d.base+path, `{"one_run_per_record":`+limit+`}`, "If-Match", d.etag(path), "Content-Type", "application/merge-patch+json"); c != 200 {
+				t.Fatal(c, b)
+			}
+			if limit == "true" {
+				// Only an ended run permits the change. Put the old row
+				// back in a live state to test the copied flag in the index.
+				d.phase("running")
+			}
+			d.first()
+			d.check("started", true)
+			if limit == "false" {
+				d.phase("completed")
+				d.next()
+			}
+		}
+		if len(d.keys(d.fid)) != 2 {
+			t.Fatal("a run without the limit blocked the next one")
+		}
+	})
+}
+
+func TestFE053Duties(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		st := w.app.store.(*postgres.Store)
+		if !st.Protected() {
+			t.Skip("requires both runtime logins")
+		}
+		var ok bool
+		err := w.pool.QueryRow(t.Context(), `SELECT bool_and(
+ has_table_privilege(role,'z0_flow_triggers','SELECT') AND
+ has_table_privilege(role,'z0_flow_triggers','INSERT')=(role=business) AND
+ NOT has_table_privilege(role,'z0_flow_triggers','DELETE,TRUNCATE') AND
+ NOT has_column_privilege(role,'z0_flow_triggers','result','UPDATE') AND
+ NOT has_column_privilege(role,'z0_flow_triggers','trigger_key','UPDATE') AND
+ has_column_privilege(role,'z0_flow_triggers','decided_at','UPDATE'))
+ FROM z0_installation,unnest(ARRAY[business,control]) AS role`).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatal("runtime grants", err)
+		}
+	})
+}
+
+//testhygiene:serial slog.SetDefault: count the retries of this burst.
+func TestFlowDeliveryBurst(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, false)
+		var failures atomic.Int32
+		was := slog.Default()
+		slog.SetDefault(slog.New(recorder{func(r slog.Record) {
+			r.Attrs(func(a slog.Attr) bool {
+				if a.Key == "code" && a.Value.String() == "40001" {
+					failures.Add(1)
+				}
+				return true
+			})
+		}}))
+		t.Cleanup(func() { slog.SetDefault(was) })
+		ctx := t.Context()
+		ids := make(chan string, 200)
+		for range 200 {
+			ids <- d.make("/refunds", `{"amount":7}`)
+		}
+		close(ids)
+		tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+				t.Error(err)
+			}
+		}()
+		if _, err = tx.Exec(ctx, "SELECT id FROM flow_runs"); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				for id := range ids {
+					ev := d.ev
+					ev.ID = model.NewID()
+					ev.RecordID = id
+					if err := d.deliverEvent(ctx, ev); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+		elapsed := time.Since(start)
+		if err = tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err = d.pool.QueryRow(ctx, `SELECT count(*) FROM z0_flow_triggers WHERE result='started'`).Scan(&n); err != nil || n != 200 {
+			t.Fatal(n, err)
+		}
+		t.Logf("%d events, %d serialization failures, %s", n, failures.Load(), elapsed)
+	})
+}
+
+func isDeliveryWait(err error) bool {
+	var wait *outbox.WaitError
+	return errors.As(err, &wait)
+}
+
+// Use the same message for every pass, with a clock beyond the app's runner.
+func TestFE052ScanPending(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, true)
+		for i := 1; i < 12; i++ {
+			d.invoice("due_at", d.due.AddDate(0, 0, i), "")
+		}
+		d.quiet()
+		ctx := t.Context()
+		now := time.Now().Add(24 * time.Hour)
+		ev := Event{ID: model.NewID(), Resource: model.ResFlow, RecordID: d.fid, At: d.activatedAt(d.vid), Tags: []string{"schedule:" + d.vid}}
+		if _, err := d.pool.Exec(ctx, `INSERT INTO z0_outbox(id,handler,resource,record_id,op,actor,tags,version,created_at,status,attempts,due_at)
+ VALUES ($1,'z0_flow','flow',$2,'patch','ann',$3,2,$4,'pending',0,$5)`, ev.ID, d.fid, ev.Tags, ev.At, now); err != nil {
+			t.Fatal(err)
+		}
+		hold, err := d.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := hold.Rollback(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+		if _, err = hold.Exec(ctx, `SELECT id FROM z0_outbox WHERE status='pending' AND id<>$1 FOR UPDATE`, ev.ID); err != nil {
+			t.Fatal(err)
+		}
+		d.ev = ev
+		for i := range 12 {
+			due := d.due.AddDate(0, 0, i)
+			d.setNow(due.Add(time.Hour))
+			for _, fault := range []error{model.ErrTimeout, nil} {
+				r := outbox.New(d.app.store, fl.HandlerName, func(_ context.Context, m model.Message) error {
+					if m.ID != ev.ID {
+						return &outbox.WaitError{At: now.Add(48 * time.Hour)}
+					}
+					return d.worker(func() error { return fault }, nil)
+				})
+				r.Now = func() time.Time { return now }
+				var status string
+				var attempts int
+				for {
+					if worked, err := r.Step(ctx); !worked || err != nil {
+						t.Fatal(worked, err)
+					}
+					prev := now
+					if err := d.pool.QueryRow(ctx, `SELECT status,attempts,due_at FROM z0_outbox WHERE id=$1`, ev.ID).Scan(&status, &attempts, &now); err != nil || status != "pending" || attempts != 0 {
+						t.Fatalf("pass %d after %v: %s %d %v", i, fault, status, attempts, err)
+					}
+					if now.After(prev) {
+						break
+					}
+				}
+				n := i
+				if fault == nil {
+					n++
+				}
+				if got := len(d.keys(d.fid)); got != n {
+					t.Fatalf("pass %d after %v: %d runs, want %d", i, fault, got, n)
+				}
+			}
+		}
+	})
+}
+
+func TestFE052Resume(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, true)
+		activate(t, d.app, "", Receipt{}, invoiceRows(model.NewID()))
+		ctx := t.Context()
+		if _, err := d.pool.Exec(ctx, `INSERT INTO receipts(id,version,created_at,updated_at,due_at)
+ SELECT gen_random_uuid(),1,now(),now(),$1 FROM generate_series(1,400)`, d.due.Add(-atOffset)); err != nil {
+			t.Fatal(err)
+		}
+		d.setNow(d.due)
+		d.ev = Event{ID: model.NewID(), Resource: model.ResFlow, RecordID: d.fid, At: d.activatedAt(d.vid), Tags: []string{"schedule:" + d.vid}}
+		for _, want := range []int{200, 400, 401} {
+			calls := 0
+			err := d.worker(func() error {
+				calls++
+				if calls > 1 {
+					return model.ErrTimeout
+				}
+				return nil
+			}, nil)
+			var n int
+			if e := d.pool.QueryRow(ctx, `SELECT count(*) FROM z0_flow_triggers WHERE result='unread'`).Scan(&n); e != nil || n != want || !isDeliveryWait(err) {
+				t.Fatalf("after interruption: %d decisions, want %d: %v %v", n, want, e, err)
+			}
+		}
+		d.fired(d.vid)
+		if got := d.cursorOf(d.fid); !got.Equal(d.due) {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestFE052DateConditions(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		fid, vid, began := w.atFlow("conditional", "due_at", `,"criteria":{"field":"$input.amount","eq":1}`)
+		due := atDue(began, 0)
+		record := w.invoice("due_at", due, `,"amount":2`)
+		w.quiet()
+		w.setNow(due.AddDate(0, 0, 30))
+		w.fired(vid)
+		d := &deliveryCase{flowWorld: w, fid: fid, vid: vid, due: due, ev: Event{Resource: "receipt", RecordID: record, ID: model.NewID(), Tags: []string{"due:" + vid}}}
+		w.patchInvoice(record, `{"amount":1}`)
+		w.quiet()
+		d.again()
+		if got := w.keys(fid); len(got) != 0 {
+			t.Error("late start", got)
+		}
+		d.skips("not_matched")
+		d.check("not_matched", true)
+		doc := tableOf(`[{"key":"partial","then":{"effect":"allow","fields":["due_at"]}}]`)
+		doc["outputs"] = append(doc["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+		activateTable(t, d.app, "", Receipt{}, doc)
+		d.skips("")
+	})
+}
+
+func TestFE053DateDigest(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, true)
+		d.first()
+		var key string
+		if err := d.pool.QueryRow(t.Context(), `SELECT trigger_key FROM z0_flow_triggers WHERE record_id=$1`, d.ev.RecordID).Scan(&key); err != nil || len(key) != 64 || strings.Contains(key, d.ev.RecordID) {
+			t.Fatal(key, err)
+		}
+		if got := d.keys(d.fid); !slices.Equal(got, []string{fl.AtKey(d.fid, d.ev.RecordID, d.due)}) {
+			t.Fatal(got)
+		}
+	})
+}
+
+//testhygiene:serial slog.SetDefault: read the identity of a skipped start.
+func TestFE052Log(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, false)
+		d.first()
+		d.next()
+		var found atomic.Bool
+		old := slog.Default()
+		defer slog.SetDefault(old)
+		slog.SetDefault(slog.New(recorder{func(r slog.Record) {
+			if !strings.Contains(r.Message, "a trigger made no run") {
+				return
+			}
+			fields := map[string]string{}
+			r.Attrs(func(a slog.Attr) bool { fields[a.Key] = a.Value.String(); return true })
+			found.Store(fields["version"] == d.vid && fields["flow"] == d.fid && fields["record"] == d.ev.RecordID && fields["event"] == d.ev.ID)
+		}}))
+		d.again()
+		if !found.Load() {
+			t.Fatal("missing launch details")
+		}
+	})
+}
+
+func TestFE053Newest(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, false)
+		ctx := t.Context()
+		insert := func(n int) {
+			t.Helper()
+			if _, err := d.pool.Exec(ctx, `INSERT INTO z0_flow_triggers(trigger_key,result,version_id,record_id,run_id,decided_at)
+ SELECT gen_random_uuid()::text,'unread',$1,$2,NULL,now()-i*interval '1 second' FROM generate_series(1,$3::int) i`, d.vid, d.ev.RecordID, n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		measure := func(n int) {
+			d.skips("")
+			start := time.Now()
+			for range 3 {
+				d.skips("")
+			}
+			t.Logf("%d hidden blockers: %s", n, time.Since(start)/3)
+		}
+		activate(t, d.app, "", flowRun{}, `[{"key":"other","when":{"field":"$actor.id","eq":"other"},"then":{"effect":"allow"}}]`)
+		measure(0)
+		if _, err := d.pool.Exec(ctx, `WITH blockers AS (
+ INSERT INTO flow_runs(id,version,created_at,updated_at,record_id,one_run_per_record,status,try,planned,compensation_started,flow_id,flow_version_id)
+ SELECT gen_random_uuid(),1,now(),now(),$1::uuid::text,true,'completed',1,false,false,$2,$3 FROM generate_series(1,1000)
+ RETURNING id)
+ INSERT INTO z0_flow_triggers(trigger_key,result,version_id,record_id,run_id,decided_at)
+ SELECT gen_random_uuid()::text,'live_run',$3,$1,id,now() FROM blockers`, d.ev.RecordID, d.fid, d.vid); err != nil {
+			t.Fatal(err)
+		}
+		measure(1000)
+		// A get alone cannot disclose a blocker hidden by the list.
+		activate(t, d.app, "", flowRun{}, `[{"key":"one","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}]`)
+		d.skips("")
+		insert(150)
+		c, _, b := hdo(t, "POST", d.base+"/flow_versions/"+d.vid+"/skips", `{"record_id":"`+d.ev.RecordID+`"}`)
+		var newest, oldest time.Time
+		if err := d.pool.QueryRow(ctx, `SELECT max(decided_at),min(decided_at) FROM (SELECT decided_at FROM z0_flow_triggers WHERE result='unread' ORDER BY decided_at DESC LIMIT 100) page`).Scan(&newest, &oldest); err != nil {
+			t.Fatal(err)
+		}
+		if c != 200 || strings.Count(b, "unread") != 100 || !strings.Contains(b, model.TimeText(newest)) || !strings.Contains(b, model.TimeText(oldest)) || strings.Index(b, model.TimeText(newest)) >= strings.Index(b, model.TimeText(oldest)) {
+			t.Fatal(c, b)
+		}
+	})
+}
+
+type expiryStore struct {
+	model.Store
+	after func() error
+}
+
+func (s expiryStore) ReadCommitted(ctx context.Context, fn func(model.OutboxTx) error) error {
+	if err := s.Store.ReadCommitted(ctx, fn); err != nil {
+		return err
+	}
+	return s.after()
+}
+
+func TestFE053ExpiryBatches(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, false)
+		ctx := t.Context()
+		if _, err := d.pool.Exec(ctx, `INSERT INTO z0_flow_triggers(trigger_key,result,record_id,decided_at)
+ SELECT i::text,'unread',gen_random_uuid(),now()-interval '8 days' FROM generate_series(1,2500) i`); err != nil {
+			t.Fatal(err)
+		}
+		// Neither runtime login may install a trigger. Observe each commit
+		// from another transaction, and also check isolation on one login.
+		if !d.app.store.(*postgres.Store).Protected() {
+			if _, err := d.pool.Exec(ctx, `CREATE FUNCTION check_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' OR (SELECT count(*) FROM expired)>1000 THEN RAISE EXCEPTION 'wrong level or batch'; END IF;
+ RETURN NULL;
+ END $$;
+ CREATE TRIGGER expiry AFTER UPDATE ON z0_flow_triggers REFERENCING NEW TABLE AS expired FOR EACH STATEMENT EXECUTE FUNCTION check_expiry()`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var cleared []int
+		a := &App{store: expiryStore{d.app.store, func() error {
+			var n int
+			err := d.pool.QueryRow(ctx, `SELECT count(*) FROM z0_flow_triggers WHERE record_id IS NULL`).Scan(&n)
+			cleared = append(cleared, n)
+			return err
+		}}}
+		if err := a.expireTriggers(ctx); err != nil || !slices.Equal(cleared, []int{1000, 2000, 2500}) {
+			t.Fatal(cleared, err)
+		}
+	})
+}
+
+//testhygiene:serial slog.SetDefault: count refusals of the first record.
+func TestFE052RefusedCreate(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, true)
+		other := d.invoice("due_at", d.due, "")
+		d.quiet()
+		refused := logged(t)
+		activate(t, d.app, "", flowRun{}, `[{"key":"held","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"record_id","eq":"`+d.ev.RecordID+`"}]},"then":{"effect":"deny"}},`+allowRow+`]`)
+		d.first()
+		if got := d.keys(d.fid); !slices.Equal(got, []string{fl.AtKey(d.fid, other, d.due)}) || refused("a date's run was refused") != 1 || !d.cursorOf(d.fid).After(d.due) {
+			t.Fatal(got)
+		}
+	})
+}
+
+//testhygiene:serial slog.SetDefault: count only warnings for this scan.
+func TestFE052ScanWarning(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, true)
+		d.setNow(d.due)
+		d.ev = Event{ID: model.NewID(), Resource: model.ResFlow, RecordID: d.fid, At: d.activatedAt(d.vid), Tags: []string{"schedule:" + d.vid}}
+		warnings := d.warnings("")
+		calls := 0
+		err := d.worker(func() error {
+			calls++
+			if calls == 1 {
+				return nil // the page
+			}
+			return model.ErrTimeout
+		}, nil)
+		if !isDeliveryWait(err) || warnings.Load() != 1 || !d.cursorOf(d.fid).Before(d.due) {
+			t.Fatal(err, warnings.Load(), d.cursorOf(d.fid))
+		}
+	})
+}
+
+func (d *deliveryCase) warnings(record string) *atomic.Int32 {
+	var count atomic.Int32
+	old := slog.Default()
+	d.t.Cleanup(func() { slog.SetDefault(old) })
+	slog.SetDefault(slog.New(recorder{func(r slog.Record) {
+		if r.Level != slog.LevelWarn {
+			return
+		}
+		fields := map[string]string{}
+		r.Attrs(func(a slog.Attr) bool { fields[a.Key] = a.Value.String(); return true })
+		if fields["flow"] == d.fid && fields["version"] == d.vid && (record == "" || fields["record"] == record) {
+			count.Add(1)
+		}
+	}}))
+	return &count
+}
+
+//testhygiene:serial slog.SetDefault: check which record the scan passed over.
+func TestFE052Permanent(t *testing.T) {
+	for _, fault := range []string{"check", "missing_signature"} {
+		t.Run(fault, func(t *testing.T) {
+			pgtest.Own(t)
+			deliveries(t, func(t *testing.T, d *deliveryCase) {
+				d.permanentFailure(fault)
+			})
+		})
+	}
+}
+
+func (d *deliveryCase) permanentFailure(fault string) {
+	t := d.t
+	ctx := t.Context()
+	want := 0
+	if fault == "check" {
+		want = 20
+		if !d.due.IsZero() {
+			for range want {
+				d.invoice("due_at", d.due, "")
+			}
+			d.quiet()
+			if err := d.pool.QueryRow(ctx, `SELECT id FROM receipts ORDER BY id LIMIT 1`).Scan(&d.ev.RecordID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := testdb.Fixture(t, d.pool).Exec(ctx, `ALTER TABLE flow_runs ADD CONSTRAINT rejected_run CHECK (record_id <> '`+d.ev.RecordID+`')`); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		// The stored call has lost the declaration of its value table.
+		if _, err := testdb.Fixture(t, d.pool).Exec(ctx, `UPDATE flow_versions SET definition=jsonb_set(definition,'{steps}',
+ '[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"price"},"requestBody":{"inputs":{}}}]') WHERE id=$1`, d.vid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !d.due.IsZero() {
+		warnings := d.warnings(d.ev.RecordID)
+		d.first()
+		if warnings.Load() != 1 || !d.cursorOf(d.fid).After(d.due) {
+			t.Fatal("warnings", warnings.Load(), "cursor", d.cursorOf(d.fid))
+		}
+	} else {
+		d.assertDead(fault)
+		for range want {
+			ev := d.ev
+			ev.ID, ev.RecordID = model.NewID(), d.make("/refunds", `{"amount":7}`)
+			if err := d.deliverEvent(ctx, ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d.check("", false)
+	if got := len(d.keys(d.fid)); got != want {
+		t.Fatalf("%d runs, want %d", got, want)
+	}
+}
+
+func (d *deliveryCase) assertDead(fault string) {
+	t := d.t
+	t.Helper()
+	ctx := t.Context()
+	d.quiet()
+	now := time.Now().Add(24 * time.Hour)
+	if _, err := d.pool.Exec(ctx, `INSERT INTO z0_outbox(id,handler,resource,record_id,op,actor,tags,version,created_at,status,attempts,due_at)
+ VALUES ($1,'z0_flow',$2,$3,'patch','ann',$4,2,now(),'pending',0,$5)`, d.ev.ID, d.ev.Resource, d.ev.RecordID, d.ev.Tags, now); err != nil {
+		t.Fatal(err)
+	}
+	r := outbox.New(d.app.store, fl.HandlerName, func(ctx context.Context, m model.Message) error {
+		return d.deliverEvent(ctx, m.Event)
+	})
+	r.Now = func() time.Time { return now }
+	var status, last string
+	for i := 1; i <= r.Max; i++ {
+		if worked, err := r.Step(ctx); !worked || err != nil {
+			t.Fatal(worked, err)
+		}
+		var attempts int
+		if err := d.pool.QueryRow(ctx, `SELECT status,attempts,due_at,last_error FROM z0_outbox WHERE id=$1`, d.ev.ID).Scan(&status, &attempts, &now, &last); err != nil || attempts != i {
+			t.Fatalf("attempt %d: %s %d %v", i, status, attempts, err)
+		}
+	}
+	want := "rejected_run"
+	if fault == "missing_signature" {
+		want = "table declaration"
+	}
+	if status != model.MsgDead || !strings.Contains(last, want) {
+		t.Fatal(status, last)
+	}
+}
+
+func TestFE052PageLoad(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		fid, vid, began := w.atFlow("bulk", "due_date", `,"criteria":{"field":"$input.amount","eq":1}`)
+		ctx := t.Context()
+		for i, reason := range []string{"not_matched", "unread"} {
+			if i == 1 {
+				activate(t, w.app, "", Receipt{}, invoiceRows(model.NewID()))
+			}
+			due := atDue(began, i)
+			if _, err := w.pool.Exec(ctx, `INSERT INTO receipts(id,version,created_at,updated_at,due_date,amount)
+ SELECT gen_random_uuid(),1,now(),now(),$1,2 FROM generate_series(1,20000)`, due.Add(-atOffset)); err != nil {
+				t.Fatal(err)
+			}
+			w.setNow(due)
+			start := time.Now()
+			w.fired(vid)
+			elapsed := time.Since(start)
+			var n int
+			if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM z0_flow_triggers WHERE result=$1`, reason).Scan(&n); err != nil || n != 20000 || !w.cursorOf(fid).Equal(due) {
+				t.Fatal(n, err)
+			}
+			t.Logf("%s: %d dates in %s", reason, n, elapsed)
+		}
+	})
+}
+
+func TestFE053ExpiryLoad(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := deliveryFor(t, mk, false)
+		ctx := t.Context()
+		if _, err := d.pool.Exec(ctx, `INSERT INTO z0_flow_triggers(trigger_key,result,record_id,decided_at)
+ SELECT gen_random_uuid()::text,'unread',gen_random_uuid(),now()-interval '8 days' FROM generate_series(1,200000)`); err != nil {
+			t.Fatal(err)
+		}
+		ready, stop := make(chan struct{}), make(chan struct{})
+		done := make(chan int, 1)
+		go func() {
+			n := 0
+			defer func() { done <- n }()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ev := d.ev
+				ev.ID = model.NewID()
+				if err := d.deliverEvent(ctx, ev); err != nil {
+					t.Error(err)
+					return
+				}
+				n++
+				if n == 1 {
+					close(ready)
+				}
+			}
+		}()
+		select {
+		case <-ready:
+		case <-done:
+			t.Fatal("no decisions")
+		}
+		start := time.Now()
+		err := d.app.expireTriggers(ctx)
+		elapsed := time.Since(start)
+		close(stop)
+		decisions := <-done
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cleared, fresh int
+		if err := d.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE decided_at IS NULL),count(decided_at) FROM z0_flow_triggers`).Scan(&cleared, &fresh); err != nil || cleared != 200000 || fresh != decisions {
+			t.Fatal(cleared, fresh, decisions, err)
+		}
+		t.Logf("%d expired in %s alongside %d decisions", cleared, elapsed, decisions)
+	})
 }

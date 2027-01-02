@@ -380,6 +380,9 @@ Both answer 204. A message is called again only when it is dead; never a `claime
 
 - **An orphan** is a row of a handler that no live instance of the deployment runs (see "Instances" below), that is not `claimed` or whose lease has run out: its holder is gone, and no runner of a removed handler takes it back.
   The judgement is the database's, the same whichever instance serves the request. This is how a removed or renamed handler's rows are forgotten.
+- **Retrying a flow message** keeps every [decision already made](flow.md#a-run). Each matching version has its own transaction.
+  A database fault, including a lost commit reply, makes a trigger wait without spending an attempt. A refused create is logged and the scan continues with the next record.
+  If a later tag fails, retrying the message picks up the unfinished work. Even a manual retry after seven days cannot turn a skipped start into a run.
 - **A retry** is one statement at READ COMMITTED on that one row, and it writes no outbox row, so no handler hears of it. Its `due_at` stays: a dead row was claimed, so it is due. A late success of a holder that outlived its lease still delivers.
 - **From where.** REST serves them, MCP's `run` runs the same route in process (the document offers each control to a token that holds its scope, never to a visitor), and `/batch` runs them as items. An AI acts through any of the three with its own key and the scopes of the two actions.
 

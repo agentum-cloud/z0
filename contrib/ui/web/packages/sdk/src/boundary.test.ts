@@ -311,3 +311,17 @@ it('PreviewLateReply checks the version, endpoint, signal and absence of effects
   await expect(hm.previewFlow({ ...control, href: '/app/api/flow_runs' }, input)).rejects.toThrow()
   await expect(hm.previewFlow({ ...control, high_impact: true }, input)).rejects.toThrow()
 })
+
+it('reads skipped starts through the offered control without a write key', async () => {
+  const href = '/app/api/flow_versions/one/skips'
+  const input = { record_id: 'id' }
+  const hm = createHypermedia(createTransport({ baseUrl: BASE, fetch: (url, init) => {
+    expect(url instanceof Request ? url.url : url.toString()).toBe('http://app.test' + href)
+    expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).has('Idempotency-Key')).toBe(false)
+    expect(init?.body).toBe(JSON.stringify(input))
+    return Promise.resolve(Response.json({ items: [{ at: '2026-12-01T10:00:00Z', reason: 'unread' }, { at: '2026-12-01T09:00:00Z', reason: 'not_matched' }] }))
+  } }))
+  expect((await hm.flowSkips({ href, method: 'POST' }, input)).ok).toBe(true)
+  await expect(hm.flowSkips({ href: '/flows', method: 'POST' }, input)).rejects.toThrow()
+})

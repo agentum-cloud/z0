@@ -24,6 +24,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/pgtest"
@@ -532,9 +533,18 @@ type tapMark struct{}
 func tappedScan(r *http.Request) bool { return r.Context().Value(tapMark{}) != nil }
 
 // scanMarked is the delivery of the row of the version's scan through the test's tap, its requests marked.
-func (w *flowWorld) scanMarked(vid string) error {
+func (w *flowWorld) scanMarked(vid string, page func(context.Context) error) error {
 	w.t.Helper()
-	r := &driver.Runner{Engine: w.app.flow, Ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), API: w.app.flow.Tapped(w.app.engineAPI)}
+	engine := &driver.Engine{Host: w.app.flow.Host, Tune: w.app.flow.Tune, Ops: w.app.flow.Ops}
+	engine.Clock.Store(w.app.flow.Clock.Load())
+	engine.Host.DatePage = func(ctx context.Context, d driver.Delivery, at fl.At, after string) ([]string, error) {
+		ids, err := datePage(ctx, d, at, after)
+		if err == nil {
+			err = page(ctx)
+		}
+		return ids, err
+	}
+	r := &driver.Runner{Engine: engine, Ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), API: w.app.flow.Tapped(w.app.engineAPI)}
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
 	return r.Fire(Event{RecordID: driver.Str(v, "flow_id"), At: w.activatedAt(vid)}, vid)
 }
@@ -683,14 +693,7 @@ func TestAtReachBeforeList(t *testing.T) {
 			}
 			mu.Lock()
 			seen = append(seen, what)
-			code := fail
 			mu.Unlock()
-			if r.Method == http.MethodGet && r.URL.Path == "/receipts" && code != 0 {
-				rw.Header().Set("Content-Type", "application/problem+json")
-				rw.WriteHeader(code)
-				_, _ = rw.Write([]byte(`{"code":"contention"}`))
-				return
-			}
 			next.ServeHTTP(rw, r)
 		})
 		pass := func(now time.Time, code int) {
@@ -700,11 +703,19 @@ func TestAtReachBeforeList(t *testing.T) {
 			mu.Unlock()
 			w.setNow(now)
 			var wait *outbox.WaitError
-			if err := w.scanMarked(vid); !errors.As(err, &wait) {
+			if err := w.scanMarked(vid, func(context.Context) error {
+				mu.Lock()
+				defer mu.Unlock()
+				seen = append(seen, "date page")
+				if fail != 0 {
+					return &model.Answer{Status: fail}
+				}
+				return nil
+			}); !errors.As(err, &wait) {
 				t.Fatalf("the pass answered %v, want RetryAt", err)
 			}
 		}
-		for _, code := range []int{http.StatusServiceUnavailable, http.StatusConflict} {
+		for _, code := range []int{http.StatusServiceUnavailable, http.StatusConflict, http.StatusBadRequest} {
 			pass(t2, code)
 			if reach, cur := w.flowTime(fid, fl.FieldScanReach), w.flowTime(fid, fl.FieldScannedUntil); !reach.Equal(t2) || !cur.Equal(began) {
 				t.Errorf("a page answered %d: the reach %s (want %s), the cursor %s (want %s)", code, reach, t2, cur, began)
@@ -718,9 +729,9 @@ func TestAtReachBeforeList(t *testing.T) {
 		mu.Lock()
 		got := slices.Clone(seen)
 		mu.Unlock()
-		reach, first, last, cursor := slices.Index(got, "PATCH "+fl.FieldScanReach), slices.Index(got, "GET /receipts"), -1, slices.Index(got, "PATCH "+fl.FieldScannedUntil)
+		reach, first, last, cursor := slices.Index(got, "PATCH "+fl.FieldScanReach), slices.Index(got, "date page"), -1, slices.Index(got, "PATCH "+fl.FieldScannedUntil)
 		for i, s := range got {
-			if s == "GET /receipts" {
+			if s == "date page" {
 				last = i
 			}
 		}
@@ -1094,11 +1105,6 @@ func TestARetiredPassMovesNoNewCursor(t *testing.T) {
 		t.Cleanup(func() { openGate(); openRows() })
 		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
 			switch {
-			case tappedScan(r) && r.Method == http.MethodGet && r.URL.Path == "/receipts" && first.CompareAndSwap(false, true):
-				next.ServeHTTP(rw, r)
-				close(paged) // the pass of v1 is held after its page
-				<-gate
-				return
 			case held.Load() && !tappedScan(r) && r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/flow_versions/"):
 				<-rows // the delivery of a row of a write waits
 			}
@@ -1107,7 +1113,15 @@ func TestARetiredPassMovesNoNewCursor(t *testing.T) {
 		now1 := atDue(began, 5)
 		w.setNow(now1)
 		done := make(chan error, 1)
-		go func() { done <- w.scanMarked(v1) }()
+		go func() {
+			done <- w.scanMarked(v1, func(context.Context) error {
+				if first.CompareAndSwap(false, true) {
+					close(paged)
+					<-gate
+				}
+				return nil
+			})
+		}()
 		<-paged
 		w.setNow(time.Now().Add(-time.Hour)) // the activation of v2 leaves a row that scans nothing
 		w.activateVersion(v2)
@@ -1227,6 +1241,9 @@ func TestAtScanPagesAreSerialReadOnly(t *testing.T) {
 		var pages []bool
 		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
 			if tappedScan(r) && r.Method == http.MethodGet && r.URL.Path == "/receipts" {
+				if postgres.SerialRead(r.Context()) {
+					t.Error("listed the due window again over HTTP")
+				}
 				mu.Lock()
 				pages = append(pages, postgres.SerialRead(r.Context()))
 				mu.Unlock()
@@ -1235,7 +1252,12 @@ func TestAtScanPagesAreSerialReadOnly(t *testing.T) {
 		})
 		w.setNow(atDue(began, 0).Add(time.Hour))
 		var wait *outbox.WaitError
-		if err := w.scanMarked(vid); !errors.As(err, &wait) {
+		if err := w.scanMarked(vid, func(ctx context.Context) error {
+			mu.Lock()
+			defer mu.Unlock()
+			pages = append(pages, postgres.SerialRead(ctx))
+			return nil
+		}); !errors.As(err, &wait) {
 			t.Fatalf("the pass answered %v, want RetryAt", err)
 		}
 		mu.Lock()

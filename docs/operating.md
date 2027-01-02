@@ -100,6 +100,13 @@ It waits up to 35 seconds for the requests, then up to 30 for a file sweep and u
 that are running, then it leaves the registry of instances. A program killed before that leaves its message claimed until the lease ends, and
 the message is delivered a second time ([outbox.md](outbox.md)).
 
+**Keep `z0_flow_triggers` with the runs in backups and restores.** It grows by one row per decided event and version or date key.
+The key and result stay permanently so a retry cannot start a run late. For an event the key contains the event and version ids.
+For a date the permanent key is a SHA-256 digest of the flow id, record id and due instant. The run itself, if one started, keeps its original `flow_runs.trigger_key` with the record id and due instant.
+
+After seven days retention clears the time and the links to the version, record and run in batches of 1,000. Erasing the record clears those details in the same transaction.
+Both runtime logins can read the table and update those details. Only the business login can insert. Neither can delete rows or change the key or result.
+
 How long to wait before you kill it, how the old and the new version run side by side, and what takes two releases: [Deploy](deploy.md).
 Another machine, or another host: [Take over a running application](#take-over-a-running-application).
 

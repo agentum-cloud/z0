@@ -57,7 +57,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"cancel_purchase": `{"cancel_reason":"late"}`, "reopen_purchase": `{"status":"paid"}`,
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
 		"requirements_flow_version": `{}`, "preview_flow_version": `{}`,
-		"patch_decision": `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
+		"skips_flow_version": `{"record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}`,
+		"patch_decision":     `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
 	}
 	// the runs, steps, waits, scans and tasks are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task"}
@@ -1121,8 +1122,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := mustOp(t, ops, "batch")
-	if len(ops) != 12+13+51+12+12 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 51 of the flows and 12 of the approvals, and an erase of each of the twelve resources
-		t.Fatalf("want batch among 12+13+51+12+12 operations, got %d: %+v", len(ops), batch)
+	if len(ops) != 12+13+53+12+12 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 53 of the flows and 12 of the approvals, and an erase of each of the twelve resources
+		t.Fatalf("want batch among 12+13+53+12+12 operations, got %d: %+v", len(ops), batch)
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -1271,7 +1272,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		name, plural string
 		moves        []string
 	}{
-		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", []string{"requirements", "preview"}},
+		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", []string{"requirements", "preview", "skips"}},
 		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate", "settle"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
 		{"flow_scan", "flow_scans", nil}, {"flow_task", "flow_tasks", nil},
 	} {
@@ -1673,7 +1674,7 @@ func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 }
 
 // TestAFormAsksForWhatTheInputSchemaTakes: for every operation the names of its Fields are those of the properties of its InputSchema, the system
-// members taken away, and it is required where the schema requires it. The batch and evaluate have a schema and no form. The href of a choice is
+// members taken away, and it is required where the schema requires it. The batch, evaluate, and the preview and the skips of a version have a schema and no form. The href of a choice is
 // from the root of the service, whatever prefix the documents have.
 func TestAFormAsksForWhatTheInputSchemaTakes(t *testing.T) {
 	t.Parallel()
@@ -1690,7 +1691,7 @@ func TestAFormAsksForWhatTheInputSchemaTakes(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if id == "batch" || id == "evaluate_decision" {
+		if slices.Contains([]string{"batch", "evaluate_decision", "preview_flow_version", "skips_flow_version"}, id) {
 			if o.InputSchema == nil || len(o.Fields) != 0 {
 				t.Errorf("%s: a schema %v and the form %v, want a schema and no form", id, o.InputSchema != nil, fieldNames(o.Fields))
 			}

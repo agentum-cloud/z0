@@ -1336,15 +1336,7 @@
                           "enum": ["named", "others", "visitor", "no_actor"]
                         }
                       },
-                      "required": [
-                        "who",
-                        "owner",
-                        "kind",
-                        "actions",
-                        "before",
-                        "after",
-                        "fields"
-                      ],
+                      "required": ["who", "owner", "kind", "actions", "before", "after", "fields"],
                       "type": "object"
                     },
                     "type": "array"
@@ -2064,15 +2056,7 @@
           },
           "status": {
             "default": "running",
-            "enum": [
-              "running",
-              "paused",
-              "incident",
-              "compensating",
-              "completed",
-              "compensated",
-              "terminated"
-            ],
+            "enum": ["running", "paused", "incident", "compensating", "completed", "compensated", "terminated"],
             "type": "string"
           },
           "trigger_key": {
@@ -2220,15 +2204,7 @@
           },
           "status": {
             "default": "running",
-            "enum": [
-              "running",
-              "paused",
-              "incident",
-              "compensating",
-              "completed",
-              "compensated",
-              "terminated"
-            ],
+            "enum": ["running", "paused", "incident", "compensating", "completed", "compensated", "terminated"],
             "type": "string"
           },
           "trigger_key": {
@@ -2477,15 +2453,7 @@
           },
           "status": {
             "default": "running",
-            "enum": [
-              "running",
-              "paused",
-              "incident",
-              "compensating",
-              "completed",
-              "compensated",
-              "terminated"
-            ],
+            "enum": ["running", "paused", "incident", "compensating", "completed", "compensated", "terminated"],
             "type": "string"
           },
           "trigger_key": {
@@ -2852,13 +2820,7 @@
           },
           "status": {
             "default": "active",
-            "enum": [
-              "active",
-              "completed",
-              "skipped",
-              "failed",
-              "compensated"
-            ],
+            "enum": ["active", "completed", "skipped", "failed", "compensated"],
             "type": "string"
           },
           "try": {
@@ -2990,13 +2952,7 @@
           },
           "status": {
             "default": "active",
-            "enum": [
-              "active",
-              "completed",
-              "skipped",
-              "failed",
-              "compensated"
-            ],
+            "enum": ["active", "completed", "skipped", "failed", "compensated"],
             "type": "string"
           },
           "try": {
@@ -3216,13 +3172,7 @@
           },
           "status": {
             "default": "active",
-            "enum": [
-              "active",
-              "completed",
-              "skipped",
-              "failed",
-              "compensated"
-            ],
+            "enum": ["active", "completed", "skipped", "failed", "compensated"],
             "type": "string"
           },
           "try": {
@@ -3806,13 +3756,7 @@
           },
           "status": {
             "default": "waiting",
-            "enum": [
-              "waiting",
-              "matched",
-              "timed_out",
-              "cancelled",
-              "gone"
-            ],
+            "enum": ["waiting", "matched", "timed_out", "cancelled", "gone"],
             "type": "string"
           },
           "try": {
@@ -3925,13 +3869,7 @@
           },
           "status": {
             "default": "waiting",
-            "enum": [
-              "waiting",
-              "matched",
-              "timed_out",
-              "cancelled",
-              "gone"
-            ],
+            "enum": ["waiting", "matched", "timed_out", "cancelled", "gone"],
             "type": "string"
           },
           "try": {
@@ -4127,13 +4065,7 @@
           },
           "status": {
             "default": "waiting",
-            "enum": [
-              "waiting",
-              "matched",
-              "timed_out",
-              "cancelled",
-              "gone"
-            ],
+            "enum": ["waiting", "matched", "timed_out", "cancelled", "gone"],
             "type": "string"
           },
           "try": {
@@ -4255,13 +4187,7 @@
           },
           "status": {
             "default": "new",
-            "enum": [
-              "new",
-              "paid",
-              "shipped",
-              "cancelled",
-              "returned"
-            ],
+            "enum": ["new", "paid", "shipped", "cancelled", "returned"],
             "type": "string",
             "x-z0-strict": true
           },
@@ -4371,13 +4297,7 @@
           },
           "status": {
             "default": "new",
-            "enum": [
-              "new",
-              "paid",
-              "shipped",
-              "cancelled",
-              "returned"
-            ],
+            "enum": ["new", "paid", "shipped", "cancelled", "returned"],
             "type": "string",
             "x-z0-strict": true
           },
@@ -4553,13 +4473,7 @@
           },
           "status": {
             "default": "new",
-            "enum": [
-              "new",
-              "paid",
-              "shipped",
-              "cancelled",
-              "returned"
-            ],
+            "enum": ["new", "paid", "shipped", "cancelled", "returned"],
             "type": "string",
             "x-z0-strict": true
           },
@@ -4814,16 +4728,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "handler",
-          "resource",
-          "record_id",
-          "op",
-          "status",
-          "attempts",
-          "due_at",
-          "event_id"
-        ],
+        "required": ["handler", "resource", "record_id", "op", "status", "attempts", "due_at", "event_id"],
         "type": "object"
       },
       "outbox_message_patch": {
@@ -5003,16 +4908,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "handler",
-          "resource",
-          "record_id",
-          "op",
-          "status",
-          "attempts",
-          "due_at",
-          "event_id"
-        ],
+        "required": ["handler", "resource", "record_id", "op", "status", "attempts", "due_at", "event_id"],
         "type": "object"
       },
       "problem": {
@@ -5670,15 +5566,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "bool",
-                        "date",
-                        "decimal",
-                        "id",
-                        "int",
-                        "string",
-                        "time"
-                      ]
+                      "enum": ["bool", "date", "decimal", "id", "int", "string", "time"]
                     }
                   },
                   "required": ["name", "type"],
@@ -5698,13 +5586,7 @@
                   "type": "string"
                 },
                 "type": {
-                  "enum": [
-                    "int",
-                    "decimal",
-                    "string",
-                    "bool",
-                    "list"
-                  ]
+                  "enum": ["int", "decimal", "string", "bool", "list"]
                 },
                 "values": {
                   "description": "the closed list of values, first first when the table is PRIORITY",
@@ -6343,15 +6225,7 @@
         "properties": {
           "inputs": {
             "additionalProperties": {
-              "enum": [
-                "int",
-                "decimal",
-                "string",
-                "bool",
-                "time",
-                "date",
-                "id"
-              ]
+              "enum": ["int", "decimal", "string", "bool", "time", "date", "id"]
             },
             "type": "object"
           },
@@ -6412,14 +6286,7 @@
             "maxProperties": 1,
             "minProperties": 1,
             "propertyNames": {
-              "enum": [
-                "count",
-                "sum",
-                "min",
-                "max",
-                "mean",
-                "median"
-              ]
+              "enum": ["count", "sum", "min", "max", "mean", "median"]
             },
             "type": "object"
           },
@@ -6501,13 +6368,7 @@
             "maxProperties": 1,
             "minProperties": 1,
             "propertyNames": {
-              "enum": [
-                "date",
-                "concat",
-                "max",
-                "min",
-                "round"
-              ]
+              "enum": ["date", "concat", "max", "min", "round"]
             },
             "type": "object"
           },
@@ -6675,13 +6536,7 @@
             "maxProperties": 1,
             "minProperties": 1,
             "propertyNames": {
-              "enum": [
-                "date",
-                "concat",
-                "max",
-                "min",
-                "round"
-              ]
+              "enum": ["date", "concat", "max", "min", "round"]
             },
             "type": "object"
           },
@@ -6711,7 +6566,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): customers:list customers:create customers:read customers:update customers:patch customers:delete customers:restore customers:erase orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase orders:pay orders:ship orders:cancel orders:return products:list products:create products:read products:update products:patch products:delete products:restore products:erase outbox_messages:list outbox_messages:read outbox_messages:retry outbox_messages:discard decisions:list decisions:create decisions:read decisions:update decisions:patch decisions:delete decisions:restore decisions:erase decisions:activate decisions:evaluate decision_versions:list decision_versions:create decision_versions:read decision_versions:delete decision_versions:erase flows:list flows:create flows:read flows:update flows:patch flows:delete flows:restore flows:erase flows:activate flow_versions:list flow_versions:create flow_versions:read flow_versions:delete flow_versions:erase flow_versions:requirements flow_versions:preview flow_runs:list flow_runs:create flow_runs:read flow_runs:update flow_runs:patch flow_runs:delete flow_runs:restore flow_runs:erase flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_runs:settle flow_steps:list flow_steps:create flow_steps:read flow_steps:update flow_steps:patch flow_steps:delete flow_steps:restore flow_steps:erase flow_waits:list flow_waits:create flow_waits:read flow_waits:update flow_waits:patch flow_waits:delete flow_waits:restore flow_waits:erase flow_scans:list flow_scans:create flow_scans:read flow_scans:update flow_scans:patch flow_scans:delete flow_scans:restore flow_scans:erase flow_tasks:list flow_tasks:create flow_tasks:read flow_tasks:delete flow_tasks:erase approval_requests:list approval_requests:create approval_requests:read approval_requests:update approval_requests:patch approval_requests:delete approval_requests:restore approval_requests:erase approval_requests:cancel approvals:list approvals:create approvals:read approvals:delete approvals:erase",
+        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): customers:list customers:create customers:read customers:update customers:patch customers:delete customers:restore customers:erase orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase orders:pay orders:ship orders:cancel orders:return products:list products:create products:read products:update products:patch products:delete products:restore products:erase outbox_messages:list outbox_messages:read outbox_messages:retry outbox_messages:discard decisions:list decisions:create decisions:read decisions:update decisions:patch decisions:delete decisions:restore decisions:erase decisions:activate decisions:evaluate decision_versions:list decision_versions:create decision_versions:read decision_versions:delete decision_versions:erase flows:list flows:create flows:read flows:update flows:patch flows:delete flows:restore flows:erase flows:activate flow_versions:list flow_versions:create flow_versions:read flow_versions:delete flow_versions:erase flow_versions:requirements flow_versions:preview flow_versions:skips flow_runs:list flow_runs:create flow_runs:read flow_runs:update flow_runs:patch flow_runs:delete flow_runs:restore flow_runs:erase flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_runs:settle flow_steps:list flow_steps:create flow_steps:read flow_steps:update flow_steps:patch flow_steps:delete flow_steps:restore flow_steps:erase flow_waits:list flow_waits:create flow_waits:read flow_waits:update flow_waits:patch flow_waits:delete flow_waits:restore flow_waits:erase flow_scans:list flow_scans:create flow_scans:read flow_scans:update flow_scans:patch flow_scans:delete flow_scans:restore flow_scans:erase flow_tasks:list flow_tasks:create flow_tasks:read flow_tasks:delete flow_tasks:erase approval_requests:list approval_requests:create approval_requests:read approval_requests:update approval_requests:patch approval_requests:delete approval_requests:restore approval_requests:erase approval_requests:cancel approvals:list approvals:create approvals:read approvals:delete approvals:erase",
         "scheme": "bearer",
         "type": "http"
       }
@@ -9061,13 +8916,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "customers"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9093,13 +8942,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "customers"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9211,13 +9054,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "orders"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9243,13 +9080,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "orders"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9423,13 +9254,7 @@
                             "op": {"const": "return"},
                             "resource": {"const": "orders"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9472,13 +9297,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "products"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9504,13 +9323,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "products"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9668,13 +9481,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "decisions"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9700,13 +9507,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "decisions"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9809,13 +9610,7 @@
                             "op": {"const": "activate"},
                             "resource": {"const": "decisions"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9944,13 +9739,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "flows"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -9976,13 +9765,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "flows"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10085,13 +9868,7 @@
                             "op": {"const": "activate"},
                             "resource": {"const": "flows"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10209,6 +9986,30 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "body": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "record_id": {
+                                  "format": "uuid",
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["record_id"],
+                              "type": "object"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "op": {"const": "skips"},
+                            "resource": {"const": "flow_versions"}
+                          },
+                          "required": ["resource", "op", "id", "body"],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
                             "approval_request": {
                               "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
                               "format": "uuid",
@@ -10246,13 +10047,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "flow_runs"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10278,13 +10073,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "flow_runs"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10503,13 +10292,7 @@
                             "op": {"const": "settle"},
                             "resource": {"const": "flow_runs"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10552,13 +10335,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "flow_steps"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10584,13 +10361,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "flow_steps"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10702,13 +10473,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "flow_waits"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10734,13 +10499,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "flow_waits"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10852,13 +10611,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "flow_scans"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -10884,13 +10637,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "flow_scans"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -11065,13 +10812,7 @@
                             "op": {"const": "update"},
                             "resource": {"const": "approval_requests"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -11097,13 +10838,7 @@
                             "op": {"const": "patch"},
                             "resource": {"const": "approval_requests"}
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "if_match", "body"],
                           "type": "object"
                         },
                         {
@@ -11309,6 +11044,7 @@
                               "return",
                               "settle",
                               "ship",
+                              "skips",
                               "terminate",
                               "update"
                             ],
@@ -11364,14 +11100,7 @@
                                         "operation": {"type": "string"},
                                         "phase": {"type": "string"},
                                         "reason": {
-                                          "enum": [
-                                            "every_record",
-                                            "field_changes",
-                                            "field_from",
-                                            "refused",
-                                            "each_record",
-                                            "unseen"
-                                          ],
+                                          "enum": ["every_record", "field_changes", "field_from", "refused", "each_record", "unseen"],
                                           "type": "string"
                                         },
                                         "resource": {"type": "string"},
@@ -11442,15 +11171,7 @@
                                           "type": "array"
                                         },
                                         "status": {
-                                          "enum": [
-                                            "not_evaluated",
-                                            "computed",
-                                            "skipped",
-                                            "ended",
-                                            "would_call",
-                                            "blocked",
-                                            "waiting"
-                                          ],
+                                          "enum": ["not_evaluated", "computed", "skipped", "ended", "would_call", "blocked", "waiting"],
                                           "type": "string"
                                         },
                                         "step_id": {"type": "string"},
@@ -11467,14 +11188,30 @@
                                   },
                                   "version_id": {"type": "string"}
                                 },
-                                "required": [
-                                  "version_id",
-                                  "at",
-                                  "trigger",
-                                  "complete",
-                                  "effects_sent",
-                                  "steps"
-                                ],
+                                "required": ["version_id", "at", "trigger", "complete", "effects_sent", "steps"],
+                                "type": "object"
+                              },
+                              {
+                                "properties": {
+                                  "items": {
+                                    "items": {
+                                      "properties": {
+                                        "at": {
+                                          "format": "date-time",
+                                          "type": "string"
+                                        },
+                                        "reason": {
+                                          "enum": ["live_run", "unread", "not_matched"],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": ["at", "reason"],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "required": ["items"],
                                 "type": "object"
                               },
                               {
@@ -15544,15 +15281,7 @@
             "in": "query",
             "name": "status",
             "schema": {
-              "enum": [
-                "running",
-                "paused",
-                "incident",
-                "compensating",
-                "completed",
-                "compensated",
-                "terminated"
-              ],
+              "enum": ["running", "paused", "incident", "compensating", "completed", "compensated", "terminated"],
               "type": "string"
             }
           },
@@ -15561,15 +15290,7 @@
             "in": "query",
             "name": "status_ne",
             "schema": {
-              "enum": [
-                "running",
-                "paused",
-                "incident",
-                "compensating",
-                "completed",
-                "compensated",
-                "terminated"
-              ],
+              "enum": ["running", "paused", "incident", "compensating", "completed", "compensated", "terminated"],
               "type": "string"
             }
           },
@@ -15580,15 +15301,7 @@
             "name": "status_in",
             "schema": {
               "items": {
-                "enum": [
-                  "running",
-                  "paused",
-                  "incident",
-                  "compensating",
-                  "completed",
-                  "compensated",
-                  "terminated"
-                ],
+                "enum": ["running", "paused", "incident", "compensating", "completed", "compensated", "terminated"],
                 "type": "string"
               },
               "maxItems": 200,
@@ -19547,13 +19260,7 @@
             "in": "query",
             "name": "status",
             "schema": {
-              "enum": [
-                "active",
-                "completed",
-                "skipped",
-                "failed",
-                "compensated"
-              ],
+              "enum": ["active", "completed", "skipped", "failed", "compensated"],
               "type": "string"
             }
           },
@@ -19562,13 +19269,7 @@
             "in": "query",
             "name": "status_ne",
             "schema": {
-              "enum": [
-                "active",
-                "completed",
-                "skipped",
-                "failed",
-                "compensated"
-              ],
+              "enum": ["active", "completed", "skipped", "failed", "compensated"],
               "type": "string"
             }
           },
@@ -19579,13 +19280,7 @@
             "name": "status_in",
             "schema": {
               "items": {
-                "enum": [
-                  "active",
-                  "completed",
-                  "skipped",
-                  "failed",
-                  "compensated"
-                ],
+                "enum": ["active", "completed", "skipped", "failed", "compensated"],
                 "type": "string"
               },
               "maxItems": 200,
@@ -22520,15 +22215,7 @@
                             "type": "array"
                           },
                           "status": {
-                            "enum": [
-                              "not_evaluated",
-                              "computed",
-                              "skipped",
-                              "ended",
-                              "would_call",
-                              "blocked",
-                              "waiting"
-                            ],
+                            "enum": ["not_evaluated", "computed", "skipped", "ended", "would_call", "blocked", "waiting"],
                             "type": "string"
                           },
                           "step_id": {"type": "string"},
@@ -22545,14 +22232,7 @@
                     },
                     "version_id": {"type": "string"}
                   },
-                  "required": [
-                    "version_id",
-                    "at",
-                    "trigger",
-                    "complete",
-                    "effects_sent",
-                    "steps"
-                  ],
+                  "required": ["version_id", "at", "trigger", "complete", "effects_sent", "steps"],
                   "type": "object"
                 }
               }
@@ -22690,14 +22370,7 @@
                           "operation": {"type": "string"},
                           "phase": {"type": "string"},
                           "reason": {
-                            "enum": [
-                              "every_record",
-                              "field_changes",
-                              "field_from",
-                              "refused",
-                              "each_record",
-                              "unseen"
-                            ],
+                            "enum": ["every_record", "field_changes", "field_from", "refused", "each_record", "unseen"],
                             "type": "string"
                           },
                           "resource": {"type": "string"},
@@ -22813,6 +22486,149 @@
           }
         },
         "summary": "Check what the account of this flow needs"
+      }
+    },
+    "/flow_versions/{id}/skips": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {"type": "string"}
+        }
+      ],
+      "post": {
+        "operationId": "skips_flow_version",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "record_id": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": ["record_id"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": ["live_run", "unread", "not_matched"],
+                            "type": "string"
+                          }
+                        },
+                        "required": ["at", "reason"],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "skips"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {"type": "string"}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the answer cannot be computed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "See why a run did not start"
       }
     },
     "/flow_waits": {
@@ -22981,13 +22797,7 @@
             "in": "query",
             "name": "status",
             "schema": {
-              "enum": [
-                "waiting",
-                "matched",
-                "timed_out",
-                "cancelled",
-                "gone"
-              ],
+              "enum": ["waiting", "matched", "timed_out", "cancelled", "gone"],
               "type": "string"
             }
           },
@@ -22996,13 +22806,7 @@
             "in": "query",
             "name": "status_ne",
             "schema": {
-              "enum": [
-                "waiting",
-                "matched",
-                "timed_out",
-                "cancelled",
-                "gone"
-              ],
+              "enum": ["waiting", "matched", "timed_out", "cancelled", "gone"],
               "type": "string"
             }
           },
@@ -23013,13 +22817,7 @@
             "name": "status_in",
             "schema": {
               "items": {
-                "enum": [
-                  "waiting",
-                  "matched",
-                  "timed_out",
-                  "cancelled",
-                  "gone"
-                ],
+                "enum": ["waiting", "matched", "timed_out", "cancelled", "gone"],
                 "type": "string"
               },
               "maxItems": 200,
@@ -26024,13 +25822,7 @@
             "in": "query",
             "name": "status",
             "schema": {
-              "enum": [
-                "new",
-                "paid",
-                "shipped",
-                "cancelled",
-                "returned"
-              ],
+              "enum": ["new", "paid", "shipped", "cancelled", "returned"],
               "type": "string"
             }
           },
@@ -26039,13 +25831,7 @@
             "in": "query",
             "name": "status_ne",
             "schema": {
-              "enum": [
-                "new",
-                "paid",
-                "shipped",
-                "cancelled",
-                "returned"
-              ],
+              "enum": ["new", "paid", "shipped", "cancelled", "returned"],
               "type": "string"
             }
           },
@@ -26056,13 +25842,7 @@
             "name": "status_in",
             "schema": {
               "items": {
-                "enum": [
-                  "new",
-                  "paid",
-                  "shipped",
-                  "cancelled",
-                  "returned"
-                ],
+                "enum": ["new", "paid", "shipped", "cancelled", "returned"],
                 "type": "string"
               },
               "maxItems": 200,

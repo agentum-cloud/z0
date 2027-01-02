@@ -53,11 +53,11 @@ function named(inputs: readonly InputName[]) {
   return { sources, refs, labels }
 }
 
-function trial(result: string, sources: ReturnType<typeof named>['sources'], samples: Samples, change: (next: Samples) => void, invalid: ReadonlySet<string>, table = false, disabled = false) {
+function trial(result: string, hasResult: boolean, sources: ReturnType<typeof named>['sources'], samples: Samples, change: (next: Samples) => void, invalid: ReadonlySet<string>, table = false, disabled = false) {
   return <>
     <div className="min-w-0 rounded-lg border bg-muted/40 p-3 wrap-anywhere">
       <h3 className="text-sm text-muted-foreground">{t(table ? 'expr.preview' : 'formula.result')}</h3>
-      <output className="font-mono text-lg font-semibold" aria-live="polite">{result}</output>
+      <output className={hasResult ? 'font-mono text-lg font-semibold' : 'text-sm'} aria-live="polite">{result}</output>
     </div>
     {sources.length > 0 && <fieldset disabled={disabled} className="grid min-w-0 gap-3">
       <legend className="mb-2 text-sm text-muted-foreground">{t(table ? 'expr.samples' : 'formula.sample')}</legend>
@@ -73,7 +73,7 @@ function trial(result: string, sources: ReturnType<typeof named>['sources'], sam
 
 /** A table needs all its inputs for the server trial, including those used only in other rows. */
 export function tableField({ cell, capability, sources, version }: Context) {
-  const { refs, labels, sources: names } = named(sources.map(s => ({ ...s, name: words(s.name), group: t('expr.samples') })))
+  const { refs, labels, sources: names } = named(sources.map(s => ({ ...s, name: words(s.name), group: t('expr.table-inputs') })))
   const check = (text: string, samples: Samples, change: (next: Samples) => void, disabled = false) => {
     const { trial: sample, invalid, inputs } = typedSamples(sources, samples, capability)
     const parsed = parseFormula(text, capability, refs)
@@ -81,7 +81,7 @@ export function tableField({ cell, capability, sources, version }: Context) {
     const allowed = !!preview && (preview.ok || preview.phase === 'sample' || (preview.phase === 'runtime' && names.some(s => text.includes(s.ref))))
     const answer = !parsed.ok ? t('expr.syntax', { position: parsed.at + 1 }) : invalid.size ? t('expr.sample-invalid')
       : !preview || preview.ok ? preview?.value ?? '' : t(`expr.${preview.phase}`, { code: preview.code, pointer: preview.pointer })
-    return { parsed, allowed, inputs, result: trial(answer, names, samples, change, invalid, true, disabled) }
+    return { parsed, allowed, inputs, result: trial(answer, preview?.ok === true && !invalid.size, names, samples, change, invalid, true, disabled) }
   }
   return { labels, check, sources: names, operators: capability.operators, at: cell.pointer, label: t('expr.open'), title: t('expr.title', { row: cell.row, column: cell.name }), about: t('expr.about', { version, type: cell.type }) }
 }
@@ -108,6 +108,7 @@ export function FormulaField(props: Props | TableProps) {
   const initial = formula(term, 0, labels)
   const operators = operatorsFor(place)
   const accepts = (node: unknown, kind: string) => {
+    if (field && node === null) return false
     if (!kind || !type) return !!kind
     if (isObject(node) && 'ref' in node) return scope.some(one => one.field === node['ref'] && usable(one))
     if (isObject(node) || node === null) return fits(field ?? { name: label, type, required: true }, { kind, computed: true })
@@ -132,6 +133,7 @@ export function FormulaField(props: Props | TableProps) {
     const allowed = parsed.ok && accepts(node, cell?.kind ?? '')
     const answer = cell?.result ?? 'unknown'
     const preview = !parsed.ok ? t('expr.syntax', { position: parsed.at + 1 })
+      : field && node === null ? t('formula.null-cell')
       : !cell?.kind ? fault(node)
       : !allowed ? t('formula.kind', { name: label })
       : invalid.size ? t('formula.sample-invalid')
@@ -139,7 +141,7 @@ export function FormulaField(props: Props | TableProps) {
       : answer === 'hidden' ? t('formula.hidden')
       : answer === 'error' ? t('formula.error') : answer
     if (parsed.ok) parsed.value = formula(node, 0, labels) === initial ? value : flow ? typedValue(node) : node
-    return { parsed, allowed, result: trial(preview, used, held, change, invalid), summary: allowed && answer !== 'unknown' ? preview : undefined }
+    return { parsed, allowed, result: trial(preview, allowed && preview === answer, used, held, change, invalid), summary: allowed && answer !== 'unknown' ? preview : undefined }
   }
   const unknown = !initial && !(value === undefined || (isObject(value) && !Object.keys(value).length))
   const summary = !children && initial ? check(initial, samples, setSamples).summary : undefined

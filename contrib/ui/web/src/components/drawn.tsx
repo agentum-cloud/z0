@@ -67,14 +67,18 @@ function Group({ of: { how, of } }: { of: Extract<Drawn, { kind: 'group' }> }) {
 const Member = ({ of }: { of: Drawn }) => <li className="min-w-0"><Draw of={of} /></li>
 
 /** Something by its name. What is no single line stands under the name. */
-const Named = ({ of: { said, drawn } }: { of: Note }) => (
-  <div data-note className={cn('min-w-0', drawn.kind === 'group' || drawn.kind === 'list' ? 'flex flex-col gap-1' : 'flex flex-wrap gap-x-2')}>
-    <dt className="text-muted-foreground"><bdi>{said}</bdi></dt>
-    <dd className={cn('min-w-0 wrap-anywhere', drawn.kind === 'list' && 'border-l pl-3')}><Draw of={drawn} /></dd>
-  </div>
-)
+type Anchor = (name: string) => string
+const Named = ({ of: { name, said, drawn }, anchor }: { of: Note; anchor?: Anchor | undefined }) => {
+  const id = anchor?.(name)
+  return (
+    <div data-note id={id} tabIndex={id === undefined ? undefined : -1} className={cn('min-w-0', id !== undefined && 'scroll-mt-24 rounded focus:ring-2 focus:ring-primary', drawn.kind === 'group' || drawn.kind === 'list' ? 'flex flex-col gap-1' : 'flex flex-wrap gap-x-2')}>
+      <dt className="text-muted-foreground"><bdi>{said}</bdi></dt>
+      <dd className={cn('min-w-0 wrap-anywhere', drawn.kind === 'list' && 'border-l pl-3')}>{drawn.kind === 'list' ? <Notes of={drawn.of} anchor={anchor} /> : <Draw of={drawn} />}</dd>
+    </div>
+  )
+}
 /** What inputs are that are read by their names, what a step has, what a line gives. */
-export const Notes = ({ of, className }: { of: readonly Note[]; className?: string }) => (of.length === 0 ? null : <dl className={cn('flex min-w-0 flex-col gap-1', className)}>{all(of.map((note) => createElement(Named, { of: note })))}</dl>)
+export const Notes = ({ of, className, anchor }: { of: readonly Note[]; className?: string; anchor?: Anchor | undefined }) => (of.length === 0 ? null : <dl className={cn('flex min-w-0 flex-col gap-1', className)}>{all(of.map((note) => createElement(Named, { of: note, anchor })))}</dl>)
 
 /** The one way in which a condition, a count, a value or a list of them is drawn: as it is written, in its order, and nothing said of it again. */
 export function Draw({ of, isStart = false }: { of: Drawn; isStart?: boolean }): ReactNode {

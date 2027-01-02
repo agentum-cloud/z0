@@ -292,7 +292,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 				}
 				return s.Next(now)
 			})}
-			hooked[i].Reads = append(hooked[i].Reads, ops.Preview())
+			hooked[i].Reads = append(hooked[i].Reads, ops.Preview(), ops.Skips())
 			j.Deploy(hooked[i])
 		}
 	}

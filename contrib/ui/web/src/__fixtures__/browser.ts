@@ -3,6 +3,7 @@
 
 // Test support: what a browser has and jsdom has not, for the parts that measure themselves and scroll. An element is as wide as the window, so a test
 // that wants a phone sets `window.innerWidth`.
+import { act, fireEvent } from '@testing-library/react'
 import { vi } from 'vitest'
 
 class NoObserver implements ResizeObserver {
@@ -23,4 +24,12 @@ export function standInForABrowser(): void {
   Element.prototype.scrollIntoView = () => undefined
   window.scrollTo = () => undefined
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => window.innerWidth })
+}
+
+// Send each change to the field that still has focus after the previous key.
+export function typeIn(box: HTMLInputElement | HTMLTextAreaElement, text: string, append = false) {
+  act(() => { box.focus() })
+  const change = (value: string) => { fireEvent.change(document.activeElement ?? document.body, { target: { value } }) }
+  if (!append) change('')
+  for (const key of text) change(box.value + key)
 }

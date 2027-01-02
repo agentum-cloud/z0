@@ -110,7 +110,7 @@ function open(path: string, { run: aRun = run(), definition = flowOf(approve), s
       case '/flow_waits':
         return collectionOf('/flow_waits', [], waits)
       case '/flows':
-        return collectionOf('/flows', NAMED, [{ id: FLOW, name: 'small-quotes', title: flow }])
+        return collectionOf('/flows', NAMED, [{ id: FLOW, name: 'small-quotes', title: flow, trigger_type: 'quote.submit' }])
       case '/flow_versions':
         return collectionOf('/flow_versions', [], [{ id: VERSION, flow_id: FLOW, definition, trigger_type: 'quote.submit', created_at: LONG_AGO }])
       case '/quotes':
@@ -578,18 +578,128 @@ describe('a request to put a version of a flow in force', () => {
   })
 })
 
+describe('why a run did not start', () => {
+  const version = `/flow_versions/${VERSION}`
+  const href = `${version}/skips`
+  const record = `/quotes/${QUOTE}`
+  it.each([true, false])('offers only flows started by this resource, including a date, present %s', async (present) => {
+    const { asked } = open(record, {
+      config: { ...config, lists: [{ ...link('/quotes', 'Quotes', 'quote'), resource: 'quote' }] },
+      answers: ({ path }) => {
+        if (path === record) return { body: { _links: { self: { href: record } }, _fields: [], id: QUOTE, name: 'Two tables', version: 1 } }
+        if (path === '/flows') return collectionOf('/flows', [], [
+          { id: uuid(9), title: 'Other', trigger_type: 'payout.create' },
+          ...(present ? [{ id: FLOW, title: 'Due today', trigger_type: 'at:quote' }] : []),
+        ])
+        return undefined
+      },
+    })
+    await whole()
+    await waitFor(() => { expect(asked.some((a) => a.path === '/flows')).toBe(true) })
+    if (!present) {
+      expect(screen.queryByText('Why didn’t a run start?')).toBeNull()
+      return
+    }
+    fireEvent.click(await screen.findByText('Why didn’t a run start?'))
+    const choice = await screen.findByRole('combobox', { name: 'Choose a flow' })
+    expect(choice.textContent).toContain('Due today')
+    expect(choice.textContent).not.toContain('Other')
+  })
+
+  it.each([version, record])('asks about the chosen record and version from %s', async (path) => {
+    const { writes } = open(path, {
+      config: { ...config, lists: [{ ...link('/quotes', 'Quotes', 'quote'), resource: 'quote' }] },
+      answers: ({ path: here }) => {
+        if (here === '/flow_versions') return collectionOf(here, [], [VERSION, NEXT, uuid(9)].map((id) => ({ id, flow_id: FLOW, definition: flowOf(approve), created_at: LONG_AGO })))
+        if (here === href) return { body: { items: [{ at: LATER, reason: 'not_matched' }, { at: NOW, reason: 'unread' }, { at: LONG_AGO, reason: 'live_run' }] } }
+        const doc = (body: object) => ({ body: { _links: { self: { href: here } }, _fields: [], ...body } })
+        if (here === record) return doc({ id: QUOTE, name: 'Two tables', version: 1 })
+        if (here === version) return doc({ id: VERSION, flow_id: FLOW, definition: flowOf(approve), created_at: LONG_AGO, _controls: { skips: { method: 'POST', href } } })
+        return undefined
+      },
+    })
+    if (path === record) fireEvent.click(await screen.findByText('Why didn’t a run start?'))
+    if (path === record) {
+      fireEvent.change(await screen.findByRole('combobox', { name: 'Choose a flow' }), { target: { value: FLOW } })
+      const versions = await screen.findByRole('combobox', { name: 'Flow version' })
+      expect(within(versions).getAllByRole('option').map((o) => o.textContent)).toEqual(['Version 3 · In force', 'Version 2', 'Version 1'])
+    } else {
+      fireEvent.click(await screen.findByRole('combobox', { name: 'Choose quote' }))
+      fireEvent.click(await screen.findByRole('option'))
+    }
+    await says('Its conditions were not met at that time.')
+    await says('The flow could not read this record.')
+    await says('Another run of this flow was still active for this record.')
+    expect(writes()).toEqual([{ path: href, body: { record_id: QUOTE } }])
+  })
+})
+
+describe('expected outcomes', () => {
+  it('explains an expired wait once when its wait row is also visible', async () => {
+    const wait = { id: uuid(300), flow_run_id: RUN, node: 'approve', try: 1, status: 'timed_out', resource: 'quote', record_id: QUOTE, deadline: NOW, created_at: LONG_AGO, updated_at: NOW }
+    open(PAGE, { definition: flowOf({ ...approve, expect: ['wait_timeout'] }), run: run({ status: 'completed', node: null, incident_code: null }), steps: [step('approve', 'failed', { no: { code: 'wait_timeout' } })], waits: [wait] })
+    await says('The wait expired')
+    expect(main()).not.toContain('It did not come by')
+  })
+
+  it.each([
+    ['the matched row', { code: 'not_allowed', row: 'held', expected: true }, [{ row: 'held' }], 'done'],
+    ['an unexpected row', { code: 'not_allowed', row: 'other' }, [{ row: 'held' }], 'bad'],
+    ['a timeout', { code: 'wait_timeout' }, ['wait_timeout'], 'done'],
+    ['a different code', { code: 'action_refused' }, ['unique_conflict'], 'bad'],
+  ] as const)('marks %s from the recorded result', async (_, no, listed, mark) => {
+    open(PAGE, { definition: flowOf({ ...approve, expect: listed }), run: run({ status: 'completed', node: null, incident_code: null }), steps: [step('approve', 'failed', { no })] })
+    await waitFor(() => { expect(document.querySelector('[data-mark]')?.getAttribute('data-mark')).toBe(mark) })
+    if (no.code === 'wait_timeout') expect(main()).toContain('The wait expired')
+  })
+})
+
 describe('what a version of a flow needs', () => {
   const path = `/flow_versions/${NEXT}`
   const href = `${path}/requirements`
   const activate = `/flows/${FLOW}/activate`
-  const review = (reply?: () => Answer | Promise<Answer>) => open(path, {
+  const review = (reply?: () => Answer | Promise<Answer>, definition = flowOf(approve, pay)) => open(path, {
     answers: ({ path: here }) => {
       const doc = (body: object) => ({ body: { _links: { self: { href: here } }, _fields: [], ...body } })
-      if (here === path) return doc({ id: NEXT, version: 1, flow_id: FLOW, definition: flowOf(approve, pay), created_at: NOW, _controls: reply === undefined ? {} : { requirements: { method: 'POST', href } } })
+      if (here === path) return doc({ id: NEXT, version: 1, flow_id: FLOW, definition, created_at: NOW, _controls: reply === undefined ? {} : { requirements: { method: 'POST', href } } })
       if (here === `/flows/${FLOW}`) return doc({ id: FLOW, version: 2, title: 'Small quotes', active_version_id: VERSION, _controls: { activate: { method: 'POST', href: activate, headers: { 'If-Match': '"2"' } } } })
       if (here === href) return reply?.()
       return undefined
     },
+  })
+
+  it('links to the words of the note about a wait', async () => {
+    const sources = [{ step_id: 'hold', field: '/definition/steps/0/wait/record/id' }]
+    const definition = flowOf({ stepId: 'hold', wait: { record: { resource: 'quote', id: '$input.id' }, until: { field: 'status', eq: 'approved' } } })
+    review(() => ({ body: { requirements: [{ verdict: 'denied', sources }] } }), definition)
+    const fieldLink = await screen.findByRole('link', { name: 'Which one' })
+    expect(fieldLink.getAttribute('href')).toBe('#flow-field-hold-which')
+    expect(fieldLink.classList.contains('min-w-6')).toBe(true)
+  })
+
+  it('uses both precise sources and never guesses a link from the phase', async () => {
+    const sources = [{ step_id: 'pay', field: '/definition/steps/1/requestBody/amount' }, { step_id: 'approve', field: '/definition/steps/0/parameters/id' }]
+    review(() => ({ body: { requirements: [{ phase: 'step', operation: 'get', resource: 'quote', verdict: 'denied', sources }, { phase: 'step', operation: 'approve', resource: 'quote', verdict: 'denied' }] } }))
+    await says('Denied by the current rule')
+    const links = screen.getAllByRole('link', { name: /Go to step/ })
+    expect(links.map((anchor) => anchor.title)).toEqual(sources.map((source) => source.field))
+    expect(links.map((anchor) => anchor.getAttribute('href'))).toEqual(['#flow-step-pay', '#flow-step-approve'])
+    expect(screen.getAllByRole('link').map((anchor) => anchor.getAttribute('href')).filter((to) => to?.startsWith('#flow-field'))).toEqual(['#flow-field-pay-body-amount', '#flow-field-approve-with-id'])
+  })
+
+  it('links the same field to each writer, including a child and its undo', async () => {
+    const nested = { stepId: 'each', each: { operationId: 'list_quotes' }, steps: [{ ...pay, stepId: 'second' }] }
+    const sources = [
+      { step_id: 'pay', field: '/definition/steps/0/requestBody/amount' },
+      { step_id: 'second', field: '/definition/steps/1/steps/0/requestBody/amount' },
+      { step_id: 'second', field: '/definition/steps/1/steps/0/compensate/parameters/id' },
+    ]
+    review(() => ({ body: { requirements: [{ verdict: 'denied', sources }] } }), flowOf(pay, nested))
+    await says('Denied by the current rule')
+    for (const target of ['pay-body-amount', 'second-body-amount', 'second-undo-with-id']) {
+      expect(document.querySelector(`a[href="#flow-field-${target}"]`)).not.toBeNull()
+      expect(document.getElementById(`flow-field-${target}`)?.tabIndex).toBe(-1)
+    }
   })
 
   it('explains the phase, each verdict, an unfamiliar answer and the next time', async () => {
@@ -842,4 +952,42 @@ it.each([
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   fireEvent(document, new Event('visibilitychange'))
   expect(main()).toContain('Would wait here')
+})
+
+const fee = { stepId: 'fee', compute: { total: { '+': [40, 7] }, zero: 0, empty: null, flag: false, memo: '' } }
+const computed = { total: 47, zero: 0, empty: null, flag: false, memo: '' }
+
+function expectCells(scope: HTMLElement) {
+  for (const [name, value] of Object.entries(computed)) {
+    const cell = within(scope).getByText(name, { selector: 'dt bdi' }).closest('dt')
+    expect(cell?.nextElementSibling?.textContent).toBe(JSON.stringify(value))
+  }
+}
+
+it('Preview draws the result of each cell and names the failed cell', async () => {
+  const path = `/flow_versions/${NEXT}`
+  const href = `${path}/preview`
+  const definition = { steps: [fee, { stepId: 'ratio', compute: { net: { '/': [1, 0] } } }] }
+  open(path, { answers: ({ path: here }) => {
+    if (here === path) return { body: { _links: { self: { href: path } }, id: NEXT, version: 1, flow_id: FLOW, definition, created_at: NOW, _controls: { preview: { method: 'POST', href, type: 'application/json' } } } }
+    if (here === href) return { body: { version_id: NEXT, at: NOW, effects_sent: 0, trigger: 'assumed', complete: false, steps: [
+      { step_id: 'fee', status: 'computed', outputs: computed },
+      { step_id: 'ratio', status: 'blocked', code: 'value', field: '/definition/steps/1/compute/net' },
+    ] } }
+    return undefined
+  } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Try this flow' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await says('Could not work out “net”.')
+  const result = screen.getByRole('link', { name: 'Fee' }).closest('li')
+  if (!result) throw new Error('Missing fee result')
+  expectCells(result)
+  expect(screen.getByRole('link', { name: 'Ratio' }).getAttribute('href')).toBe('#flow-step-ratio')
+  expect(document.getElementById('flow-field-fee-cell-total')).not.toBeNull()
+})
+
+it('a run draws the same cells as the preview', async () => {
+  open(PAGE, { definition: flowOf(fee), run: run({ status: 'completed', node: 'fee', incident_code: '' }), steps: [step('fee', 'completed', { ok: computed })] })
+  await whole()
+  expectCells(screen.getByRole('main'))
 })

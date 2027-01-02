@@ -92,6 +92,8 @@ type Engine struct {
 // Host is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
 // app's settings and of the store's isolation. The driver builds none.
 type Host struct {
+	Deliver  func(context.Context, Delivery) error
+	DatePage func(context.Context, Delivery, fl.At, string) ([]string, error)
 	// AnswerSource returns the declaration of an immutable, live version
 	// for replay checks only. A missing version gives no evidence.
 	AnswerSource func(context.Context, string) (versionlife.Evaluation, error)
@@ -334,68 +336,9 @@ func dueAfter(a fl.At, r model.Request, act string) bool {
 	return err == nil && has && d.After(at)
 }
 
-// Trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run
-// with trigger_key event:version. A second delivery meets the unique key and is done. A run of the flow that is live for the record is no run:
-// one line in the log, and the delivery is done. via is the chain the writer acted through (the tag of the event): the run's starter is the writer,
-// and the accounts behind the writer stay in the run's chain.
+// Trigger delivers just this tag. Another tag can still fail after it commits.
 func (r *Runner) Trigger(ev model.Event, vid, via string) error {
-	ver, _, ok := r.Get("/flow_versions/" + vid)
-	if !ok {
-		return r.later()
-	}
-	fid := Str(ver, "flow_id")
-	flow, _, ok := r.Get("/flows/" + fid)
-	if !ok {
-		return r.later()
-	}
-	res, found := r.Engine.Ops.Resource(ev.Resource)
-	if !found {
-		return nil
-	}
-	// The read is the flow's account as a run reads (runPrincipal): the flow's id, a service, the chain the run will have as its Via. The run has no
-	// id yet, so it has no run_id and no token_kind=run (a run's token is one of a run that exists): it names
-	// the trigger_key the run will have instead.
-	key := ev.ID + ":" + vid
-	as := r.Engine.Host.AsFlow(context.WithoutCancel(r.Ctx), fid, model.Chain(via, ev.Actor), key)
-	// A delete trigger's record is a deleted one: the get a client makes of it is the z0 Hypermedia one (the table asked as for a live record, then
-	// with IncludeDeleted; policy-reference.md), whose document is the record and its _links, _controls and _fields, which the input does not take.
-	var hdr []string
-	if ev.Op == model.OpDelete {
-		hdr = []string{"Accept", "application/vnd.z0+json"}
-	}
-	code, rec, _ := r.Do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil, hdr...)
-	for k := range rec {
-		if hdr != nil && strings.HasPrefix(k, "_") {
-			delete(rec, k)
-		}
-	}
-	switch {
-	case code == 200:
-	case code >= 400 && code < 500 && code != 408 && code != 429: // the flow may not read it, or it is gone: no run
-		slog.Warn("flow: a trigger made no run", "event", ev.ID, "version", vid, "status", code)
-		return nil
-	default:
-		return r.later()
-	}
-	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": key,
-		fl.FieldOneRunPerRecord: flow[fl.FieldOneRunPerRecord] != false, "input": r.Engine.Ops.Input(ev.Resource, rec)}
-	if via != "" {
-		body["started_via"] = fl.ViaList(via)
-	}
-	switch code, m, _ := r.Do(r.Ctx, "POST", "/flow_runs", body); {
-	case code == 201:
-		return nil
-	case contended(code, m):
-		return r.later()
-	case code == 409:
-		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
-			slog.Info("flow: a trigger made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", ev.RecordID, "event", ev.ID)
-		}
-		return nil
-	case code >= 400 && code < 500 && code != 408 && code != 429:
-		return fmt.Errorf("flow: the run of version %s was refused: %d", vid, code)
-	}
-	return r.later()
+	return r.deliver(Delivery{Event: ev, Version: vid, Via: via})
 }
 
 type Runner struct {
@@ -883,17 +826,11 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 	if r.Engine.Ops.ListOp(s.Operation) { // a list step: its row is made over, in one write, so a row that is there was read back (Kept)
 		return r.list(run, tag, def, steps, s, rd, at)
 	}
-	env := r.Engine.Ops.Env(def, steps, rd, at)
-	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // a value that cannot be computed (it reads a step that did not complete) is never sent
-		bound, ok := r.Engine.Ops.Values(s.Operation, *v, env)
-		if !ok {
-			return false, r.incident(tag, fl.IncidentValue, s.ID)
-		}
-		*v = bound
-	}
-	if !s.ArgumentsFit() {
+	bound, field := r.Engine.Ops.Bind(s, r.Engine.Ops.Env(def, steps, rd, at))
+	if field != "" {
 		return false, r.incident(tag, fl.IncidentValue, s.ID)
 	}
+	s = bound
 	kind, node := keyOf(s)
 	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, kind, node, Str(row, "id"))
 	id, _ := s.Parameters["id"].(string)
