@@ -57,6 +57,17 @@ export function stepRowOf(doc: Doc): StepRow {
   }
 }
 
+/** The engine marks a matched rule row. A state refusal or timeout is
+ * expected only by its exact code in this version. */
+export function expectedBy(step: Step, row: StepRow): boolean {
+  if (row.status !== 'failed') return false
+  const outcome = member(row.doc, 'outcome')
+  const no = isObject(outcome) ? outcome['no'] : undefined
+  const listed = step.is['expect']
+  if (row.code === 'not_allowed') return isObject(no) && no['expected'] === true && row.row !== '' && Array.isArray(listed) && listed.some((item) => isObject(item) && item['row'] === row.row)
+  return row.code !== '' && Array.isArray(listed) && listed.includes(row.code)
+}
+
 /** The tries of each step, the first first. */
 export function triesOf(rows: readonly StepRow[]): ReadonlyMap<string, readonly StepRow[]> {
   const all = new Map<string, StepRow[]>()

@@ -91,7 +91,11 @@ For the [preview of a saved flow](flow.md#trying-a-saved-version), open the vers
 `run({href:"/flow_versions/{id}",control:"preview",input:{record:{amount:80}}})` with its actual address.
 Use `input:{record_id:"…"}` for a record you can read, or `input:{}` without a record trigger.
 This control reads the version and input as you, sends no step and takes no version header.
-Discard its reply if the caller, access, version or input changes.
+Read the named cells in `outputs` and the first proposed call in the steps. Discard the reply if the caller, access, version or input changes.
+
+To see [why a run did not start](flow.md#a-run), use the saved version’s
+`run({href:"/flow_versions/{id}",control:"skips",input:{record_id:"…"}})`.
+Each visible skipped start has an `at` and a `reason`. An empty list means there is no history to show you.
 
 ## An AI that operates an application
 
@@ -105,7 +109,7 @@ No other credential, no code change. Return to code only on request. After deplo
 1. Open your account in the intended environment. Check the application name and address. Use a client your administrator approved.
    An administrator can start with **New OAuth client**, choose the assistant option and select scopes. Keep it public with PKCE, closed, kind `agent`.
    For a draft choose only `decisions` and `decision_versions` or `flows` and `flow_versions`, each with `:list`, `:read` and `:create`.
-   Evaluation, `flow_versions:requirements`, `flow_versions:preview` and business operations are separate. Leave out voting and activation.
+   Evaluation, `flow_versions:requirements`, `flow_versions:preview`, `flow_versions:skips` and business operations are separate. Leave out voting and activation.
 2. Open **AI assistants** on the account page. Check that the configured MCP address includes the intended prefix.
    For a registered public client, use the guide matching its public client ID and return address.
    If the provider advertises CIMD or dynamic registration, **Connect by URL** also offers setup for compatible clients.

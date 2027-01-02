@@ -4,6 +4,7 @@
 import { Play } from 'lucide-react'
 import { use, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Choices } from '../components/choices'
+import { Notes } from '../components/drawn'
 import { Flow, FlowDrawing } from '../components/flow'
 import { RefPicker } from '../components/ref-picker'
 import { Button } from '../components/ui/button'
@@ -17,7 +18,7 @@ import { changesOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { member, textOf, words } from '../logic/fields'
 import { useFlowWords } from '../logic/flow-read'
-import { type StepWords, startedBy, triggerOf } from '../logic/flow-words'
+import { type StepWords, cellNotes, failedCell, startedBy, stepHeading, triggerOf } from '../logic/flow-words'
 import { isObject } from '../logic/words'
 import { type Doc, type FlowPreview, type PreviewInput, type PreviewStep, parseJson, readFlow } from '../sdk'
 
@@ -25,6 +26,8 @@ const reasons = new Set(['not_shown', 'missing_input', 'missing_output', 'when',
 
 function Reason({ of }: { of: { readonly field?: string; readonly code?: string } }) {
   if (of.code === undefined) return null
+  const cell = of.code === 'value' ? /^\/definition\/steps\/\d+\/compute\/([a-z][a-z0-9_]*)$/.exec(of.field ?? '')?.[1] : undefined
+  if (cell !== undefined) return <p>{failedCell(cell)}</p>
   return <div className="space-y-1"><p>{t(`preview.why-${reasons.has(of.code) ? of.code.replaceAll('_', '-') : 'unknown'}`)}</p>{of.field !== undefined && <code className="text-xs">{of.field}</code>}</div>
 }
 
@@ -33,7 +36,7 @@ function Details({ step, title, at }: { step: PreviewStep; title: string; at: st
   const deadline = wait?.['deadline']
   const past = typeof deadline === 'string' && Date.parse(deadline) <= Date.parse(at)
   const payload = { parameters: step.parameters, requestBody: step.requestBody }
-  const shown = step.outputs ?? wait ?? (operationId === undefined ? undefined : payload)
+  const shown = wait ?? (operationId === undefined ? undefined : payload)
   return (
     <li id={`preview-${id}`} className="scroll-mt-24 space-y-2 border-t py-3">
       <a href={`#flow-step-${id}`} className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4">{title}</a>
@@ -43,6 +46,7 @@ function Details({ step, title, at }: { step: PreviewStep; title: string; at: st
       {operationId !== undefined && <code>{operationId}</code>}
       {delay !== undefined && <p>{t('preview.delay', { duration: delay })}</p>}
       {wait !== undefined && <p>{t(wait['on_timeout'] === 'wait_timeout' ? 'preview.continue' : 'preview.incident')}</p>}
+      {step.outputs !== undefined && <Notes of={cellNotes(id, step.outputs)} />}
       {shown !== undefined && <pre className="rounded-md bg-muted p-3 text-xs whitespace-pre-wrap wrap-anywhere">{JSON.stringify(shown, null, 2)}</pre>}
       {step.sources?.map(({ field, reads }) => (
         <dl key={field} className="text-xs">
@@ -63,7 +67,10 @@ function Report({ answer, steps }: { answer: FlowPreview; steps: readonly StepWo
       {answer.old !== undefined && <p>{t('preview.before')}</p>}
       <p>{t(`preview.trigger-${answer.trigger.replaceAll('_', '-')}`)}</p>
       <Reason of={answer} />
-      <ol>{answer.steps.map((step) => <Details key={step.step_id} step={step} at={answer.at} title={steps.find(({ id }) => id === step.step_id)?.title ?? words(step.step_id)} />)}</ol>
+      <ol>{answer.steps.map((step) => {
+        const drawn = steps.find(({ id }) => id === step.step_id)
+        return <Details key={step.step_id} step={step} at={answer.at} title={drawn ? stepHeading(drawn) : words(step.step_id)} />
+      })}</ol>
     </div>
   )
 }

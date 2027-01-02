@@ -149,10 +149,13 @@ export interface StepWords {
   readonly name: string
   /** What it does. */
   readonly title: string
+  readonly computes: boolean
   readonly notes: readonly Note[]
   /** The steps that are done for each record of its list. */
   readonly steps: readonly StepWords[]
 }
+export const stepHeading = (step: StepWords) => step.computes ? step.name : step.title
+
 export interface FlowWords {
   readonly starts: string
   /** Under what conditions it starts. */
@@ -164,6 +167,11 @@ export interface FlowWords {
 
 /** The part of a step as a line under it. Two parts of a page have two names, so none is taken for the other. */
 const noteOf = (step: string, name: string, said: string, is: unknown, of: Words | Drawn): Note => ({ name: `${step} ${name}`, said, is, drawn: 'kind' in of ? of : says(...of) })
+
+export const cellNotes = (id: string, cells: Json, draw: (value: unknown, name: string) => Words = raw) =>
+  Object.entries(cells).map(([name, value]) => noteOf(id, `cell ${name}`, name, value, draw(value, name)))
+
+export const failedCell = (name: string, alias = '') => t(alias ? 'compute.alias' : 'compute.failed', { name, alias })
 
 const REST: ReadonlySet<string> = new Set(['stepId', 'operationId', 'parameters', 'requestBody', 'outputs', 'expect', 'compensate', 'when', 'end', 'delay', 'wait', 'each', 'steps'])
 const RANGES: Readonly<Record<string, string>> = { _gte: 'gte', _lte: 'lte', _gt: 'gt', _lt: 'lt' }
@@ -211,6 +219,7 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
   const far = delay === undefined ? undefined : duration(delay)
   return {
     id,
+    computes: 'compute' in is,
     name: alikeIn(definition).has(id) ? `${words(id)} (${id})` : words(id),
     title:
       body !== undefined
@@ -235,8 +244,8 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
             ...unworded(note, 'wait', until, ['record', 'until', 'timeout', 'deadline']),
             ...unworded(note, 'record', object(until['record']), ['resource', 'id']),
           ]),
-      ...(step.failure ? [note('failed', t('flow.compute'), step.failure.cell, [t(step.failure.alias ? 'compute.alias' : 'compute.failed', { name: step.failure.cell, alias: step.failure.alias })])] : []),
-      ...Object.entries(cells).map(([name, value]) => note(`cell ${name}`, name, value, valueWords(place, '', name, value))),
+      ...(step.failure ? [note('failed', t('flow.compute'), step.failure.cell, [failedCell(step.failure.cell, step.failure.alias)])] : []),
+      ...cellNotes(id, cells, (value, name) => valueWords(place, '', name, value)),
       ...calls,
       ...given(place, object(is['requestBody']), 'body'),
       ...kept,

@@ -18,7 +18,7 @@ import (
 const HandlerName = "z0_flow"
 
 // FieldOneRunPerRecord is the field of a flow that says one live run of it for a record, and the field of a run that copies it when it is made.
-const FieldOneRunPerRecord = "one_run_per_record"
+const FieldOneRunPerRecord = model.FieldOneRunPerRecord
 
 // FieldScannedUntil is the field of the scan row (ResScan) of an `at` version that holds the instant its last scan reached (the cursor, one for each version: the
 // pass of a version that was retired moves nothing of the version that replaced it). Only the engine writes it. A schedule keeps none: its runs are its
@@ -227,7 +227,7 @@ func OneLiveRun() model.Index {
 		Name:    "flow_runs_one_live_key",
 		Columns: []string{"flow_id", "record_id"},
 		Unique:  true,
-		Where:   "((" + model.LiveSQL + ") AND " + FieldOneRunPerRecord + " AND (status = ANY (ARRAY['" + strings.Join(LiveRun, "'::text, '") + "'::text])))",
+		Where:   model.LiveRunWhere(),
 	}
 }
 

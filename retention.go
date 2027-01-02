@@ -45,6 +45,9 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 	if a.snap == nil || len(a.peers) == 0 {
 		return
 	}
+	if err := a.expireTriggers(ctx); err != nil && ctx.Err() == nil {
+		_, _ = fmt.Fprintln(stderr, "z0: clearing old trigger details:", err)
+	}
 	rctx := a.carry(ctx)
 	now, err := a.dbNow(rctx)
 	if err != nil {
@@ -80,6 +83,29 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 		if err := a.erase(rctx, g, win, now); err != nil && ctx.Err() == nil {
 			_, _ = fmt.Fprintf(stderr, "z0: retention: erase in %v: %v\n", g, err)
 		}
+	}
+}
+
+// READ COMMITTED suffices. A row expires by its age alone, and the
+// update clears only evidence. A concurrent erase clears the same fields.
+// The immutable key and result used by serializable deliveries never change.
+// Law: FlowDelivery.history
+func (a *App) expireTriggers(ctx context.Context) error {
+	after := ""
+	for {
+		var next string
+		var count int
+		err := a.store.ReadCommitted(ctx, func(tx model.OutboxTx) error {
+			var err error
+			next, count, err = tx.(interface {
+				ExpireTriggers(string, int) (string, int, error)
+			}).ExpireTriggers(after, retentionBatch)
+			return err
+		})
+		if err != nil || count < retentionBatch {
+			return err
+		}
+		after = next
 	}
 }
 

@@ -124,7 +124,7 @@ export function fits(field: FieldDoc, name: Pick<Name, 'kind' | 'computed' | 'li
   if (name.computed) {
     if (name.kind === 'null') return !field.required
     if (NUMBERS.has(name.kind) && NUMBERS.has(field.type)) return true
-    if (field.type === 'string' && name.kind === 'string' && !name.among) return true
+    if (field.type === 'string' && name.kind === 'string') return true
   }
   if (field.type === 'json' || field.type === 'file' || name.kind !== field.type) return false
   if (field.type === 'ref') return name.list !== undefined && name.list === listAt(refOptions(field)?.href)

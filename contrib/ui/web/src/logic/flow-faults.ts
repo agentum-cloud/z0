@@ -103,7 +103,12 @@ export function faultsIn(definition: unknown, draft: FlowDraft, app: FlowApp, pa
   if (isObject(definition) && isObject(definition['trigger'])) condition('/trigger/criteria', definition['trigger']['criteria'])
   const page = app.readables.get(startedBy(trigger))
   const started = page === 'failed' ? undefined : page
-  const isGone = (name: string) => { const field = /^\$(?:input|old|new)\.(.+)$/.exec(name)?.[1]; return field !== undefined && started !== undefined && !started.some((one) => one.name === field) && !app.terms.fieldsOf(startedBy(trigger)).some((one) => one.name === field) }
+  const isGone = (name: string) => {
+    const field = /^\$(?:input|old|new)\.(.+)$/.exec(name)?.[1]
+    if (field === undefined || started === undefined) return false
+    const doc = app.terms.fieldsOf(startedBy(trigger)).find(one => one.name === field)
+    return doc === undefined ? !started.some(one => one.name === field) : doc.writeOnly === true || doc.type === 'json' || doc.type === 'file'
+  }
   for (const read of draft.reads) {
     if (read.code === 'step_may_be_skipped') say(read.pointer, t('build.may-be-skipped', { name: words(read.name.split('.')[1] ?? '') }), 'note')
     else if (read.code === 'step_never_ran') say(read.pointer, t('build.never-ran', { name: words(read.name.split('.')[1] ?? '') }), 'wrong')
@@ -128,17 +133,17 @@ export function faultsIn(definition: unknown, draft: FlowDraft, app: FlowApp, pa
       const cells = step['compute']
       const place = at + '/compute'
       if (Object.keys(cells).length === 0 || Object.keys(cells).length > 32) say(place, t('compute.needed'))
-      for (const { name, kind: type } of computeFields({ stepId: String(step['stepId']), compute: cells }, names())) {
+      for (const { name, kind: type, result } of computeFields({ stepId: String(step['stepId']), compute: cells }, names())) {
         const cell = place + memberAt(name)
         if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) say(cell, t('compute.bad'), 'wrong')
         if (givenOf(cells[name]).is === 'open') say(cell, t('compute.needed'))
-        else if (type === '') say(cell, t('formula.wrong'), 'wrong')
+        else if (type === '' && (result !== 'hidden' || draft.unread.includes(cell))) say(cell, t('formula.wrong'), 'wrong')
       }
     }
     if (kind === 'open') say(at, t('build.choose-what'))
     if (kind === 'delay') { const fault = spanFault(step['delay']); if (fault !== undefined) say(`${at}/delay`, fault) }
     if (kind === 'wait') waitFaults(`${at}/wait`, step['wait'] as Json, app, say, condition, names)
-    if (kind === 'call') callFaults(at, step, trigger, app, pages, say, names)
+    if (kind === 'call') callFaults(at, step, trigger, app, pages, say, names, draft.unread)
   })
   return out
 }
@@ -157,7 +162,7 @@ function waitFaults(at: string, wait: Json, app: FlowApp, say: Say, condition: (
   if (fault !== undefined) say(`${at}/timeout`, fault)
 }
 
-function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages: Pages, say: Say, names: () => readonly FlowName[]): void {
+function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages: Pages, say: Say, names: () => readonly FlowName[], unread: readonly string[]): void {
   const id = String(step['operationId'])
   const known = app.catalogue.operations.get(id)
   if (known === undefined) {
@@ -179,16 +184,19 @@ function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages
   const list = app.terms.listOf(known.resource)
   const value = (place: string, field: FieldDoc, is: unknown) => {
     const given = givenOf(is)
-    if (field.type === 'json' && given.is !== 'open') {
+    if (is === null) say(place, t('formula.null-cell'), 'wrong')
+    else if (field.type === 'json' && given.is !== 'open') {
       if (!isLiteral(is)) say(place, t('build.only-written', { field: fieldLabel(field) }), 'wrong')
     } else if (given.is === 'open') {
       if (field.required === true || is !== undefined) say(place, t('build.choose-value', { field: fieldLabel(field) }))
     } else if (given.is === 'name') {
       const name = names().find((one) => one.field === given.name)
-      if (!name || !fits(field, name)) say(place, t('build.other-kind', { field: fieldLabel(field) }), 'wrong')
-      else if (name.kind === 'string' && Array.isArray(field.options) && !name.among) say(place, t('build.check-choice', { field: fieldLabel(field) }), 'note')
+      if (unread.includes(place)) say(place, t('build.no-name', { name: given.name }), 'wrong')
+      else if (name && !fits(field, name)) say(place, t('build.other-kind', { field: fieldLabel(field) }), 'wrong')
+      else if (name?.kind === 'string' && Array.isArray(field.options) && !fits(field, { ...name, computed: false })) say(place, t('build.check-choice', { field: fieldLabel(field) }), 'note')
     } else if (given.is === 'other' && !isLiteral(is)) {
       const [cell] = computeFields({ stepId: '', compute: { value: is } }, names())
+      if (cell?.result === 'hidden' && !unread.includes(place)) return
       if (!cell?.kind || !fits(field, { ...cell, computed: true })) say(place, t('build.other-kind', { field: fieldLabel(field) }), 'wrong')
     }
   }

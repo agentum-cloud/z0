@@ -32,7 +32,7 @@ func NoPooler(t testing.TB, addr string, err error) {
 // connections). A table the app under test does not declare does no harm.
 func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 	t.Helper()
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OutboxInstancesTable, model.OwnerTable, model.KnownTable, model.FilesTable, model.FileChunksTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OutboxInstancesTable, model.OwnerTable, model.KnownTable, model.TriggerTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}

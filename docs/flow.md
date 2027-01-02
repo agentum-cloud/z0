@@ -366,7 +366,8 @@ This preview shows what you can see, but the flow's own account may see less and
 A batch with a preview takes only reads and no idempotency key.
 
 - Send `{"record_id":"…"}` for a record you can read. A delete trigger can use a deleted record.
-  This is the input as it looks now, at delivery. The preview assumes a start. It cannot reconstruct an earlier event.
+  The current record stands in for the input at delivery. The preview assumes a start because it cannot reconstruct an earlier event.
+  A date trigger with a visible, empty date gives `not_matched`. No step runs.
 - Send `{"record":{"amount":80,"status":"open"}}` for your own sample. Include `id` if a step reads it.
   Only a sample can include `old`. For an edit, try both images with `{"old":{"amount":120},"record":{"amount":80}}`.
   A missing field stops the check where it is read. Use `null` for an explicitly empty field.
@@ -377,8 +378,12 @@ The source is `current` or `sample` where there is one. A supplied `old` is mark
 With enough sample data the trigger is `matched` or `not_matched`. An assumed start is `assumed`.
 If the trigger cannot be checked, `unknown` comes with the place to look. Only a fully determined path has `complete: true`.
 
-Each step has a `step_id` and `status`. A calculation gives `computed` with `outputs`. A false condition gives `skipped`.
-An early end gives `ended`. At the first operation, even a get, a list, an `each` or a table, `would_call` gives
+Each step has a `step_id` and `status`. A `compute` step gives `computed` with one value per cell in `outputs`.
+For the fee example above, an amount of 80 gives `total` of 35080. A later call that reads `$steps.fee.total` uses that value.
+If a cell fails, `field` names it, for example `/definition/steps/0/compute/total`. No partial result is returned.
+
+A false condition gives `skipped`. An early end gives `ended`.
+At the first operation, even a get, a list, an `each` or a table, `would_call` gives
 `operationId`, `parameters` and `requestBody`. Each entry of `sources` names a `field` in the definition and the references it `reads`.
 This says nothing about whether a real call would be allowed.
 
@@ -390,7 +395,9 @@ The clock stays still. Later steps are `not_evaluated`.
 A step that cannot continue gives `blocked` with a `code` and a JSON Pointer in `field`.
 An empty field you can always see is `null`. A field shown only under a condition can be hidden from you or empty.
 Either way, its absence gives `not_shown` before any calculation or comparison, even a test for null.
-Other codes are `missing_input`, `missing_output`, `when`, `value`, `end`, `operation_gone`, `too_large` and `limit`.
+If the app no longer declares a field or operation the version uses, the preview gives `operation_gone` at the reference.
+Other codes are `missing_input`, `missing_output`, `when`, `value`, `end`, `too_large` and `limit`.
+
 Wrong sources, extra members and invalid samples give 400. A refused preview gives 403.
 An absent version or record and one you cannot see give the same 404.
 
@@ -417,7 +424,25 @@ Read both active version ids again. To go back, review and activate the earlier 
 
 ## A run
 
-A write that matches the trigger of a version in force makes one run of it. The key is the event and the version, so a second delivery makes none.
+A matching write can start one run for each version it matched. The key is the event and the version.
+A date uses the flow, record and due instant instead. The scan and a later edit of the record use the same key.
+
+**Why did no run start?** Follow the saved version’s `skips` control. Send `{"record_id":"…"}` to `POST /flow_versions/{id}/skips`
+with `flow_versions:skips`. In MCP use `skips`. In the SDK use `hm.flowSkips(control, {record_id})`.
+The answer lists the 100 newest visible decisions in reverse time order, for example `{"items":[{"at":"2026-12-02T09:00:00Z","reason":"live_run"}]}`.
+
+- `live_run` means another run held the place for that record. Ending it or turning the limit off cannot start the skipped run.
+- `unread` means the flow could not read the record at delivery. Giving it access later cannot start that run either.
+- `not_matched` means the conditions of a date trigger were not met at the due instant. An edit that leaves the date unchanged cannot start a run for that instant.
+- Only the last seven days are shown. You must be able to read the version, the record and the fields the trigger needs.
+  For `live_run` you must also be able to list and open the blocking run. The checks use the same snapshot.
+  An empty list means there is no evidence to show you. The answer gives no count of hidden rows or identifiers.
+
+The decision and any new run commit together. Contention, a timeout, a lost connection, a database without disk or memory, an unknown commit outcome
+or a repeated unique or exclusion conflict make delivery wait without spending an attempt.
+For other errors starting a run, an event spends an attempt each time and ends up dead in the outbox if the error persists.
+A date scan logs the flow, version and record, continues with the other dates and advances its cursor.
+Manual starts and schedules keep their own rules.
 
 **`POST /flow_runs` starts one by hand**, with `{"flow_id" or "flow_version_id", "record_id"}`: exactly one of the first two (neither or both is a 422 `one_of`).
 `flow_id` means the version in force of that flow, and the run made has both. A `flow_version_id` that is not the version in force of its flow is 422 `not_active`.
@@ -427,7 +452,7 @@ A write that matches the trigger of a version in force makes one run of it. The 
   A field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its value tells nothing.
 
 **When a write triggers a run**, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so the read has no token kind (`$request.token` is empty, so [the direct row](policy-reference.md#the-direct-row) fails) and carries the claim `trigger_key`.
-**A table that admits the flow's reads only on `$request.token eq run` refuses it**, and the trigger then makes no run (one line in the log).
+**A table that admits the flow's reads only on `$request.token eq run` refuses it**, and the trigger then records `unread`.
 
 **A step's `call`** is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy-reference.md#the-direct-row).
 Only the engine gives that token: z0 drops a `token_kind` `run` and the claims `run_id`, `key`, `node` and `trigger_key` from every token a verifier accepts. So `$request.token eq run` always means a run of the engine.
@@ -554,21 +579,22 @@ How it works:
 - **The scan** is the delivery of the row the activation leaves, made again at the next due date the flow's account reads (one page of the dates due within P, at READ COMMITTED), never later than P (`z0.flow.wait_poll`, default 5 minutes).
   - On a field declared `Sort()` that page is the one earliest date. On any other it is the first page of the list, so when more dates than a page fall within P the earliest may not be on it and comes up to P late.
   - A record written after that read with an earlier due is seen by its own row (below), or at most P late.
-  - It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not read is not in the input.
+  - Each decision checks what the flow can list and open. A hidden record makes no run. Hidden fields stay out of the input.
   - The criteria are judged at the due on both paths, never at the instant of the scan.
 - **The state of a scan is one row for each version**, in a table of its own that no write of a watched record reads. So a pass aborts no write that is open across it, and the pass of a version that was retired moves nothing of the version that replaced it.
   - The scan first moves the reach of the version (`flow_scans.scan_reach`, never back) to its instant.
-  - Then it lists the records that came due since the cursor (`flow_scans.scanned_until`), each page at `SERIALIZABLE READ ONLY`. The cursor moves to the scan's instant once every record of the window has its run.
+  - Then it lists the records that came due since the cursor (`flow_scans.scanned_until`), each page at `SERIALIZABLE READ ONLY`. Each page lists only ids with no decision for that instant.
+    One transaction records the page’s `unread` and `not_matched` decisions. Each possible start checks the record again in its own transaction.
+    If a pass has to wait, a warning names the flow and the next pass resumes with the undecided records. The cursor advances when the window is complete.
 - **A write whose date is already reached makes its run from its own row.** Each write of a record a date trigger in force watches leaves an outbox row in its own transaction.
   Its delivery makes the run when the date is at most the reach, however late the write commits (a date edited into the past, a write that waited). A date past the reach and within P is delivered again at the date, and makes a pass then.
 - **The one write a date trigger costs** is the activation of a flow (or an owner's edit of one). A write that began before it and commits after a page that missed it is aborted by PostgreSQL and made again, and then has its row.
   One whose first try outlasted the write budget answers 503 and commits nothing.
 - **A date at or before the activation makes no run**, on either path, whatever is edited later and whatever the cursor held: the dates of a version are those after its activation instant, and the activation instant itself is not covered.
-- **One run for a record and an instant**: the key is `at:<flow>:<record>:<due instant>`. A date edited **before** its run exists moves the run: the
-  new instant makes it and the old one none; the create of the run reads the record again and is refused `due_moved` when the date is no longer the
-  instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run
-  is live has no second run for another date while the flow's `one_run_per_record` is set (a line in the log). A missed window makes one run for each
-  record, and a second scan none.
+- **One run for a record and an instant.** The key is `at:<flow>:<record>:<due instant>`. Changing the date before the run starts moves it to the new instant.
+  Creating the run reads the record again and fails with `due_moved` if the date no longer matches the key. A run that already exists keeps its key and input.
+- With `one_run_per_record`, a live run blocks another date for that record. The decision is `live_run`.
+  A second scan or an edit that leaves the instant unchanged respects every decision, including `unread` and `not_matched`.
 - **An `at` run has no starter either**: its chain is empty, the flow's account alone, never passing [the direct row](policy-reference.md#the-direct-row), and `record_id` is the record. An agent that may write the date field makes the flow act later with no agent in `$actor.via`,
   so a row that stops it on the run's calls has nothing to stop: to keep an agent from triggering an `at` run, write the row on the writes of the field. A
   person may also start an `at` flow by hand on a record (`POST /flow_runs`), as for a write: the criteria are judged on it and the starter is in the chain.

@@ -2072,6 +2072,11 @@ func TestFlowSeedOpens(t *testing.T) {
 		if code != 200 {
 			t.Fatalf("the owner reads a version: %d %s", code, b)
 		}
+		for actor, want := range map[string]int{owner: 200, "eve:person": 404} {
+			if code, b := as(actor, "POST", "/flow_versions/"+vid+"/skips", `{"record_id":"`+fid+`"}`); code != want {
+				t.Errorf("%s asks why no run started: %d %s, want %d", actor, code, b, want)
+			}
+		}
 		_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+fid, "", "X-Test-Actor", owner)
 		if code, b := as(owner, "POST", "/flows/"+fid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", h.Get("ETag")); code != 200 {
 			t.Fatalf("the owner activates: %d %s", code, b)
@@ -4163,5 +4168,67 @@ func TestPreviewSnapshot(t *testing.T) {
 	}
 	if b := previewAnswer(t, w, v, in, 200); !strings.Contains(b, `"value":"after"`) {
 		t.Fatal(b)
+	}
+}
+
+func TestPreviewEmptyDate(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t)
+	id := w.make("/rvs", `{"n":1}`)
+	_, v := w.flow("due", `{"trigger":{"at":{"resource":"rv","field":"t"}},"steps":[{"stepId":"a","compute":{"value":"$input.n"}}]}`)
+	b := previewAnswer(t, w, v, `{"record_id":"`+id+`"}`, 200)
+	if !strings.Contains(b, `"trigger":"not_matched"`) || !strings.Contains(b, `"complete":true`) || !strings.Contains(b, `"status":"not_evaluated"`) {
+		t.Fatal(b)
+	}
+}
+
+func TestPreviewRemovedField(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	id := w.refund(`{"amount":80}`)
+	_, v := w.flow("fee", previewPatch+previewCalc+`]}`)
+	if _, err := testdb.Fixture(t, w.pool).Exec(t.Context(), `UPDATE flow_versions SET definition=jsonb_set(definition,'{steps,0,compute,total}','"$input.removed"') WHERE id=$1`, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"record_id":"` + id + `"}`, `{"record":{}}`} {
+		b := previewAnswer(t, w, v, body, 200)
+		if !strings.Contains(b, `"code":"operation_gone"`) || !strings.Contains(b, `"field":"/definition/steps/0/compute/total"`) || !strings.Contains(b, `"status":"blocked"`) {
+			t.Error(b)
+		}
+	}
+}
+
+func TestPreviewFeeRun(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	id := w.refund(`{"amount":80}`)
+	fid, v := w.flow("fee", previewPatch+previewCalc+`,{"stepId":"charge","operationId":"create_refund","requestBody":{"amount":"$steps.fee.total"},"outputs":{"charged":"$response.body#/amount"}},{"stepId":"hold","delay":"1h"}]}`)
+	body := `{"record_id":"` + id + `"}`
+	b := previewAnswer(t, w, v, body, 200)
+	var trial struct {
+		Steps []struct {
+			Status               string
+			Outputs, RequestBody map[string]any
+		}
+	}
+	if json.Unmarshal([]byte(b), &trial) != nil || len(trial.Steps) != 3 || trial.Steps[0].Status != "computed" || trial.Steps[1].Status != "would_call" || trial.Steps[2].Status != "not_evaluated" ||
+		trial.Steps[0].Outputs["total"] != float64(87) || trial.Steps[1].RequestBody["amount"] != float64(87) || len(w.refunds()) != 1 {
+		t.Fatal(b)
+	}
+	w.activateVersion(v)
+	w.patch(id, `{"note":"first"}`)
+	run := driver.Str(w.waitRuns(fid, 1)[0], "id")
+	w.quiet()
+	steps := w.steps(run)
+	if w.run(run)["status"] != fl.RunRunning || !reflect.DeepEqual(steps["fee"]["outcome"], map[string]any{"ok": trial.Steps[0].Outputs}) ||
+		!reflect.DeepEqual(steps["charge"]["outcome"], map[string]any{"ok": map[string]any{"charged": trial.Steps[1].RequestBody["amount"]}}) {
+		t.Fatal(w.run(run), steps)
+	}
+	w.patch(id, `{"note":"second"}`)
+	w.quiet()
+	code, history := w.call("POST", "/flow_versions/"+v+"/skips", body)
+	items, _ := history["items"].([]any)
+	if code != 200 || len(items) != 1 || items[0].(map[string]any)["reason"] != "live_run" || len(w.runsOf(fid, 0)) != 1 || len(w.refunds()) != 2 {
+		t.Fatal(code, history)
 	}
 }

@@ -4454,12 +4454,13 @@ func crewDDL(t *testing.T) string {
 	return o.String()
 }
 
-// knownDDL is the statement of the migration of this release: the table z0_known alone, out of the ddl.
+// knownDDL adds the current tables and columns to the fixture.
 func knownDDL(t *testing.T) string {
 	t.Helper()
 	ddl := crewDDL(t)
 	from := strings.Index(ddl, `CREATE TABLE "z0_known"`)
-	return ddl[from:from+strings.Index(ddl[from:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";\nALTER TABLE decision_versions ADD COLUMN template jsonb;\nALTER TABLE approval_requests ADD COLUMN reason text;"
+	end := strings.Index(ddl, `CREATE INDEX "z0_flow_triggers_record_idx"`)
+	return ddl[from:end+strings.Index(ddl[end:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";\nALTER TABLE decision_versions ADD COLUMN template jsonb;\nALTER TABLE approval_requests ADD COLUMN reason text;"
 }
 
 // sealedApprovals is the check of the seals of core's approval_requests in the DDL.

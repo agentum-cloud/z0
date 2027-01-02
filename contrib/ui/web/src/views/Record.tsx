@@ -32,6 +32,7 @@ import { useRefLabels } from '../logic/refs'
 import { relatedOf } from '../logic/related'
 import { useTitle } from '../logic/title'
 import type { Doc, FieldDoc, Hypermedia } from '../sdk'
+import { RecordSkips } from './flow-skips'
 
 export const NO_FIELDS: readonly FieldDoc[] = []
 
@@ -162,6 +163,7 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
           <RelatedLinks doc={doc} />
         </Part>
       )}
+      {level === 1 && <RecordSkips key={path} path={path} record={textOf(doc, 'id')} />}
       <Trail path={path} doc={doc} fields={fields} />
       <Stamps title={t('record.system')} entries={system} doc={doc} labels={labels} />
       {phone && <RecordActions target={target} bar />}

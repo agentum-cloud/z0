@@ -8,27 +8,29 @@ import { StackedTable } from '../components/stacked-table'
 import { Button } from '../components/ui/button'
 import { timeText } from '../components/waits'
 import { listText, t } from '../i18n'
-import { useCatalogue, useFieldsOf } from '../logic/catalogue'
+import { useFieldsOf } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { editOfRule, mayEdit, readVersion } from '../logic/rule-read'
 import { capital, member, spaced, textOf, words } from '../logic/fields'
-import { stepsOf } from '../logic/flow-words'
+import { VersionSkips } from './flow-skips'
+import { useFlowTerms } from '../logic/flow-read'
+import { flat, flowWords, stepsOf } from '../logic/flow-words'
 import { useLoad } from '../logic/load'
 import { actionNames, fieldWord, isObject } from '../logic/words'
 import type { Doc, Hypermedia } from '../sdk'
 
 const runList = '/flow_runs'
 const dependencies = ['flows', 'handlers']
-const wire = { rule_version_id: 'rule_version_id', phase: 'phase', operation: 'operation', resource: 'resource', fields: 'fields', reason: 'reason', field: 'field', from: 'from', verdict: 'verdict', version_id: 'version_id', name: 'name', before: 'before', after: 'after' }
+const wire = { sources: 'sources', step: 'step_id', rule_version_id: 'rule_version_id', phase: 'phase', operation: 'operation', resource: 'resource', fields: 'fields', reason: 'reason', field: 'field', from: 'from', verdict: 'verdict', version_id: 'version_id', name: 'name', before: 'before', after: 'after' }
 const items = (of: object, key: string): readonly unknown[] => {
   const rows = member(of, key)
   return Array.isArray(rows) ? rows : []
 }
 const names = (of: object, key: string) => items(of, key).filter((name) => typeof name === 'string').join(', ')
 const read = async (hm: Hypermedia, href: string, signal: AbortSignal) => hm.requirements({ method: 'POST', href }, { signal })
-const linkStyle = 'inline-block min-h-7 py-1 underline underline-offset-4'
+const linkStyle = 'inline-block min-w-6 min-h-7 py-1 underline underline-offset-4'
 
 function verdictOf(value: string) {
   return t(`review.${value === 'allowed' || value === 'denied' ? value : 'unknown'}`)
@@ -76,16 +78,56 @@ function EffectiveRule({ id }: { id: string }) {
 }
 
 const useReport = (href: string) => useLoad(href, read)
-/** The ways to the steps that a line of the report may be of: those that do this, or wait for such a record. It names the phase, the operation and the resource, and no step. */
-function StepLinks({ definition, row }: { definition: unknown; row: object }) {
-  const catalogue = useCatalogue()
-  const [phase, operation, resource] = [textOf(row, wire.phase), textOf(row, wire.operation), textOf(row, wire.resource)]
-  const does = (id: string | undefined) => { const of = catalogue === undefined || catalogue === 'failed' ? undefined : catalogue.operations.get(id ?? ''); return of?.resource === resource && (of.name === operation || operation === 'get') }
-  const some = stepsOf(definition).flatMap((step, i) => ((phase === 'wait' ? step.wait?.resource === resource : phase === 'step' ? step.body === undefined && does(step.operation) : phase === 'each' ? step.body !== undefined && does(step.operation) : phase === 'compensate' && does(step.undo?.operation)) ? [{ id: step.id, number: i + 1 }] : []))
-  return <p className="flex flex-wrap gap-x-4">{some.map(({ id, number }) => <a key={id} className={linkStyle} href={`#flow-step-${id}`}>{t('review.see', { number, name: words(id) })}</a>)}</p>
+/** The note that displays the value at a source pointer, including a
+ * reference nested inside an expression. The operation is the step title. */
+function sourceNote(field: string): string | undefined {
+  const path = field.replace(/^\/definition(?:\/steps\/\d+)+\//, '')
+  const undo = path.startsWith('compensate/')
+  const [kind, key, input] = path.replace(/^(compensate|each)\//, '').split('/')
+  const prefix = undo ? 'undo-' : ''
+  switch (kind) {
+    case 'requestBody': return `${prefix}body-${key === 'inputs' && input !== undefined ? `inputs-${input}` : String(key)}`
+    case 'parameters': return path.startsWith('each/') ? key === 'sort' ? 'sort' : `only-${String(key)}` : `${prefix}with-${String(key)}`
+    case 'compute': return `cell-${String(key)}`
+    case 'wait': return key === 'record' ? 'which' : key === 'until' ? 'until' : 'at-most'
+    case 'when': case 'end': return kind
+    default: return undo ? 'undo' : undefined
+  }
+}
+
+function Sources({ definition, row, labels }: { definition: unknown; row: object; labels: ReadonlyMap<string, string> }) {
+  const steps = flat(stepsOf(definition))
+  return <p className="flex flex-wrap gap-x-4">{items(row, wire.sources).filter(isObject).map((source) => {
+    const id = textOf(source, wire.step)
+    const field = textOf(source, wire.field)
+    if (id === '' && field.startsWith('/definition/trigger')) return <a className={linkStyle} key={field} href="#flow-trigger" title={field}>{t('skips.trigger')}</a>
+    if (!steps.some((step) => step.id === id)) return null
+    const number = [...field.matchAll(/\/steps\/(\d+)/g)].map((match) => Number(match[1]) + 1).join('.')
+    const note = sourceNote(field)
+    const target = `${id}-${String(note)}`
+    const label = labels.get(target)
+    return (
+      <span key={field}>
+        <a className={linkStyle} href={`#flow-step-${id}`} title={field}>{t('review.see', { number, name: words(id) })}</a>
+        {label !== undefined && <> · <a className={linkStyle} href={`#flow-field-${target}`} title={field}>{label}</a></>}
+      </span>
+    )
+  })}</p>
 }
 
 function Requirements({ report, definition }: { definition: unknown; report: ReturnType<typeof useReport> }) {
+  const terms = useFlowTerms(useMemo(() => [definition], [definition]))
+  const labels = useMemo(() => {
+    const result = new Map<string, string>()
+    if (terms === undefined) return result
+    const steps = flowWords(definition, terms).steps.flatMap((step) => [step, ...step.steps])
+    for (const { notes } of steps) {
+      for (const note of notes.flatMap((one) => one.drawn.kind === 'list' ? [one, ...one.drawn.of] : [one])) {
+        result.set(note.name.replaceAll(' ', '-'), note.said)
+      }
+    }
+    return result
+  }, [definition, terms])
   if (report.state === 'loading') return <output>{t('record.loading')}</output>
   if (report.state === 'failed') return <p>{t('review.unknown')}</p>
   const next = textOf(report.data, 'next')
@@ -103,7 +145,7 @@ function Requirements({ report, definition }: { definition: unknown; report: Ret
               <strong>{verdictOf(verdict)}</strong>
               <p>{[phaseOf(textOf(row, wire.phase)), actionNames([textOf(row, wire.operation)])[0] ?? '', spaced(textOf(row, wire.resource)), spaced(names(row, wire.fields))].filter(Boolean).join(' · ')}</p>
               <p>{reasonText(row)}</p>
-              <StepLinks definition={definition} row={row} />
+              <Sources definition={definition} row={row} labels={labels} />
             </li>
           )
         })}
@@ -149,6 +191,7 @@ export function FlowReview({ version, active, again, activate }: ReviewProps) {
       <p>{t('review.check')}</p>
       {clock && <p>{t('review.clock')}</p>}
       {active !== undefined && <Link className={linkStyle} to={`/flow_versions/${active.id}`}>{t('review.flow', { title: active.title })}</Link>}
+      <VersionSkips key={textOf(version, 'id')} version={version} />
       <p>{t('review.recover')}</p>
       {lists.has(runList) && <Link className={linkStyle} to="/flow_runs">{t('review.runs')}</Link>}
       {control?.method === 'POST' ? <Checked definition={definition} href={control.href} activate={activate} again={again} /> : <><Button type="button" variant="outline" className="self-start" onClick={again}>{t('review.refresh')}</Button><p>{t('review.unknown')}</p>{activate()}</>}

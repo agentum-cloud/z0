@@ -111,16 +111,13 @@ func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd
 // Law: FlowEach.snapshot_whole_or_incident
 func (r *Runner) listed(run map[string]any, operation string, params map[string]any, env condition.Env, node string) (recs []map[string]any, most, code int, ok bool) {
 	_, res, _ := r.Engine.Ops.Find(operation)
-	bound, ok := r.Engine.Ops.Values(operation, params, env)
-	q := url.Values{}
-	for k, v := range bound {
-		if v == nil {
-			ok = false
-		}
-		q.Set(k, fmt.Sprint(v))
-	}
-	if !ok {
+	bound, field := r.Engine.Ops.Bind(fl.Step{Operation: operation, Parameters: params}, env)
+	if field != "" {
 		return nil, 0, 0, false
+	}
+	q := url.Values{}
+	for k, v := range bound.Parameters {
+		q.Set(k, fmt.Sprint(v))
 	}
 	as, end := r.Engine.Host.Snapshot(r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyKindForward, node, "")) // a list: no write, so no row to fence
 	defer end()

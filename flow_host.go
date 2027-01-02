@@ -23,6 +23,7 @@ import (
 // newFlowEngine is the driver of the runs of an app whose test seams are t; its catalogue is set at assembly.
 func newFlowEngine(t *tuning) *driver.Engine {
 	return &driver.Engine{Tune: &t.of().Tuning, Host: driver.Host{
+		Deliver: deliverTrigger, DatePage: datePage,
 		AsFlow: func(ctx context.Context, flowID, via, triggerKey string) context.Context {
 			return WithAuthority(ctx, As(Principal{Actor: flowID, Via: via, Kind: KindService, Claims: map[string]any{"trigger_key": triggerKey}}))
 		},

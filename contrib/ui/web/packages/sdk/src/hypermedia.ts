@@ -159,6 +159,8 @@ export interface Hypermedia {
   batch: (control: Control<WriteMethod>, operations: readonly BatchOperation[], options: BatchOptions) => Promise<Result<readonly BatchResult[]>>
   /** Try a rule, or a table of values, with the control `evaluate` of its decision: nothing is written. Older clients may not expose this method. */
   evaluate?: Evaluate
+  /** Read the visible skipped starts for a record, newest first. */
+  flowSkips: (control: Control<WriteMethod>, input: { readonly record_id: string }, options?: CallOptions) => Promise<Result<{ readonly items: readonly { readonly at: string; readonly reason: 'live_run' | 'unread' | 'not_matched' }[] }>>
   /** Read a saved flow version's requirements. The report is JSON, with no record envelope or write key. */
   requirements: (control: Control<WriteMethod>, options?: CallOptions) => Promise<Result<{ readonly requirements: readonly unknown[]; readonly next?: string }>>
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
@@ -396,6 +398,12 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
         isText(v.trigger) && ['matched', 'not_matched', 'assumed', 'unknown'].includes(v.trigger) &&
         (v.source === undefined || v.source === 'sample' || v.source === 'current') && (v.old === undefined || v.old === 'sample') &&
         (v.field === undefined || isText(v.field)) && (v.code === undefined || isText(v.code)) && Array.isArray(v.steps) && v.steps.every(step)))
+    },
+    flowSkips: async (control, input, call = {}) => {
+      if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/skips$/.test(control.href)) throw new UnsupportedMethodError(control.method)
+      const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
+      const { response, text } = await send('POST', resolveHref(transport.baseUrl, control.href), headers, JSON.stringify({ record_id: input.record_id }), call)
+      return seen(settle(response, text, (value): value is { items: { at: string; reason: 'live_run' | 'unread' | 'not_matched' }[] } => isRecord(value) && Array.isArray(value.items) && value.items.every((item: unknown) => isRecord(item) && typeof item.at === 'string' && (item.reason === 'live_run' || item.reason === 'unread' || item.reason === 'not_matched'))))
     },
     requirements: async (control, call = {}) => {
       if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/requirements$/.test(control.href)) throw new UnsupportedMethodError(control.method)

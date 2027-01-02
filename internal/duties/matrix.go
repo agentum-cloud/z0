@@ -32,6 +32,7 @@ func Tables(audit, outbox bool) []Table {
 	ts = append(ts,
 		Table{"z0_owner", "", "INSERT, UPDATE (ids)", ""}, Table{"z0_known", "", "INSERT", ""},
 		Table{"z0_installation", "", "", ""}, Table{"z0_platform_flows", "", "INSERT", ""},
+		Table{"z0_flow_triggers", "INSERT, UPDATE (decided_at, version_id, record_id, run_id)", "UPDATE (decided_at, version_id, record_id, run_id)", ""},
 		Table{"flow_runs", write, "UPDATE (input)", ""}, Table{"flow_scans", write, "UPDATE", ""},
 		Table{"flow_steps", write, "UPDATE (outcome)", ""}, Table{"flow_waits", write, "", ""},
 		Table{"approval_requests", write, write, ""}, Table{"approvals", write, write, ""},

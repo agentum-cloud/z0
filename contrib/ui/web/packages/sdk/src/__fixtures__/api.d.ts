@@ -952,6 +952,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/flow_versions/{id}/skips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See why a run did not start */
+        post: operations["skips_flow_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flow_waits": {
         parameters: {
             query?: never;
@@ -6159,6 +6178,17 @@ export interface operations {
                         /** @constant */
                         resource: "flow_versions";
                     } | {
+                        body: {
+                            /** Format: uuid */
+                            record_id: string;
+                        };
+                        /** Format: uuid */
+                        id: string;
+                        /** @constant */
+                        op: "skips";
+                        /** @constant */
+                        resource: "flow_versions";
+                    } | {
                         /**
                          * Format: uuid
                          * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
@@ -6771,7 +6801,7 @@ export interface operations {
                         dry_run?: boolean;
                         results: {
                             /** @enum {string} */
-                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "pay" | "preview" | "requirements" | "restore" | "resume" | "retry" | "return" | "settle" | "ship" | "terminate" | "update";
+                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "pay" | "preview" | "requirements" | "restore" | "resume" | "retry" | "return" | "settle" | "ship" | "skips" | "terminate" | "update";
                             record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["outbox_message"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | {
                                 /** Format: date-time */
                                 next?: string;
@@ -6823,6 +6853,13 @@ export interface operations {
                                 /** @enum {string} */
                                 trigger: "matched" | "not_matched" | "assumed" | "unknown";
                                 version_id: string;
+                            } | {
+                                items: {
+                                    /** Format: date-time */
+                                    at: string;
+                                    /** @enum {string} */
+                                    reason: "live_run" | "unread" | "not_matched";
+                                }[];
                             } | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["flow_task"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
@@ -13649,6 +13686,108 @@ export interface operations {
                             }[];
                             /** @enum {string} */
                             verdict: "allowed" | "denied" | "unknown";
+                        }[];
+                    };
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the answer cannot be computed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    skips_flow_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    record_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description skips */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** Format: date-time */
+                            at: string;
+                            /** @enum {string} */
+                            reason: "live_run" | "unread" | "not_matched";
                         }[];
                     };
                 };

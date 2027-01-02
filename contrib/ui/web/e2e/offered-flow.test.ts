@@ -173,16 +173,47 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
     for (const some of inParts(checks, 80)) expect(await faultsOf(withSteps(computed, some.map((when, i) => ({ stepId: 'test_' + String(i), when, delay: '1h' }))))).toEqual([])
   })
 
+  it.each(['call', 'calculation'])('saves reads from a conditional %s with a note for each read', async source => {
+    if (!app) return
+    const when = { field: '$input.amount', gt: 5 }
+    const first = source === 'call'
+      ? { operationId: 'get_invoice', parameters: { id: '$input.id' }, outputs: { amount: '$response.body#/amount', id: '$response.body#/id' } }
+      : { compute: { amount: '$input.amount', id: '$input.id' } }
+    const amount = '$steps.a.amount'
+    const plus = { '+': [{ ref: amount }, 1] }
+    const definition = { trigger: { type: 'invoice.create' }, steps: [
+      { stepId: 'a', when, ...first },
+      ...[amount, { ref: amount }, plus].map((value, i) => ({ stepId: 'send_' + String(i), operationId: 'patch_invoice', parameters: { id: '$input.id' }, requestBody: { amount: value } })),
+      { stepId: 'copy', compute: { direct: amount, copied: { ref: amount }, total: plus } },
+      { stepId: 'read', operationId: 'get_invoice', parameters: { id: '$steps.a.id' } },
+    ] }
+    const faults = faultsIn(definition, readingOf(app, definition).draft, app, app.pages)
+    expect(faults.filter(one => one.is !== 'note')).toEqual([])
+    expect(faults).toHaveLength(7)
+    expect(await faultsOf(definition)).toEqual([])
+  })
+
+  it('saves the row of an expected refusal and flags only the read of a later step', async () => {
+    if (!app) return
+    const first = { stepId: 'a', operationId: 'create_product', requestBody: { name: 'box' }, expect: ['unique_conflict'] }
+    const next = { stepId: 'b', operationId: 'create_product', requestBody: { name: '$steps.a.row' } }
+    const definition = { steps: [first, next] }
+    expect(faultsIn(definition, readingOf(app, definition).draft, app, app.pages)).toEqual([])
+    expect(await faultsOf(definition)).toEqual([])
+    const reversed = { steps: [next, first] }
+    expect(faultsIn(reversed, readingOf(app, reversed).draft, app, app.pages)).toMatchObject([{ at: '/steps/0/requestBody/name', is: 'wrong' }])
+  })
+
   it('saves every offered function, both reference forms of computed numbers, empty values and text for choices', async () => {
     if (!app) return
     const trigger = { type: 'estate.create' }
     const place = readsAt(readingOf(app, { trigger, steps: [] }), { to: 'criteria' }).place
-    const compute = { ...Object.fromEntries(formulas(place).map(({ value }, i) => ['f' + String(i), value])), whole: 5, rounded: { round: [1.5, 0] }, copied: '$input.rooms', empty: null, word: 'flat' }
+    const compute = { ...Object.fromEntries(formulas(place).map(({ value }, i) => ['f' + String(i), value])), whole: 5, rounded: { round: [1.5, 0] }, copied: '$input.rooms', empty: null, word: 'flat', stage: '$input.stage' }
     const base = { trigger, steps: [{ stepId: 'a', compute }] }
     const names = namesBefore(app, base, readingOf(app, base).draft, 1, undefined)
     const fields = bodyOf(app.pages.get('estate')?.operations.get('patch_estate') ?? expect.fail())
     const steps: object[] = []
-    for (const [key, cells] of [['rooms', ['whole', 'rounded', 'empty']], ['price', ['copied']], ['kind', ['word']]] as const) {
+    for (const [key, cells] of [['rooms', ['whole', 'rounded', 'empty']], ['price', ['copied']], ['kind', ['word', 'stage']]] as const) {
       const field = fields.find(one => one.name === key) ?? expect.fail(key)
       for (const cell of cells) {
         const ref = '$steps.a.' + cell
@@ -193,7 +224,7 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
     const full = withSteps(base, steps)
     const faults = faultsIn(full, readingOf(app, full).draft, app, app.pages)
     expect(faults.filter(one => one.is !== 'note')).toEqual([])
-    expect(faults.filter(one => one.at.endsWith('/kind'))).toHaveLength(2)
+    expect(faults.filter(one => one.at.endsWith('/kind'))).toHaveLength(4)
     expect(await faultsOf(full)).toEqual([])
   })
 
@@ -204,7 +235,7 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
     const keeps = { outputs: { called: '$response.body#/name' } }
     for (const [definition, at] of [
       ...['$input.extras', '$input.plan', '$input.door_code', '$x'].map(x => [{ trigger: { type: 'estate.create' }, steps: [{ stepId: 'a', compute: { x } }] }, '/steps/0/compute/x'] as const),
-      ...[{ concat: ['a', 'b'] }, { future: [1, 2] }].map(price => [{ trigger: { type: 'estate.create' }, steps: [{ stepId: 'a', operationId: 'patch_estate', parameters: { id: '$input.id' }, requestBody: { price } }] }, '/steps/0/requestBody/price'] as const),
+      ...[null, { concat: ['a', 'b'] }, { future: [1, 2] }].map(price => [{ trigger: { type: 'estate.create' }, steps: [{ stepId: 'a', operationId: 'patch_estate', parameters: { id: '$input.id' }, requestBody: { price } }] }, '/steps/0/requestBody/price'] as const),
       [{ steps: [product('a', { '+': [1, 2] })] }, '/steps/0/requestBody/name'],
       [{ steps: [{ stepId: 'a', compute: { x: 1, y: { ref: '$steps.a.x' } } }] }, '/steps/0/compute/y/ref'],
       [{ steps: [{ stepId: 'a', compute: { x: '$steps.b.x' } }, { stepId: 'b', compute: { x: 1 } }] }, '/steps/0/compute/x'],

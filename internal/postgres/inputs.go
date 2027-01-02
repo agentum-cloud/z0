@@ -58,6 +58,11 @@ func namingInput(it inputTable, t *table, ids []string) (string, []any) {
 // tx.q and not on the writer: the announcement of the erase waits for the DELETE. On one login the ids of the masked approval requests are
 // left in the setting z0.masked (local to the transaction), for a trail that keeps the input and the reasons in its own rows (contrib/audit).
 func (tx *pgTx) maskInputs(t *table, ids []string) error {
+	if tx.s.triggers {
+		if _, err := tx.q.Exec(tx.ctx, tx.platformSQL(clearTrigger+`record_id = ANY($1)`), ids); err != nil {
+			return err
+		}
+	}
 	for _, it := range inputTables {
 		at, ok := tx.s.tables[it.resource]
 		if !ok {

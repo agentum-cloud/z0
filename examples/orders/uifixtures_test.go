@@ -224,7 +224,7 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 		t.Fatalf("/openapi.json: %d", code)
 	}
 	// Keep short arrays of names on one line so the SDK fixture fits in the tree.
-	names := regexp.MustCompile(`\[\n +"[A-Za-z_0-9]+"(,\n +"[A-Za-z_0-9]+"){0,3}\n +\]`)
+	names := regexp.MustCompile(`\[\n +"[A-Za-z_0-9]+"(,\n +"[A-Za-z_0-9]+"){0,7}\n +\]`)
 	doc = names.ReplaceAllFunc(indent(t, doc), func(list []byte) []byte {
 		return []byte("[" + strings.Join(strings.Fields(string(list[1:len(list)-1])), " ") + "]")
 	})

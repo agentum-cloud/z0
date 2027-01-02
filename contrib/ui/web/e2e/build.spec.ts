@@ -154,10 +154,16 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
 
   // the report says what is refused, leads to each step, and to the page on which the rule is changed
   await expect(main(page)).toContainText('Denied by the current rule')
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    await looksRight(page, true)
+  }
   for (const [name, id] of [[/Go to step 1/, 'wait_for_the_invoice'], [/Go to step 2/, 'cancel_invoice']] as const) {
     await main(page).getByRole('link', { name }).first().press('Enter')
     await expect(main(page).locator(`#flow-step-${id}`)).toBeFocused()
   }
+  await main(page).locator('a[href="#flow-field-cancel_invoice-with-id"]').first().press('Enter')
+  await expect(main(page).locator('#flow-field-cancel_invoice-with-id')).toBeFocused()
   await main(page).getByRole('link', { name: 'Edit the rule · Invoices' }).press('Enter')
   await expect(lines(page)).toBeVisible()
 
@@ -221,6 +227,54 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   const run = await ended(page, large, 'completed')
   await go(page, 'lan', `/flow_runs/${String(run['id'])}`)
   await expect(main(page)).toContainText('Never above 1,000')
+  await expect(main(page)).toContainText('The flow expected this.')
+  await expect(main(page)).not.toContainText('It did not come by')
+  await expect(main(page)).toContainText('which the flow expects.')
+  await expect(main(page).locator('[data-mark="bad"]')).toHaveCount(0)
+
+  await go(page, 'lan', `/invoices/${large}`)
+  await main(page).getByText('Why didn’t a run start?', { exact: true }).press('Enter')
+  await main(page).getByRole('combobox', { name: 'Choose a flow' }).selectOption({ label: 'Late invoices' })
+  await expect(main(page).getByRole('combobox', { name: 'Flow version' })).toContainText('Version 2 · In force')
+  const empty = 'No skipped starts to show for the last seven days.'
+  await expect(main(page)).toContainText(empty)
+  await main(page).getByRole('link', { name: 'Open this version' }).press('Enter')
+  await main(page).getByRole('combobox', { name: /Choose invoice/i }).press('Enter')
+  await page.getByRole('option').first().click()
+  await expect(main(page)).toContainText(empty)
+})
+
+test('two changes to one invoice explain both skipped starts on the record and version', async ({ page }) => {
+  const flow = await newFlow(page, 'changes', 'Invoice changes')
+  const id = flow.replace(/^.*\//, '')
+  await begin(page, 'invoice', [OWNERS, { key: 'small', when: { all: [{ field: '$actor.id', eq: id }, { field: '$request.action', in: ['get', 'list'] }, { field: 'amount', lt: 100 }] }, then: { effect: 'allow' } }])
+  const definition = { trigger: { type: 'invoice.patch' }, steps: [{ stepId: 'pause', delay: '1h' }] }
+  const saved = await call(page, 'POST', '/flow_versions', { flow_id: id, definition })
+  expect(saved.status, JSON.stringify(saved.body)).toBe(201)
+  const version = String(saved.body['id'])
+  const flowRevision = Number((await call(page, 'GET', flow)).body['version'])
+  expect((await call(page, 'POST', `${flow}/activate`, { active_version_id: version }, flowRevision)).status).toBe(200)
+  const made = await call(page, 'POST', '/invoices', { customer: 'Bookbinders', amount: '10.00', issued: '2026-11-01' })
+  expect(made.status).toBe(201)
+  const record = String(made.body['id'])
+  const path = `/invoices/${record}`
+  expect((await call(page, 'POST', '/flow_runs', { flow_version_id: version, record_id: record })).status).toBe(201)
+  for (const [revision, price, reason] of [[1, '20.00', 'live_run'], [2, '120.00', 'unread']] as const) {
+    expect((await call(page, 'PATCH', path, { amount: price }, revision)).status).toBe(200)
+    await expect.poll(async () => (await call(page, 'POST', `/flow_versions/${version}/skips`, { record_id: record })).body['items'], { timeout: 60_000 }).toContainEqual(expect.objectContaining({ reason }))
+  }
+  const both = async () => {
+    await expect(main(page)).toContainText('Another run of this flow was still active for this record.')
+    await expect(main(page)).toContainText('The flow could not read this record.')
+  }
+  await go(page, 'lan', path)
+  await main(page).getByText('Why didn’t a run start?', { exact: true }).press('Enter')
+  await main(page).getByRole('combobox', { name: 'Choose a flow' }).selectOption({ label: 'Invoice changes' })
+  await both()
+  await main(page).getByRole('link', { name: 'Open this version' }).press('Enter')
+  await main(page).getByRole('combobox', { name: /Choose invoice/i }).press('Enter')
+  await page.getByRole('option', { name: /Bookbinders/ }).click()
+  await both()
 })
 
 test('an “if” of four ways is built, opened again as it was, and the driver takes each of them, or stops where it cannot be told', async ({ page }) => {
@@ -496,6 +550,12 @@ test('work out a fee by keyboard and find the failed cell on the run', async ({ 
   await hit(apply)
   await looksRight(page, true)
   await saveFlow(page)
+  const hitPreview = (label: string) => hit(main(page).getByRole('button', { name: label, exact: true }))
+  await hitPreview('Try this flow')
+  await hitPreview('Preview')
+  await expect(main(page).locator('[id^="preview-"] [data-note]').filter({ hasText: 'total' })).toContainText('2.36')
+  await expect(main(page).getByText('Could not work out “result”.', { exact: true })).toBeVisible()
+  await hitPreview('Close preview')
   await force(page)
   const run = await call(page, 'POST', '/flow_runs', { flow_id: flow.split('/').at(-1) })
   expect(run.status).toBe(201)

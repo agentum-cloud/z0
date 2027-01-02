@@ -330,6 +330,27 @@ func Value(x any, decimal bool, env condition.Env) (value any, ok bool) {
 	return x, true
 }
 
+// Bind resolves a call or list at the step's instant. On failure it returns
+// the relative pointer to the argument that stopped the call.
+// Law: FlowSteps.uncomputable_value_is_incident
+func (o Ops) Bind(s Step, env condition.Env) (Step, string) {
+	var ok bool
+	if s.Parameters, ok = o.Values(s.Operation, s.Parameters, env); !ok {
+		return Step{}, "/parameters"
+	}
+	if o.ListOp(s.Operation) {
+		for _, k := range keys(s.Parameters) {
+			if s.Parameters[k] == nil {
+				return Step{}, "/parameters/" + model.PointerToken(k)
+			}
+		}
+	}
+	if s.Body, ok = o.Values(s.Operation, s.Body, env); !ok || !s.ArgumentsFit() {
+		return Step{}, "/requestBody"
+	}
+	return s, ""
+}
+
 // Values are the values vals of a call of operation (its parameters, its requestBody, an each's filters) bound in env by Value, each as the
 // field it goes to takes it; the inputs and the new of an evaluate are each an object of values, the operation's shape, never a term. ok is false when one of
 // them cannot be computed.

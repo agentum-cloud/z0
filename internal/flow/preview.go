@@ -53,6 +53,7 @@ func (o Ops) Preview() model.ReadOp {
 
 type previewInput struct {
 	record, old model.Record
+	resource    model.Resource
 	source      string
 	gone        bool
 	skipped     map[string]bool
@@ -123,6 +124,7 @@ func (o Ops) previewInput(def any, body model.Record, ask model.Asks) (previewIn
 		in.gone = true
 		return in, nil
 	}
+	in.resource = r
 	_, id := body["record_id"]
 	_, sample := body["record"]
 	_, old := body["old"]
@@ -174,6 +176,10 @@ func (in previewInput) missing(name string, rd Reading) string {
 		return ""
 	}
 	if _, has := rec[f]; !has {
+		// Only the declaration can distinguish a removed field from a hidden one.
+		if _, declared := in.resource.Field(f); in.resource.Name != "" && !declared && f != "id" && !model.IsSystem(f) {
+			return IncidentOperationGone
+		}
 		if in.source == "current" && slot != "$old" {
 			return model.CodeNotShown
 		}
@@ -207,13 +213,13 @@ func (o Ops) previewTrigger(def any, in previewInput, at time.Time, out model.Re
 		if in.source == "current" {
 			name = strings.Replace(name, "$old.", "$input.", 1)
 		}
-		if why := in.missing(name, Reading{}); why != "" && out["code"] == nil && (judge || why == model.CodeNotShown || date) {
+		if why := in.missing(name, Reading{}); why != "" && out["code"] == nil && (judge || why != "missing_input" || date) {
 			out["code"], out["field"] = why, site.Pointer
 		}
 	}
 	if date {
 		check(condition.ReadSite{Name: t.At.Field, Pointer: base + "/trigger/at/field"})
-		if judge && out["code"] == nil {
+		if out["code"] == nil {
 			if _, due := t.At.Due(in.record); !due {
 				return "not_matched"
 			}
@@ -408,21 +414,9 @@ func (o Ops) previewCall(row model.Record, p string, s Step, env condition.Env) 
 		blockPreview(row, IncidentOperationGone, p+"/operationId")
 		return
 	}
-	var ok bool
-	if s.Parameters, ok = o.Values(s.Operation, s.Parameters, env); !ok {
-		blockPreview(row, IncidentValue, p+"/parameters")
-		return
-	}
-	if o.ListOp(s.Operation) {
-		for _, k := range keys(s.Parameters) {
-			if s.Parameters[k] == nil {
-				blockPreview(row, IncidentValue, p+"/parameters/"+model.PointerToken(k))
-				return
-			}
-		}
-	}
-	if s.Body, ok = o.Values(s.Operation, s.Body, env); !ok || !s.ArgumentsFit() {
-		blockPreview(row, IncidentValue, p+"/requestBody")
+	s, field := o.Bind(s, env)
+	if field != "" {
+		blockPreview(row, IncidentValue, p+field)
 		return
 	}
 	if b, err := json.Marshal([]any{s.Parameters, s.Body}); err != nil || len(b) > model.MaxJSONBytes {
