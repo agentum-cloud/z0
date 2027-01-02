@@ -112,11 +112,15 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
     await expect(small).toContainText(/either its amount is 500 or less or the one who asks is an owner of the app/)
     // (on the row it is behind a press, which says all of it)
-    await said(page, 'Small ones').getByRole('button', { name: /^Advanced: either its amount/ }).press('Enter')
+    const card = said(page, 'Small ones').getByRole('button', { name: /^Advanced: either its amount/ })
+    await card.focus()
+    await expect(card).toBeInViewport() // (WebKit scrolls to what has the focus a moment later, and the box opens beside its card wherever that is)
+    await card.press('Enter')
     await expect(page.getByRole('dialog', { name: 'Advanced' })).toContainText('either its amount is 500 or less or the one who asks is an owner of the app')
     await looksRight(page)
     await look(page, 'advanced')
     await page.keyboard.press('Escape')
+    await expect(card).toBeFocused() // (the focus comes back a moment after the box is gone, and would take the next key)
 
     // the same for Dave: a copy, with somebody else in its condition
     await main(page).getByRole('button', { name: 'Copy this line' }).press('Enter')
