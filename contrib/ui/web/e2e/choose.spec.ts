@@ -5,7 +5,7 @@
 // stand on each other, so this is one way through one shop, in the window that the Go test names.
 import type { Page } from '@playwright/test'
 import { addMember, choice, chooseFor, go, heading, looksRight, main, openTo, putInForce, readIt, tick } from './choose'
-import { call, expect, field, send, test } from './page'
+import { call, expect, field, send, tellsOfTyping, test, typeAndKeep } from './page'
 
 const [width = 1440, height = 900] = (process.env['Z0_E2E_WINDOW'] ?? '').split('x').map(Number)
 test.use({ viewport: { width, height } })
@@ -477,6 +477,7 @@ test.describe('Invoices due', () => {
   if (url !== undefined) test.use({ baseURL: url })
 
   test('one owner sets up the daily check by hand, goes back after a refusal and retries a lost answer', async ({ page, watch }) => {
+    await tellsOfTyping(page)
     test.setTimeout(180_000)
     watch.forgive(/412|connection|network|lost|failed to load/i)
     await chooseFor(page, 'invoice', 'invoices')
@@ -523,7 +524,7 @@ test.describe('Invoices due', () => {
     const rows = table.rows.map((row) => row.key === 'a-person-decides'
       ? { ...row, when: { all: [row.when, { field: '$actor.id', ne: last(flow) }] } }
       : row)
-    await field(page, 'Table').fill(JSON.stringify({ ...table, rows: [...rows, {
+    await typeAndKeep(field(page, 'Table'), JSON.stringify({ ...table, rows: [...rows, {
       key: 'daily', when: { all: [{ field: '$actor.id', eq: last(flow) }, { field: '$request.action', in: ['list', 'get', 'overdue'] }] }, then: { effect: 'allow' },
     }] }))
     await send(page, 'Create')

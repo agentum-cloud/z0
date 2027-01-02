@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test'
 import { ask, askAndApprove, button, call, change, newVersion, open, phoneOf, settled, title, toast, vote, yes } from './erp'
 import { FLOW_SCREENS, giveAddress, largerCompanies, loseTheAnswer, runOn, stoppedOrder, stoppedQuote } from './flows'
 import { lookAtAll } from './looks'
-import { call as sessionCall, choose, expect, onPhone, pressEveryControl, test } from './page'
+import { call as sessionCall, choose, expect, onPhone, pressEveryControl, tellsOfTyping, test, typeAndKeep } from './page'
 
 const id = (path: string) => path.replace(/^.*\//, '')
 const main = (page: Page) => page.getByRole('main')
@@ -310,6 +310,7 @@ test('numeric draft checks agree on null operands, negation and the nine pairs i
 })
 
 test('numeric draft can be saved and read back from both version forms', async ({ page }) => {
+  await tellsOfTyping(page)
   for (const flow of [false, true]) {
     const base = flow ? '/flow_versions' : '/decision_versions'
     const name = 'sample-' + String(Date.now())
@@ -340,10 +341,8 @@ test('numeric draft can be saved and read back from both version forms', async (
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByRole('combobox', { name: flow ? 'Flow' : 'Decision' })).toHaveText(name)
     const typed = main(page).locator('textarea').first()
-    await typed.fill(JSON.stringify(doc))
+    await typeAndKeep(typed, JSON.stringify(doc))
     if (flow) {
-      // (first whether the form still has what was typed: on a slow machine the checks may take their time, and the text may not)
-      await expect(typed).toHaveValue(JSON.stringify(doc))
       await page.getByText('Check draft expressions', { exact: true }).click()
       await page.getByText('/steps/0/when', { exact: true }).click()
       await page.getByLabel('$input.discount_pct', { exact: true }).fill('5')

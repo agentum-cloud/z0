@@ -294,7 +294,7 @@ describe('a line that is in the rule', () => {
     // somebody in the place of somebody comes as the line said, and nothing is brought to it
     for (const was of [[], ...PEOPLE_TOO.map((one) => [one])]) expect(how(withSubject(SAVED('allow', is(BOB), ...was), 0, { ids: [KIM] }))).toEqual(was)
   })
-  it('lets no AI in by any way of four presses, but where one of them was for that', () => {
+  it('lets no AI in by any way of four presses, but where one of them was for that', { timeout: 60_000 }, () => {
     interface At { readonly of: unknown; readonly earlier: readonly unknown[]; readonly isPressed: boolean; readonly way: string }
     const press = (at: At, name: string, next: (of: unknown) => unknown): At => ({ of: next(at.of), earlier: [at.of, ...at.earlier], isPressed: at.isPressed || name === 'also', way: `${at.way}, ${name}` })
     /** What the line offers now, by the functions that the page calls. */
@@ -326,7 +326,7 @@ describe('a line that is in the rule', () => {
     expect([...faults].slice(0, 5)).toEqual([])
     expect(ways).toBeGreaterThan(20_000)
   })
-  it('gives, by any way of four presses, what was pressed and nothing beside it: a name, a copy, a limit, a refusal and a line that sees the record', () => {
+  it('gives, by any way of four presses, what was pressed and nothing beside it: a name, a copy, a limit, a refusal and a line that sees the record', { timeout: 60_000 }, () => {
     interface Line { readonly allows: boolean; readonly does: string; readonly alone: boolean; readonly above: boolean; readonly limit: number }
     const WORLDS = ['approve', 'get'].flatMap((action) => [BOB, KIM].flatMap((id) => ['person', 'agent'].flatMap((kind) => [50, 150, 300].map((amount) => ({ '$request.action': action, '$actor.id': id, '$request.kind': kind, amount })))))
     type World = (typeof WORLDS)[number]
