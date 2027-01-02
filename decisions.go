@@ -284,7 +284,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			hooked[i].Review = j.Replacement(walk, needs, c.anon)
 		}
 		if r.Name == model.ResFlowVersion {
-			hooked[i].SourceWarnings = j.SourceWarnings(ops.Sources)
+			hooked[i].SourceWarnings = j.SourceWarnings(fl.HandlerName, ops.Sources)
 			hooked[i].Reads = []model.ReadOp{j.Requirements(walk, func(def any, now time.Time) (time.Time, bool) {
 				s, ok := fl.ScheduleOf(def)
 				if !ok {

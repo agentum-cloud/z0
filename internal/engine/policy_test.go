@@ -675,3 +675,29 @@ func TestDeleteDoesNotCheckTargets(t *testing.T) {
 		t.Fatalf("delete of a comment naming an invisible doc: %v", err)
 	}
 }
+
+func TestConditionalWarningsWithoutStoredWarnings(t *testing.T) {
+	t.Parallel()
+	r := model.Resource{Name: "version", Plural: "versions", Fields: []model.Field{
+		{Name: "flow_id", Type: model.String}, {Name: "definition", Type: model.JSON}, {Name: "warnings", Type: model.JSON, Optional: true},
+	}}
+	r.Judge = func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
+		v := model.Allow()
+		v.Mask = map[string]model.Cond{"warnings": model.CondEq("created_by", req.Actor), "created_by": model.CondEq("created_by", "other")}
+		return v, nil
+	}
+	r.SourceWarnings = func(context.Context, model.Reader, model.Request, model.Asks, model.Record) []any {
+		return []any{model.Record{"code": model.WarnHiddenSource}}
+	}
+	st := testdb.NewStore(t, r)
+	rec := model.NewRecord(model.Record{"definition": map[string]any{}, "flow_id": "f"}, model.Stamp{By: "author"})
+	if err := st.Do(t.Context(), func(tx model.Tx) error { return tx.Insert(r.Name, rec) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, actor := range []string{"author", "reader"} {
+		got, ok, err := engine.Get(model.WithActor(t.Context(), model.Actor{ID: actor}), st, r, rec["id"].(string), false)
+		if err != nil || !ok || got["created_by"] != nil || (got["warnings"] != nil) != (actor == "author") {
+			t.Errorf("%s: %v %v", actor, got, err)
+		}
+	}
+}

@@ -1173,9 +1173,9 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 // A computation never starts a send. A competing insert causes a reread.
 // Law: FlowCompute.no_effect
 func (r *Runner) compute(s fl.Step, try int, env condition.Env) (bool, error) {
-	out, cell := fl.Compute(s, env)
-	if cell != "" {
-		return r.EndStep(s, try, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue, "cell": cell}}, env.At)
+	out, no := fl.Compute(s, env)
+	if no != nil {
+		return r.EndStep(s, try, fl.StepFailed, map[string]any{"no": no}, env.At)
 	}
 	// Law: FlowCompute.redrive
 	return r.EndStep(s, try, fl.StepCompleted, map[string]any{"ok": out}, env.At)

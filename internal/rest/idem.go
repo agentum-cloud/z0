@@ -286,7 +286,10 @@ func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *resp
 		if err != nil {
 			return err
 		}
-		it.put(engine.WithWarnings(ctx, tx, it.r, rec, a.shown))
+		if rec, err = engine.WithWarnings(ctx, tx, it.r, rec, it.rec, a.shown); err != nil {
+			return err
+		}
+		it.put(rec)
 	}
 	return nil
 }

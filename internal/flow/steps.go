@@ -509,31 +509,24 @@ func computeStep(ctx context.Context, run map[string]any, node string) (Step, er
 	if !found {
 		return Step{}, errors.New("missing flow version")
 	}
-	def, _ := v["definition"].(map[string]any)
-	list := anyList(def["steps"])
-	id, rest, item := strings.Cut(node, ":")
-	if item {
-		index, sub, ok := strings.Cut(rest, ":")
-		i, parseErr := strconv.Atoi(index)
-		if !ok || parseErr != nil || i < 0 || ItemNode(id, i, sub) != node {
-			return Step{}, nil
-		}
-		parents := list
-		list = nil
-		for _, x := range parents {
-			o, _ := x.(map[string]any)
-			if o["stepId"] == id && o["each"] != nil {
-				list = anyList(o["steps"])
-				break
-			}
-		}
-		id = sub
+	steps, err := StepsOf(v["definition"])
+	if err != nil {
+		return Step{}, err
 	}
-	for _, x := range list {
-		o, _ := x.(map[string]any)
-		if o["stepId"] == id {
-			cells, _ := o["compute"].(map[string]any)
-			return Step{Compute: cells}, nil
+	_, rest, _ := strings.Cut(node, ":")
+	index, _, _ := strings.Cut(rest, ":")
+	i, parseErr := strconv.Atoi(index)
+	for _, s := range steps {
+		if s.ID == node {
+			return s, nil
+		}
+		if s.Each == nil || parseErr != nil || i < 0 {
+			continue
+		}
+		for _, b := range s.Each.Body {
+			if ItemNode(s.ID, i, b.ID) == node {
+				return b, nil
+			}
 		}
 	}
 	return Step{}, nil

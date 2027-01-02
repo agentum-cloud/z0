@@ -174,9 +174,8 @@ The rows are never edited: the resource is Immutable. `audit.SQL` takes the list
 **What an erase of a record masks.** The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row.
 Core itself masks `approval_requests.input`, its `reason` and those of its votes, and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail.
 
-**Copies kept by a flow.** Erasing a record leaves values in `flow_steps.outcome`. A call can keep a field as an output, a computation can
-copy it into a cell, and an `each` can keep it in its list of items. The list can belong to another run whose input never named that record.
-Treat the outcomes as separate copies when deciding what to keep and who can read them.
+**Copies kept by a flow.** When an erase masks a run's input, it also masks the call outputs, computed cells and item lists in
+`flow_steps.outcome` for that run. Another run's `each` list keeps its copy if that run only listed the record.
 
 ## What it does not record
 

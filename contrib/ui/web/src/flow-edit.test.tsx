@@ -414,6 +414,22 @@ describe('a flow of several steps', () => {
     expect(tried).toBe(5 + 24 + 116 + 560)
   }, 120_000)
 
+  it('drops pending JSON when another edit or Undo replaces its box', async () => {
+    await open(world({ definition: { trigger: { type: 'parcel.create' }, steps: [{ stepId: 'rest', delay: '24h' }, note('dear')] } }))
+    go(/^1 · Rest/)
+    press('Exactly as it is written')
+    const type = () => { fireEvent.change(within(form()).getByRole('textbox', { name: /as it is written$/ }), { target: { value: '{' } }) }
+    type()
+    expect(save().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.change(within(form()).getByRole('textbox', { name: 'Days' }), { target: { value: '3' } })
+    expect(screen.queryByText('Discard all pending JSON edits')).toBeNull()
+    expect(save().getAttribute('aria-disabled'), about()).toBe('false')
+    type()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.queryByText('Discard all pending JSON edits')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check' }).getAttribute('aria-disabled')).toBe('false')
+  })
+
   it('keeps the box in which somebody types, and a length of time that is changed as text is shown', async () => {
     await open(world({ definition: { trigger: { type: 'parcel.create' }, steps: [{ stepId: 'rest', delay: '24h' }, note('dear')] } }))
     go(/^1 · Rest/)

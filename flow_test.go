@@ -5282,3 +5282,25 @@ func TestComputeWarningReplay(t *testing.T) {
 		save(false)
 	})
 }
+
+func TestComputeIntegerCalls(t *testing.T) {
+	t.Parallel()
+	w := newFlowWorld(t, postgresApp)
+	for i, cell := range []string{"5", "1e3", `{"+":[2,1]}`, "1.5"} {
+		for j, ref := range []string{`"$steps.a.k"`, `{"ref":"$steps.a.k"}`} {
+			name := fmt.Sprintf("number%d%d", i, j)
+			fid, vid := w.flow(name, defOf(`{"stepId":"a","compute":{"k":`+cell+`}}`, `{"stepId":"make","operationId":"create_refund","requestBody":{"amount":`+ref+`},"outputs":{"n":"$response.body#/amount"}}`))
+			w.rows(fid)
+			run := w.start(fid, vid, "bob", "", name)
+			status := w.ends(run)
+			row := w.steps(run)["make"]
+			if cell == "1.5" {
+				if status != fl.RunIncident || !strings.Contains(mustJSON(row["outcome"]), `"status":400`) {
+					t.Fatal(row)
+				}
+			} else if status != fl.RunCompleted || mustJSON(row["outcome"]) != []string{`{"ok":{"n":5}}`, `{"ok":{"n":1000}}`, `{"ok":{"n":3}}`}[i] {
+				t.Fatal(status, row)
+			}
+		}
+	}
+}

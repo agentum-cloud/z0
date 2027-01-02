@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -82,5 +83,55 @@ func TestReplacementComparesMasksAndMembership(t *testing.T) {
 	}
 	if len(touched(input("list", "a"), input("list", "b"), nil)) == 0 || len(touched(input("list", "a"), input("renamed", "a"), nil)) != 0 {
 		t.Fatal("input expansion")
+	}
+}
+
+func TestRequirementSourcesAndMasks(t *testing.T) {
+	t.Parallel()
+	j := New([]model.Resource{gridApp().Resources["bill"]}, nil, Options{})
+	rd := inForceReads{d: map[string]map[string]any{"d": {"id": "d", "active_version_id": "v"}}, versions: map[string]map[string]any{
+		"v":    {"decision_id": "d", "table": storedForm(t, []byte(gridTable+`{"key":"some","then":{"effect":"allow","fields":["stage"]}}]}`))},
+		"flow": {"id": "flow"},
+	}}
+	ask := model.Asks{Allowed: func(model.Request) error { return nil }, Hidden: func(string, model.Record) (map[string]bool, error) { return nil, nil }}
+	v := model.Record{"flow_id": "flow"}
+	always := []string{"id", "version", "created_kind"}
+	warn := j.SourceWarnings("z0_flow", func(_ any, visit func(string, string, string, bool)) {
+		for _, name := range append(always, "amount") {
+			visit("bill", name, "/"+name, true)
+		}
+	})
+	ws := warn(t.Context(), rd, model.Request{}, ask, v)
+	if len(ws) != 1 || ws[0].(model.Record)["field"] != "/amount" {
+		t.Errorf("warnings: %v", ws)
+	}
+	r := review{j: j, ctx: t.Context(), rd: rd, ask: ask, req: model.Request{Actor: "reader", At: time.Now()}}
+	src := model.RequirementSource{StepID: "remove", Field: "/definition/steps/0/operationId"}
+	n := model.Requirement{Resource: "bill", Phase: "step", Operation: "get", Fields: always, Sources: []model.RequirementSource{src}}
+	if r.required(j.compiled("bill", rd.versions["v"]["table"]), "flow", n) != certainYes {
+		t.Error("system fields made a get uncertain")
+	}
+	rows := r.requirements(v, []model.Requirement{n, n})["requirements"].([]model.Record)
+	if len(rows) != 1 || rows[0]["verdict"] != certainYes || !slices.Equal(rows[0]["sources"].([]model.RequirementSource), n.Sources) {
+		t.Errorf("group: %v", rows)
+	}
+	for _, name := range []string{"created_by", "updated_by", "amount"} {
+		n.Fields = []string{name}
+		if r.required(j.compiled("bill", rd.versions["v"]["table"]), "flow", n) != uncertain {
+			t.Errorf("%s cannot be assumed visible", name)
+		}
+	}
+}
+
+func TestDriverReadsSkipSourceWarnings(t *testing.T) {
+	t.Parallel()
+	walks := 0
+	warn := new(Judge).SourceWarnings("z0_flow", func(any, func(string, string, string, bool)) { walks++ })
+	warn(t.Context(), nil, model.Request{Handler: "z0_flow"}, model.Asks{}, nil)
+	run := model.WithActor(t.Context(), model.Actor{Token: &model.Token{Claims: map[string]any{"token_kind": TokenRun}}})
+	warn(run, nil, model.Request{}, model.Asks{}, nil)
+	warn(t.Context(), nil, model.Request{}, model.Asks{}, nil)
+	if walks != 1 {
+		t.Fatalf("%d walks, want one for the reader alone", walks)
 	}
 }

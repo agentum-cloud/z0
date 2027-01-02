@@ -28,7 +28,7 @@ import { idsOfNotes } from '../logic/rule'
 import type { RuleRead } from '../logic/rule-read'
 import { wouldSave } from '../logic/rule-save'
 import { isObject } from '../logic/words'
-import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, parseJson, readFlow, rewriteFlow } from '../sdk'
+import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, jsonAt, parseJson, readFlow, rewriteFlow } from '../sdk'
 import type { Boxed } from './condition-box'
 import { type Aim, type Build, BuildContext, PendingJson, START, type Then, calledKey, firstNew, isIn, readsAt } from './flow-build'
 import { FlowConditions, boxOf, conditionAt, isSameBox } from './flow-conditions'
@@ -163,11 +163,18 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
   const version = useVersion({ read, docs, draft, create, name, from: now.from, dirty, holds: dirty || isBoxed || pending, written: own, body: () => ({ definition }), onRefused })
   const { saving, inForce, other, touch, leaveFor } = version
 
+  const replaceDefinition = (next: At) => {
+    if (pending) setEdits(before => new Map([...before].filter(([at]) => {
+      const source = jsonAt(next.text, at)
+      return source !== undefined && source === jsonAt(now.text, at)
+    })))
+    onNow(next)
+  }
   const go = (next: At, { chosen: to = chosen, aim: where, said: says = '', typed }: Then = {}) => {
     if (saving) return
     if (typed === undefined || typed !== last.current) setPast([...past.slice(-49), { ...now, chosen }])
     last.current = typed ?? ''
-    onNow(next)
+    replaceDefinition(next)
     setChosen(to)
     if (where !== undefined) setAim(where)
     setSaid(says)
@@ -189,7 +196,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
     const [before] = past.slice(-1)
     if (before === undefined || saving) return
     setPast(past.slice(0, -1))
-    onNow({ text: before.text, from: before.from })
+    replaceDefinition({ text: before.text, from: before.from })
     setChosen(before.chosen)
     setSaid(t('build.taken-back'))
     setChecked(undefined)

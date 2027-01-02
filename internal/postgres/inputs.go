@@ -54,7 +54,7 @@ func namingInput(it inputTable, t *table, ids []string) (string, []any) {
 }
 
 // maskInputs replaces the input of every approval request and flow run that names a record of ids of t by the names of its members, each
-// value {"changed":true}, and takes the reason of the request and those of its votes away, in the transaction of the erase. It is sent on
+// value {"changed":true}. It masks the run's step results too and takes away the reasons of the request and its votes. It is sent on
 // tx.q and not on the writer: the announcement of the erase waits for the DELETE. On one login the ids of the masked approval requests are
 // left in the setting z0.masked (local to the transaction), for a trail that keeps the input and the reasons in its own rows (contrib/audit).
 func (tx *pgTx) maskInputs(t *table, ids []string) error {
@@ -77,6 +77,10 @@ func (tx *pgTx) maskInputs(t *table, ids []string) error {
 		case it.keyed:
 			sql = `WITH hit AS (` + sql + ` RETURNING id), said AS (UPDATE ` + tx.s.tables[model.ResApproval].name + ` SET reason = NULL WHERE reason IS NOT NULL AND approval_request_id IN (SELECT id FROM hit))
  SELECT set_config('z0.masked', (COALESCE(NULLIF(current_setting('z0.masked', true), ''), '[]')::jsonb || COALESCE(jsonb_agg(id), '[]'))::text, true) FROM hit`
+		case it.resource == model.ResFlowRun:
+			sql = `WITH hit AS (` + sql + ` RETURNING id) UPDATE ` + tx.s.tables[model.ResFlowStep].name + ` SET outcome =
+ jsonb_build_object('ok', (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(outcome->'ok') k))
+ WHERE flow_run_id IN (SELECT id FROM hit) AND jsonb_typeof(outcome->'ok') = 'object'`
 		}
 		if _, err := tx.q.Exec(tx.ctx, sql, args...); err != nil {
 			return err

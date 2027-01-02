@@ -1323,7 +1323,7 @@ How the status, the actions, the controls, anonymous reads, the retry and the ou
 
 ### Erase
 
-`POST /{plural}/{id}/erase` (`If-Match` at the deleted version) removes a deleted record for good: the row is gone, and so is every value of it in the places core keeps one.
+`POST /{plural}/{id}/erase` (`If-Match` at the deleted version) removes a deleted row for good.
 It is judged by the table as a delete is (`$request.action` is `erase`), and it is high impact wherever the delete is.
 
 | Refused | When |
@@ -1337,6 +1337,9 @@ It is judged by the table as a delete is (`$request.action` is `erase`), and it 
 - those whose input holds the record's id in a member that is a reference to its resource (`{"from_id": "<id>"}`). A value that merely looks like the id, in a member that is no reference, is not a match.
 
 Both searches read an index (a GIN `jsonb_path_ops` index on `input`, a full index on `record_id`), never the whole table.
+
+In the same transaction, the erase masks each matching run's call outputs, computed cells and item lists in the same way.
+[Another run's list](audit.md#who-may-read-it) keeps its copy if that run only listed the record.
 
 An erase releases the files the record held (the [sweep](#files) deletes them after the 24 hours). A claim on `delete` in a plugin's `Only` covers `erase` of that resource too, unless an entry claims `erase` itself.
 

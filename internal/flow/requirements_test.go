@@ -69,3 +69,26 @@ func TestRequirementsOfOwnedMove(t *testing.T) {
 		}
 	}
 }
+
+func TestRequirementOutputAndItemSources(t *testing.T) {
+	t.Parallel()
+	ops := NewOps([]model.Resource{{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "note", Type: model.String}, {Name: "status", Type: model.String}}}})
+	var def any
+	if err := json.Unmarshal([]byte(`{"steps":[
+		{"stepId":"make","operationId":"create_order","requestBody":{"note":"new"},"outputs":{"state":"$response.body#/status"}},
+		{"stepId":"loop","each":{"operationId":"list_orders"},"steps":[
+			{"stepId":"read","compute":{"a":"$item.status","b":{"ref":"$item.note"}}}]}]}`), &def); err != nil {
+		t.Fatal(err)
+	}
+	got := ops.Requirements(def)
+	for _, want := range []struct{ phase, step, field string }{
+		{"step", "make", "0/requestBody/note"}, {"step", "make", "0/outputs/state"},
+		{"each", "loop", "1/each/operationId"}, {"each", "read", "1/steps/0/compute/a"}, {"each", "read", "1/steps/0/compute/b/ref"},
+	} {
+		if !slices.ContainsFunc(got, func(n model.Requirement) bool {
+			return n.Phase == want.phase && slices.Contains(n.Sources, model.RequirementSource{StepID: want.step, Field: base + "/steps/" + want.field})
+		}) {
+			t.Errorf("missing %v in %+v", want, got)
+		}
+	}
+}

@@ -208,6 +208,9 @@ func (v *checker) checkArgument(at string, x any, typ string) {
 				v.condFaults(at, err, direct)
 				return
 			}
+			if typ == "int" && got == "decimal" && term.Kind == condition.Ref && v.numericCell(m) {
+				return // ArgumentsFit checks the actual number before the call.
+			}
 			if got != column("", typ).Kind && (typ != "decimal" || got != model.Types[model.Int].Name) {
 				v.fail(at, condition.FaultKindMismatch, "expected "+typ+", got "+got)
 			}

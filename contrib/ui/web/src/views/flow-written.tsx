@@ -24,9 +24,8 @@ export function Written({ at, now, label, isOpen, onTake }: { at: string; now: s
   const id = useId()
   const pending = use(PendingJson)
   if (pending === undefined) throw new Error('JSON edits belong to a flow page')
-  const key = JSON.stringify([at, now])
-  const held = pending.edits.get(key) ?? now
-  const setHeld = (next: string) => { pending.write(key, next === now ? undefined : next) }
+  const held = pending.edits.get(at) ?? now
+  const setHeld = (next: string) => { pending.write(at, next === now ? undefined : next) }
   const [fault, setFault] = useState<string>()
   const [open, setOpen] = useState(isOpen || held !== now)
   const box = useRef<HTMLTextAreaElement>(null)

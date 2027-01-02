@@ -5,6 +5,7 @@ package flow
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -80,6 +81,9 @@ func (v *checker) cells(at string, x any) []condition.Field {
 			v.condFaults(p, err, direct)
 			continue
 		}
+		if model.FitsParam("int", value) {
+			kind = "int"
+		}
 		f := column(name, kind)
 		if term.Kind == condition.Ref {
 			slot := term.Slot
@@ -102,29 +106,44 @@ func (v *checker) cells(at string, x any) []condition.Field {
 	return out
 }
 
+func (v *checker) numericCell(ref map[string]any) bool {
+	name, _ := ref["ref"].(string)
+	m := reference.FindStringSubmatch(name)
+	return m != nil && v.steps[m[2]] && slices.ContainsFunc(v.slots[m[1]], func(f condition.Field) bool {
+		return f.Name == m[3] && (f.Kind == "decimal" || f.Kind == "int")
+	})
+}
+
 func fitsCells(out map[string]any) bool {
 	b, err := json.Marshal(map[string]any{"ok": out})
 	return err == nil && len(b) <= maxComputedBytes
 }
 
-// Compute returns all the cells or the first failing name in byte order.
+// Compute returns the cells or the failure kept under no.
 // The environment and its instant are unchanged.
 // Law: FlowCompute.order_independent
-func Compute(s Step, env condition.Env) (map[string]any, string) {
+func Compute(s Step, env condition.Env) (map[string]any, map[string]any) {
 	out := make(map[string]any, len(s.Compute))
+	var first string
 	// Law: FlowCompute.all_or_nothing
-	for _, name := range keys(s.Compute) {
-		// Law: FlowCompute.least_failure
-		x, ok := Value(s.Compute[name], false, env)
+	for name, cell := range s.Compute {
+		x, ok := Value(cell, false, env)
 		if !ok || !cellValue(x) {
-			return nil, name
+			// Law: FlowCompute.least_failure
+			if first == "" || name < first {
+				first = name
+			}
+			continue
 		}
 		out[name] = x
-		if !fitsCells(out) {
-			return nil, name
-		}
 	}
-	return out, ""
+	if first != "" {
+		return nil, map[string]any{"code": IncidentValue, "cell": first}
+	}
+	if !fitsCells(out) {
+		return nil, map[string]any{"code": faultTooLarge}
+	}
+	return out, nil
 }
 
 func cellValue(x any) bool {
@@ -144,6 +163,9 @@ func (s Step) computed(row map[string]any) bool {
 	}
 	if row["status"] == StepFailed {
 		no, _ := o["no"].(map[string]any)
+		if no["code"] == faultTooLarge {
+			return len(no) == 1
+		}
 		_, named := s.Compute[versionlifeStr(no, "cell")]
 		return named && len(no) == 2 && no["code"] == IncidentValue
 	}

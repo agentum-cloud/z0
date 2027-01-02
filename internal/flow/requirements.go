@@ -83,7 +83,7 @@ func (o Ops) Requirements(def any) (out []model.Requirement) {
 		add("before", on, "get", fields, nil, sources...)
 		add("manual", on, "get", fields, nil, sources...)
 	}
-	call := func(step, at, phase, id string, params, body map[string]any, fields []string) {
+	call := func(step, at, phase, id string, params, body map[string]any, fields []string, reads ...model.RequirementSource) {
 		source := func(path string) model.RequirementSource {
 			return model.RequirementSource{StepID: step, Field: at + path}
 		}
@@ -144,7 +144,7 @@ func (o Ops) Requirements(def any) (out []model.Requirement) {
 		if len(sources) == 0 {
 			sources = append(sources, operation)
 		}
-		add(phase, r.Name, op.Name, fields, written, sources...)
+		add(phase, r.Name, op.Name, fields, written, append(sources, reads...)...)
 		if id == EvaluateID || op.Read != nil || op.Needs == model.StateDeleted {
 			out[len(out)-1].Unsupported = true
 		}
@@ -154,9 +154,9 @@ func (o Ops) Requirements(def any) (out []model.Requirement) {
 		case s.Wait != nil:
 			add("wait", s.Wait.Resource, "get", observed(s.Wait.Until, nil), nil, model.RequirementSource{StepID: s.ID, Field: at + "/wait/record/resource"})
 		case s.Each != nil:
-			call(s.ID, at+"/each", "each", s.Each.Operation, s.Each.Parameters, nil, s.Each.Fields)
+			call(s.ID, at+"/each", "each", s.Each.Operation, s.Each.Parameters, nil, s.Each.Fields, s.readSources(at)...)
 		case s.Operation != "":
-			call(s.ID, at, "step", s.Operation, s.Parameters, s.Body, slices.Collect(maps.Values(s.Outputs)))
+			call(s.ID, at, "step", s.Operation, s.Parameters, s.Body, slices.Collect(maps.Values(s.Outputs)), s.readSources(at)...)
 		case s.Delay <= 0 && s.Compute == nil:
 			out = append(out, model.Requirement{Unsupported: true})
 		}
@@ -168,6 +168,24 @@ func (o Ops) Requirements(def any) (out []model.Requirement) {
 		out = append(out, model.Requirement{Unsupported: true})
 	}
 	return out
+}
+
+// readSources points to the aliases that keep an answer or the leaves that read an item.
+func (s Step) readSources(at string) (sources []model.RequirementSource) {
+	for _, alias := range keys(s.Outputs) {
+		sources = append(sources, model.RequirementSource{StepID: s.ID, Field: at + "/outputs/" + model.PointerToken(alias)})
+	}
+	if s.Each != nil {
+		for i, b := range s.Each.Body {
+			p := at + "/steps/" + strconv.Itoa(i)
+			_ = b.reads(func(site condition.ReadSite) {
+				if strings.HasPrefix(site.Name, "$item.") {
+					sources = append(sources, model.RequirementSource{StepID: b.ID, Field: p + site.Pointer})
+				}
+			})
+		}
+	}
+	return sources
 }
 
 func walkAt(def any, visit func(Step, string)) error {

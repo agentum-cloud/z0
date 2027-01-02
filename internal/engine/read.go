@@ -36,7 +36,9 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 		if err = mask(tx, r, one, shown); err != nil { // before the probe, which reads the masked record as a list's does (a control tells no hidden value), and before embed: a masked edge expands nothing
 			return err
 		}
-		rec = WithWarnings(ctx, tx, r, one[0], shown)
+		if rec, err = WithWarnings(ctx, tx, r, one[0], rec, shown); err != nil {
+			return err
+		}
 		if r.Review != nil && model.IsLive(rec) {
 			rd := &reader{tx: tx, peers: r.Peers}
 			if review := r.Review(ctx, rd, request(ctx, r, model.OpGet), questions(ctx, tx, r), rec); review != nil {

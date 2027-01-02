@@ -295,12 +295,13 @@ func (s staged) written(ctx context.Context, tx model.Tx, r model.Resource, op m
 		if !ok {
 			return nil, model.ErrNotFound
 		}
-		if out, err = masked(tx, r, cur, shown); err != nil {
+		rec = cur
+		if out, err = masked(tx, r, rec, shown); err != nil {
 			return nil, err
 		}
 	}
 	if op == model.OpCreate {
-		out = WithWarnings(ctx, tx, r, out, shown)
+		return WithWarnings(ctx, tx, r, out, rec, shown)
 	}
 	return out, nil
 }
@@ -308,9 +309,9 @@ func (s staged) written(ctx context.Context, tx model.Tx, r model.Resource, op m
 // WithWarnings adds warnings about other rules to this answer alone.
 // On replay discard any from the first answer, even if the definition is now hidden.
 // Law: Mask.mask_noninterference
-func WithWarnings(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, shown map[string]model.Cond) model.Record {
+func WithWarnings(ctx context.Context, tx model.Tx, r model.Resource, rec, stored model.Record, shown map[string]model.Cond) (model.Record, error) {
 	if r.SourceWarnings == nil || rec == nil {
-		return rec
+		return rec, nil
 	}
 	ws, _ := rec["warnings"].([]any)
 	if slices.ContainsFunc(ws, sourceWarning) {
@@ -322,18 +323,24 @@ func WithWarnings(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 			rec["warnings"] = ws
 		}
 	}
-	_, conditional := shown["warnings"]
-	if _, present := rec["warnings"]; conditional && !present || rec["definition"] == nil || rec["flow_id"] == nil || !model.IsLive(rec) {
-		return rec
+	if rec["definition"] == nil || rec["flow_id"] == nil || !model.IsLive(rec) {
+		return rec, nil
+	}
+	// A NULL warnings column is absent even when its mask allows the reader.
+	if cond, conditional := shown["warnings"]; conditional {
+		hidden, err := failing(tx, r, map[string]model.Cond{"warnings": cond}, stored)
+		if err != nil || hidden["warnings"] {
+			return rec, err
+		}
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
 	extra := r.SourceWarnings(ctx, rd, request(ctx, r, model.OpGet), questions(ctx, tx, r), rec)
 	if len(extra) == 0 {
-		return rec
+		return rec, nil
 	}
 	rec = maps.Clone(rec)
 	rec["warnings"] = append(append([]any{}, ws...), extra...)
-	return rec
+	return rec, nil
 }
 
 func sourceWarning(x any) bool {

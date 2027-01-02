@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -173,5 +174,19 @@ func TestRowOfKeepsOnlyTheStepsOwnRow(t *testing.T) {
 	deep := ref(func(r *model.Refusal) { r.Top = false })
 	if deep.Resource != "refund" || deep.Why.Row != "locked" || deep.Why.Code != model.CodeForbidden {
 		t.Errorf("the control shows no hazard")
+	}
+}
+
+func TestComputeTooLargeOutcome(t *testing.T) {
+	t.Parallel()
+	api := &rowsAPI{}
+	r := Runner{Ctx: t.Context(), ID: "run", API: api}
+	big := strings.Repeat("x", 40000)
+	s := fl.Step{ID: "c", Compute: map[string]any{"a": big, "b": big}}
+	if _, err := r.compute(s, 1, fl.NewOps(nil).Env(nil, nil, fl.Reading{}, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if no := api.no(t); len(no) != 1 || no["code"] != "too_large" {
+		t.Fatal(no)
 	}
 }

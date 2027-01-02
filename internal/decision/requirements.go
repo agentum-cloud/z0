@@ -37,6 +37,10 @@ func (p *Plan) access(f Facts, fields []string) string {
 	if f.present && p.owner && f.owner == nil {
 		return uncertain
 	}
+	if f.action == "get" && len(fields) != 0 {
+		names := p.maskNames()
+		fields = slices.DeleteFunc(slices.Clone(fields), func(name string) bool { return !slices.Contains(names, name) })
+	}
 	return p.possible(f.question(newWork())).access(fields)
 }
 
@@ -260,12 +264,18 @@ func (r review) requirements(v model.Record, needs []model.Requirement) model.Re
 		// Group only identical visible answers, including the rule version and row.
 		key, _ := json.Marshal(row)
 		if prev := grouped[string(key)]; prev != nil {
-			prev["sources"] = append(prev["sources"].([]model.RequirementSource), n.Sources...)
-			continue
+			row = prev
+		} else {
+			grouped[string(key)] = row
+			out = append(out, row)
 		}
-		row["sources"] = slices.Clone(n.Sources)
-		grouped[string(key)] = row
-		out = append(out, row)
+		sources, _ := row["sources"].([]model.RequirementSource)
+		for _, src := range n.Sources {
+			if !slices.Contains(sources, src) {
+				sources = append(sources, src)
+			}
+		}
+		row["sources"] = sources
 	}
 	if hidden {
 		out = append(out, model.Record{"phase": uncertain, "verdict": uncertain, "reason": whyUnseen, "fields": []string{}})
@@ -301,8 +311,12 @@ func (j *Judge) Requirements(walk func(any) []model.Requirement, next func(any, 
 // SourceWarnings asks about get under the flow account only where the
 // caller can see the decision, its active version and the table itself.
 // Law: Untouched.always_sound
-func (j *Judge) SourceWarnings(walk func(any, func(string, string, string, bool))) func(context.Context, model.Reader, model.Request, model.Asks, model.Record) []any {
+func (j *Judge) SourceWarnings(driver string, walk func(any, func(string, string, string, bool))) func(context.Context, model.Reader, model.Request, model.Asks, model.Record) []any {
 	return func(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, v model.Record) []any {
+		// A drive reads the version again at every step.
+		if req.Handler == driver || credentialFrom(ctx).Kind == TokenRun {
+			return nil
+		}
 		r := review{j, ctx, rd, req, ask}
 		fid := versionlife.Str(v, "flow_id")
 		plans := map[string]*Plan{}

@@ -344,6 +344,11 @@ func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (m
 		} else {
 			f, _ := filtered(res, k) // an each's range filter goes as its field takes a value
 			v, ok = Value(x, f.Type == model.Decimal, env)
+			// A direct reference to a numeric cell reads a JSON number.
+			ref, _ := x.(string)
+			if n, number := v.(json.Number); number && f.Type == model.Decimal && strings.HasPrefix(ref, "$steps.") {
+				v = n.String()
+			}
 		}
 		if !ok {
 			return nil, false

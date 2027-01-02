@@ -58,9 +58,9 @@ type checker struct {
 	decision func(name string) (id string, ok bool) // the table a name or an id says, when the caller may read it
 	errs     []model.FieldError
 	slots    map[string][]condition.Field // what a condition and a reference may read: "input", and "steps.<id>" of the steps before
-	steps    map[string]bool
-	event    string         // the trigger's type
-	on       model.Resource // its resource
+	steps    map[string]bool              // step ids already taken, true for a computation
+	event    string                       // the trigger's type
+	on       model.Resource               // its resource
 	hasOn    bool
 	now      time.Time // the instant of the save: a deadline written as an instant lies after it
 }
@@ -449,17 +449,18 @@ func (v *checker) step(at string, x any, body bool) {
 		return
 	}
 	id, _ := o["stepId"].(string)
+	_, taken := v.steps[id]
 	switch {
 	case !nodeName.MatchString(id):
 		v.fail(at+"/stepId", faultBadName, "allowed: [a-z][a-z0-9_]{0,39}")
 	case id == strings.TrimSuffix(UndoPrefix, ":"): // the node "undo:<id>" is a row of the plan, and the id "undo" would read as its prefix
 		v.fail(at+"/stepId", faultBadName, `"undo" is the prefix of the rows of a compensation`)
-	case v.steps[id]:
+	case taken:
 		v.fail(at+"/stepId", faultDuplicateName, "a stepId appears once")
 	}
-	fresh := nodeName.MatchString(id) && !v.steps[id]
+	fresh := nodeName.MatchString(id) && !taken
 	if fresh { // before its body: a step of the body never takes the id of its each
-		v.steps[id] = true
+		_, v.steps[id] = o["compute"]
 	}
 	if w, has := o["when"]; has {
 		v.cond(at+"/when", w, v.decl())
@@ -550,7 +551,7 @@ func (v *checker) each(at string, o map[string]any) []condition.Field {
 	}
 	delete(v.slots, "item")
 	for id := range v.steps {
-		if !taken[id] {
+		if _, existed := taken[id]; !existed {
 			delete(v.slots, "steps."+id)
 		}
 	}
@@ -974,6 +975,11 @@ func (v *checker) value(at string, val any, fields []condition.Field, field stri
 	}
 	d := v.decl()
 	d[condition.Subject] = fields
+	// Check a computed number as a numeric term. Leave the reference itself
+	// intact for binding and the destination's check of the actual value.
+	if ref, ok := val.(map[string]any); ok && len(ref) == 1 && v.numericCell(ref) {
+		val = map[string]any{"+": []any{ref, 0}}
+	}
 	b, _ := json.Marshal(map[string]any{"field": field, "eq": val})
 	n, err := condition.ParseNode(b)
 	if err == nil {

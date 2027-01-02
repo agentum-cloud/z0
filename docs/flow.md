@@ -154,21 +154,26 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   Each cell holds a scalar, including `null`, a reference or a value expression. The usual expression limits apply. No cell builds an object or a list.
   All cells read the state **before** the step, at the same instant. A cell cannot read itself or a neighbour. The step can have a `when` and,
   outside an `each`, an `end`. Its `end` and later steps can read `$steps.fee.total`. Only declared names can be read, even for names like `created_kind`.
-  An id keeps its target, a decimal its precision and a time its kind.
+
+  An id keeps its target, a decimal its precision and a time its kind. A computed number can go to an integer or decimal field.
+  The field checks the actual value at run time, so a fraction fails in an integer field.
+  Text written in a cell stays text, so write an id, date, instant or enum literal directly in its destination field.
+  You can send a written `null` or test it with `eq null`.
 
   A save refuses a bad definition with 422 `hook_refused`. Look at `errors[].field` for the JSON Pointer. A call member gives `one_action`,
   a bad name `bad_name`, a repeated step id `duplicate_name`, a bad shape `wrong_type` and a limit `too_large`. A reference can give
   `unknown_path`, `secret_field`, `kind_mismatch`, `wrong_target` or `step_never_ran`.
 
   One write keeps the entire outcome, for example `{"ok":{"total":100000,"at":"2027-01-02T12:00:00Z","memo":"$input.note"}}`.
-  The JSON including `ok` must fit in 64 KiB. A save checks the literal part. A run checks the result in order of cell name, by byte.
-  A failure, including division by zero, reading a skipped step or going over the limit, keeps only `{"no":{"code":"value","cell":"total"}}`
-  for the first failing cell. The run stops at that step. A missing table column stops it earlier, at the table. The failure names the output
+  The JSON including `ok` must fit in 64 KiB. A save checks the literal part. A run computes every cell first.
+  If any fail, for example by dividing by zero or reading a skipped step, it keeps only the first failing name in byte order,
+  as in `{"no":{"code":"value","cell":"total"}}`. If all succeed but the result is too large, it keeps only
+  `{"no":{"code":"too_large"}}`. Either failure stops the run at that step. A missing table column stops it earlier, at the table. The failure names the output
   `alias` and the first dependent `cell` when a computation reads it.
 
   A computation sends nothing and has nothing to settle or undo. A restart reads the stored cells, including `null`, `0`, `false` and `""`.
-  Inside an `each`, an undo reads the cells kept for its own item. Erasing a source record leaves copies in step outcomes
-  including call outputs, cells and item lists ([audit](audit.md)).
+  Inside an `each`, an undo reads the cells kept for its own item. An [erase](schema.md#erase) masks the step results of
+  runs whose input it masks. Another run's list keeps its copy if that run only listed the record.
 - **Values** (of `compute`, `parameters`, `requestBody`, a table's `inputs`, an each's `parameters`, `compensate`) are written by one rule, so a term and a
   literal object are never mistaken for each other:
   - a string, a number or a boolean is itself, but a string that starts with `$` is a reference (`$input.<field>`, `$steps.<step>.<output>`,

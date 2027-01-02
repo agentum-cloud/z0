@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/platform"
+	"github.com/agentum-cloud/z0/internal/testdb"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -1182,7 +1183,88 @@ func TestAPrivateRowIsKeptUntilItsExpiresAt(t *testing.T) {
 	}
 }
 
-// Measure what an erase reaches in a run and in a separate run that listed the record.
+const insOutcome = `INSERT INTO flow_steps(id,version,created_at,updated_at,flow_run_id,node,try,status,decided_at,outcome)
+		 VALUES(gen_random_uuid(),1,now(),now(),$1,$2,1,'completed',now(),$3::jsonb)`
+
+func checkOutcome(t *testing.T, pool *pgxpool.Pool, run, node, want string) {
+	t.Helper()
+	var got string
+	var same bool
+	if err := pool.QueryRow(t.Context(), `SELECT outcome::text, outcome = $3::jsonb FROM flow_steps WHERE flow_run_id=$1 AND node=$2`, run, node, want).Scan(&got, &same); err != nil || !same {
+		t.Errorf("%s: got %s, want %s (%v)", node, got, want, err)
+	}
+}
+
+// The retention pass writes the trail through the control login on a protected installation.
+type Audit struct{ Schema }
+
+func (Audit) Fields() []Field {
+	return []Field{
+		String("resource").MaxLen(63), JSON("changes"), String("record_id").MaxLen(36).NotEdge().Comment("The record that was written.").Optional(),
+		Int("record_version").Optional(), String("op").MaxLen(16).Optional(), String("action").MaxLen(63).Optional(),
+		String("handler").MaxLen(63).Optional(), String("request_id").MaxLen(255).NotEdge().Comment("The request that wrote the record.").Optional(),
+	}
+}
+
+func TestEraseDueUnderLiveRun(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Bare{}}
+	trail := module("audit", []Interface{Audit{}}, nil, firstTable("audit", "retention", ""))
+	store := pgStoreWith(t, nil, schemas, trail)
+	a, err := New(schemas, store, trail, withSource(map[string]string{"z0.data.erase_after@audit": day1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	pool := testdb.Fixture(t, newConfig([]Option{store}).pool)
+	id, run := model.NewID(), model.NewID()
+	execSQL(t, pool, `INSERT INTO audits(id, version, created_at, updated_at, deleted_at, resource, changes)
+		VALUES ($1,2,now(),now(),now()-interval '9 days','bare','{}')`, id)
+	execSQL(t, pool, insRun, run, `{"name":"gone"}`, id, "paused")
+	execSQL(t, pool, insOutcome, run, "copy", `{"ok":{"cell":"gone"}}`)
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "audits", id) != 1 || !inputIs(t, pool, "flow_runs", run, `{"name":"gone"}`) {
+		t.Fatal("live run changed", log.String())
+	}
+	checkOutcome(t, pool, run, "copy", `{"ok":{"cell":"gone"}}`)
+	execSQL(t, pool, `UPDATE flow_runs SET status='completed' WHERE id=$1`, run)
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "audits", id) != 0 || !inputIs(t, pool, "flow_runs", run, `{"name":{"changed":true}}`) {
+		t.Fatal("due record stayed after the run ended", log.String())
+	}
+	checkOutcome(t, pool, run, "copy", `{"ok":{"cell":{"changed":true}}}`)
+}
+
+func TestControlEraseUnderLiveRun(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Bare{}}
+	opts := append(seedTables(openTables()...), asAnn)
+	store := pgStoreWith(t, nil, schemas, opts...)
+	pool := newConfig([]Option{store}).pool
+	a, err := New(schemas, append(opts, store)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	ts := httptest.NewServer(a)
+	t.Cleanup(ts.Close)
+	id, run := erased(t, ts.URL, "decisions", `{"name":"unused"}`), model.NewID()
+	execSQL(t, pool, insRun, run, `{"name":"gone"}`, id, "incident")
+	execSQL(t, pool, insOutcome, run, "copy", `{"ok":{"cell":"gone"}}`)
+	remove := func() (int, string) { return erase(t, ts.URL, "decisions", id, `"2"`) }
+	if c, b := remove(); c != 409 || !strings.Contains(b, "in_use") {
+		t.Fatal(c, b)
+	}
+	checkOutcome(t, pool, run, "copy", `{"ok":{"cell":"gone"}}`)
+	execSQL(t, pool, `UPDATE flow_runs SET status='completed' WHERE id=$1`, run)
+	if c, b := remove(); c != 204 {
+		t.Fatal(c, b)
+	}
+	checkOutcome(t, pool, run, "copy", `{"ok":{"cell":{"changed":true}}}`)
+}
+
+// Only another run's list keeps the erased value.
 func TestEraseFlowOutcomes(t *testing.T) {
 	t.Parallel()
 	_, ts, pool := retWorld(t, []Interface{Dept{}, Transfer{}}, nil)
@@ -1190,19 +1272,16 @@ func TestEraseFlowOutcomes(t *testing.T) {
 	run, other := model.NewID(), model.NewID()
 	execSQL(t, pool, insRun, run, `{"name":"gone"}`, id, "completed")
 	execSQL(t, pool, insRun, other, `{}`, nil, "completed")
-	const insert = `INSERT INTO flow_steps(id,version,created_at,updated_at,flow_run_id,node,try,status,decided_at,outcome)
-		 VALUES(gen_random_uuid(),1,now(),now(),$1,$2,1,'completed',now(),$3::jsonb)`
-	execSQL(t, pool, insert, run, "read", `{"ok":{"name":"gone"}}`)
-	execSQL(t, pool, insert, run, "copy", `{"ok":{"cell":"gone"}}`)
+	execSQL(t, pool, insOutcome, run, "read", `{"ok":{"name":"gone"}}`)
+	execSQL(t, pool, insOutcome, run, "copy", `{"ok":{"cell":"gone"}}`)
 	for _, owner := range []string{run, other} {
-		execSQL(t, pool, insert, owner, "e:items", `{"ok":{"items":[{"id":"`+id+`","name":"gone"}]}}`)
+		execSQL(t, pool, insOutcome, owner, "e:items", `{"ok":{"items":[{"id":"`+id+`","name":"gone"}]}}`)
 	}
 	if code, b := erase(t, ts.URL, "depts", id, `"2"`); code != 204 || !inputIs(t, pool, "flow_runs", run, `{"name":{"changed":true}}`) {
 		t.Fatal(code, b)
 	}
-	var left string
-	if err := pool.QueryRow(t.Context(), `SELECT coalesce(string_agg(node,',' ORDER BY node),'') FROM flow_steps WHERE outcome::text LIKE '%gone%'`).Scan(&left); err != nil {
-		t.Fatal(err)
-	}
-	t.Log("step outcomes still containing the erased value", left)
+	checkOutcome(t, pool, run, "read", `{"ok":{"name":{"changed":true}}}`)
+	checkOutcome(t, pool, run, "copy", `{"ok":{"cell":{"changed":true}}}`)
+	checkOutcome(t, pool, run, "e:items", `{"ok":{"items":{"changed":true}}}`)
+	checkOutcome(t, pool, other, "e:items", `{"ok":{"items":[{"id":"`+id+`","name":"gone"}]}}`)
 }
