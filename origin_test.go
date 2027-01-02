@@ -1062,6 +1062,17 @@ func TestRoleMatrixOnPostgres18(t *testing.T) {
 	denied(b, "UPDATE public.approvals SET approval_request_id=(SELECT id FROM public.approval_requests WHERE control LIMIT 1)")
 	must(c, "UPDATE public.approval_requests SET reason='x'")
 	must(c, "UPDATE public.approvals SET reason='x'")
+	// one request is masked: it and its votes have no reason any more, and every other keeps its own
+	var one string
+	if err := c.QueryRow(ctx, "SELECT approval_request_id FROM public.approvals ORDER BY id LIMIT 1").Scan(&one); err != nil {
+		t.Fatal(err)
+	}
+	must(b, "SELECT * FROM public.z0_mask($1::uuid[])", []string{one})
+	var gone, of, kept, others int
+	if err := c.QueryRow(ctx, `SELECT count(*) FILTER (WHERE mine AND reason IS NULL), count(*) FILTER (WHERE mine), count(*) FILTER (WHERE NOT mine AND reason = 'x'), count(*) FILTER (WHERE NOT mine)
+		FROM (SELECT id = $1 AS mine, reason FROM public.approval_requests UNION ALL SELECT approval_request_id = $1, reason FROM public.approvals) r`, one).Scan(&gone, &of, &kept, &others); err != nil || gone != of || of < 2 || kept != others || others < 2 {
+		t.Errorf("one request masked: %d of its %d reasons are gone, and %d of the %d others kept: %v", gone, of, kept, others, err)
+	}
 	must(b, "SELECT * FROM public.z0_mask(ARRAY(SELECT id FROM public.approval_requests))")
 	var left, all int // (of the requests and of their votes, those of a rule too, which the business login may not write itself)
 	if err := c.QueryRow(ctx, "SELECT count(reason), count(*) FROM (SELECT reason FROM public.approval_requests UNION ALL SELECT reason FROM public.approvals) r").Scan(&left, &all); err != nil || left != 0 || all < 4 {

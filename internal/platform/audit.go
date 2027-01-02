@@ -86,7 +86,7 @@ const requestChanges = `    IF cardinality(ids) > 0 THEN
       UPDATE audits SET changes = changes || (SELECT jsonb_object_agg(k, '{"changed":true}'::jsonb) FROM unnest(ARRAY['input', 'reason']) k WHERE changes ? k)
         WHERE resource = 'approval_request' AND record_id = ANY(ids) AND changes ?| ARRAY['input', 'reason'];
       UPDATE audits SET changes = changes || '{"reason":{"changed":true}}'::jsonb
-        WHERE resource = 'approval' AND record_id IN (SELECT id::text FROM approvals WHERE approval_request_id::text = ANY(ids)) AND changes ? 'reason';
+        WHERE resource = 'approval' AND record_id IN (SELECT id::text FROM approvals WHERE approval_request_id = ANY(ARRAY(SELECT v::uuid FROM unnest(ids) v WHERE pg_input_is_valid(v, 'uuid')))) AND changes ? 'reason';
     END IF;
 `
 

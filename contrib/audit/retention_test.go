@@ -224,4 +224,9 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 			t.Errorf("%s: %s, want %s", c.what, c.got, c.want)
 		}
 	}
+	// what another writer left in the setting and is no id masks nothing, and the erase goes through
+	exec(`BEGIN; SET LOCAL z0.masked = '["no id"]'; DELETE FROM orders WHERE id = '` + other + `'; COMMIT`)
+	if got := trail(ofUnrelated); got != keptVote {
+		t.Errorf("after an erase with a setting that names no request the trail of a vote is %s", got)
+	}
 }
