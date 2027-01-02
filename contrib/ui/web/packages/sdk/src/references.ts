@@ -1,12 +1,82 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { flowValue, inspectCondition, type ReadSite } from './condition.ts'
+import type { ReadSite } from './condition.ts'
 import { canonicalJson, isRecord, keepsNumbers, parseJson, pointer } from './json.ts'
 
 const stepName = (id: string) => id !== 'undo' && /^[a-z][a-z0-9_]{0,39}$/.test(id)
-const stepKeys = ['stepId', 'operationId', 'parameters', 'requestBody', 'when', 'delay', 'outputs']
 const stepOf = (name: string) => name.startsWith('$steps.') ? name.split('.')[1] : undefined
+const callKeys = ['operationId', 'parameters', 'requestBody', 'signature']
+const bodyKeys = [...callKeys, 'stepId', 'when', 'outputs', 'expect', 'compensate']
+const stepKeys = [...bodyKeys, 'end', 'delay', 'wait', 'each', 'steps']
+
+type Visit = (site: ReadSite) => void
+
+function read(name: string, path: string, role: ReadSite['role'], visit: Visit) {
+  if (!/^\$(?:steps\.[a-z][a-z0-9_]*|input|item)\.[a-z][a-z0-9_]*$/.test(name)) throw new SyntaxError()
+  visit({ pointer: path, name, role })
+}
+
+function objectOf(value: unknown, keys?: readonly string[]): Readonly<Record<string, unknown>> {
+  if (!isRecord(value) || (keys && Object.keys(value).some(key => !keys.includes(key)))) throw new SyntaxError()
+  return value
+}
+
+function items(value: unknown): readonly unknown[] {
+  if (!Array.isArray(value)) throw new SyntaxError()
+  return value
+}
+
+// Inside a term a ref alone reads a source: any other string is a text, one that looks like a reference too.
+function term(node: unknown, path: string, visit: Visit) {
+  if (!isRecord(node)) {
+    if (Array.isArray(node)) throw new SyntaxError()
+    return
+  }
+  const [name = '', ...more] = Object.keys(node)
+  if (more.length > 0) throw new SyntaxError()
+  const at = path + pointer(name)
+  if (name === 'ref' && typeof node.ref === 'string') read(node.ref, at, 'ref', visit)
+  else if (name === 'size') term(node.size, at, visit)
+  else if (name !== 'now') items(node[name]).forEach((arg, i) => { term(arg, at + '/' + String(i), visit) })
+}
+
+/** The reads of a condition of any shape the service takes in a flow. An unknown one throws. */
+export function conditionReads(node: unknown, path: string, visit: Visit) {
+  const keys = Object.keys(objectOf(node))
+  const { all, any, not, field } = objectOf(node)
+  if (keys.length === 1 && not !== undefined) conditionReads(not, path + '/not', visit)
+  else if (keys.length === 1 && (all ?? any) !== undefined) {
+    items(all ?? any).forEach((child, i) => { conditionReads(child, path + pointer(keys[0] ?? '', String(i)), visit) })
+  } else {
+    const op = keys.find(key => key !== 'field')
+    if (keys.length !== 2 || typeof field !== 'string' || op === undefined) throw new SyntaxError()
+    if (field.startsWith('$')) read(field, path + '/field', 'field', visit)
+    const right = objectOf(node)[op]
+    if (Array.isArray(right)) right.forEach((one, i) => { term(one, path + pointer(op, String(i)), visit) })
+    else term(right, path + pointer(op), visit)
+  }
+}
+
+// What a step sends has a direct reference too, and a literal that reads nothing.
+function valueReads(value: unknown, path: string, visit: Visit) {
+  if (typeof value === 'string') {
+    if (value.startsWith('$')) read(value, path, 'direct', visit)
+  } else if (!isRecord(value) || Object.keys(value).length !== 1 || !Object.hasOwn(value, 'literal')) term(value, path, visit)
+}
+
+function callReads(call: Readonly<Record<string, unknown>>, at: string, visit: Visit) {
+  for (const part of ['parameters', 'requestBody']) {
+    if (call[part] === undefined) continue
+    for (const [name, value] of Object.entries(objectOf(call[part]))) {
+      const path = at + pointer(part, name)
+      // (the inputs and the new of an evaluate are objects of values, whatever their names)
+      if (part === 'requestBody' && call.operationId === 'evaluate_decision' && (name === 'inputs' || name === 'new')) {
+        for (const [column, arg] of Object.entries(objectOf(value))) valueReads(arg, path + pointer(column), visit)
+      } else valueReads(value, path, visit)
+    }
+  }
+}
 
 // Locate just the strings to edit in already parsed JSON. Keeping the original
 // text also keeps literal scale (1.00), whitespace and escapes outside the edits.
@@ -39,56 +109,58 @@ function locations(text: string) {
   return strings
 }
 
-/** Review a local, flat Flow draft. Unknown shapes disable the whole rename.
+/** Review a local Flow draft: what each step reads of the steps before it, and a new name for one of them. Unknown shapes disable the whole rename.
  * The server still validates references, types and permissions at save. */
 export function inspectFlowDraft(text: string) {
   if (!keepsNumbers || text.length > 65536) return
   try {
-    const doc = parseJson(text)
-    if (!isRecord(doc) || !Array.isArray(doc.steps) || !doc.steps.length ||
-      Object.keys(doc).some(key => key !== 'steps' && key !== 'trigger')) return
-    if (doc.trigger !== undefined && (!isRecord(doc.trigger) || typeof doc.trigger.type !== 'string' ||
-      Object.keys(doc.trigger).some(key => key !== 'type'))) return
+    const doc = objectOf(parseJson(text), ['steps', 'trigger'])
+    if (doc.trigger !== undefined) objectOf(doc.trigger, ['type', 'criteria', 'fields', 'schedule', 'at'])
     const strings = locations(text)
     const ids = new Map<string, string>()
     const outputs = new Set<string>()
     const reads: ReadSite[] = []
-    const visit = (site: ReadSite) => {
-      const id = stepOf(site.name)
-      if (id === undefined ? doc.trigger === undefined : !outputs.has(site.name)) throw new SyntaxError()
-      reads.push(site)
-    }
-    for (let i = 0; i < doc.steps.length; i++) {
-      const step: unknown = doc.steps[i]
-      if (!isRecord(step) || Object.keys(step).some(key => !stepKeys.includes(key))) return
-      const id = step.stepId
-      if (typeof id !== 'string' || !stepName(id) || ids.has(id)) return
-      if ((typeof step.operationId === 'string') === (typeof step.delay === 'string')) return
-      if (step.outputs !== undefined && (!isRecord(step.outputs) ||
-        Object.values(step.outputs).some(v => typeof v !== 'string' || !v.startsWith('$response.body#/')))) return
-      const at = '/steps/' + String(i)
-      if (step.when !== undefined) {
-        const guard = inspectCondition(step.when)
-        if (!guard) return
-        for (const site of guard.reads) visit({ ...site, pointer: at + '/when' + site.pointer })
+    const walk = (steps: unknown, base: string, body: boolean) => {
+      const visit = (site: ReadSite) => {
+        const known = site.name.startsWith('$input.') ? doc.trigger !== undefined : site.name.startsWith('$item.') ? body : outputs.has(site.name)
+        if (!known) throw new SyntaxError()
+        reads.push(site)
       }
-      for (const key of ['parameters', 'requestBody']) {
-        const body = step[key]
-        if (body === undefined) continue
-        if (!isRecord(body)) return
-        for (const [field, value] of Object.entries(body)) {
-          const path = at + pointer(key, field)
-          if (key === 'requestBody' && step.operationId === 'evaluate_decision' && field === 'inputs') {
-            if (!isRecord(value)) return
-            for (const [column, arg] of Object.entries(value)) flowValue(arg, path + pointer(column), visit)
-          } else flowValue(value, path, visit)
+      if (items(steps).length === 0) throw new SyntaxError()
+      const kept: string[] = []
+      items(steps).forEach((one, i) => {
+        const step = objectOf(one, body ? bodyKeys : stepKeys)
+        const at = base + '/' + String(i)
+        const id = step.stepId
+        if (typeof id !== 'string' || !stepName(id) || ids.has(id)) throw new SyntaxError()
+        ids.set(id, at + '/stepId')
+        if (['operationId', 'delay', 'wait', 'each'].filter(key => step[key] !== undefined).length !== 1) throw new SyntaxError()
+        if (step.when !== undefined) conditionReads(step.when, at + '/when', visit)
+        callReads(step, at, visit)
+        if (step.wait !== undefined) {
+          const wait = objectOf(step.wait, ['record', 'until', 'timeout', 'deadline'])
+          valueReads(objectOf(wait.record, ['resource', 'id']).id, at + '/wait/record/id', visit)
+          conditionReads(wait.until, at + '/wait/until', visit)
+          if (wait.deadline !== undefined) valueReads(wait.deadline, at + '/wait/deadline', visit)
         }
-      }
-      if (isRecord(step.outputs)) {
-        for (const name of Object.keys(step.outputs)) outputs.add('$steps.' + id + '.' + name)
-      }
-      ids.set(id, at + '/stepId')
+        if (step.each !== undefined) {
+          callReads(objectOf(step.each, ['operationId', 'parameters']), at + '/each', visit)
+          walk(step.steps, at + '/steps', true)
+        }
+        const names = Object.keys(objectOf(step.outputs ?? {}))
+        if (step.expect !== undefined) names.push('code', 'row')
+        if (step.each !== undefined) names.push('count', 'failed')
+        if (step.outputs === undefined && step.operationId !== undefined) names.push('ids', 'first') // (of a list: the text does not say which call is one)
+        for (const name of names) {
+          kept.push('$steps.' + id + '.' + name)
+          outputs.add('$steps.' + id + '.' + name)
+        }
+        if (step.end !== undefined) conditionReads(step.end, at + '/end', visit)
+        if (step.compensate !== undefined) callReads(objectOf(step.compensate, callKeys), at + '/compensate', visit)
+      })
+      if (body) for (const name of kept) outputs.delete(name) // a body is read in the body alone
     }
+    walk(doc.steps, '/steps', false)
     return {
       steps: [...ids.keys()], reads,
       rename(from: string, to: string) {

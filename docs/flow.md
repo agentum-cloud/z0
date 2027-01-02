@@ -256,7 +256,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   secret.
 - What the save says of a definition it keeps is in `flow_version.warnings`, `{field, code, detail}` (`field` a JSON Pointer, as a fault's) as a decision version's ([policy](policy-reference.md)). The save writes it, never a client; a warning never refuses.
 
-  **One code: `expect_unreachable`.** It is a call of an action whose step lists `action_refused`, when no allow row of the table in force of its target may judge a patch by a run of the flow.
+  **Two codes.** `step_may_be_skipped` is a reference to a step that may not have run ("If, else if, else" below).
+
+  **`expect_unreachable`** is a call of an action whose step lists `action_refused`, when no allow row of the table in force of its target may judge a patch by a run of the flow.
   A call of an action on a record past its `From` is judged as a patch, so that table refuses it (403, an incident) before the `From` is checked, and the expect is never met. **Name the deny row that refuses it**, `{"row": "<key>"}` (above).
 
   - **What the scan binds.** Each row as a run acts: the action `patch`, `$request.kind` `service`, `$request.anonymous` false, no `$request.handler`, `$actor.id` the flow's id, every other fact (the run's chain, its token) unknown.
@@ -269,6 +271,41 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - An `operationId` that is none lists the ones a step may call that are close to it.
 - The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json`, and under `$defs` of the
   `input_schema` of a row of `/catalogue.json`; its conditions refer to `z0_condition`. The `definition` field links it.
+
+### If, else if, else
+
+A flow has no branch of its own: cases are plain steps, one after another, whose `when` say it. The first case has its condition `c1`, the second
+`all[not c1, c2]`, and the else `all[not c1, not c2]`:
+
+```json
+{"trigger": {"type": "refund_request.create"},
+ "steps": [
+  {"stepId": "look", "when": {"field": "$input.amount", "gt": 1000}, "operationId": "create_review",
+   "requestBody": {"refund_request_id": "$input.id"}, "outputs": {"review": "$response.body#/id"}},
+  {"stepId": "tell", "when": {"all": [{"field": "$input.amount", "gt": 1000}, {"field": "$input.channel", "eq": "phone"}]}, "operationId": "create_call",
+   "requestBody": {"review_id": "$steps.look.review"}},
+  {"stepId": "hold", "when": {"all": [{"not": {"field": "$input.amount", "gt": 1000}}, {"field": "$input.channel", "eq": "web"}]}, "operationId": "hold_refund_request",
+   "parameters": {"id": "$input.id"}},
+  {"stepId": "pay", "when": {"all": [{"not": {"field": "$input.amount", "gt": 1000}}, {"not": {"field": "$input.channel", "eq": "web"}}]},
+   "operationId": "create_payout", "requestBody": {"refund_request_id": "$input.id"}}]}
+```
+
+- **The first case whose condition is true runs**, and a later one that cannot be computed is not asked for. Where the answer hangs on a condition that cannot be
+  computed, the run is an incident `when` at that step: it runs no else, and that step sends nothing.
+- **Write the opposite of a condition as `not`.** `ne` in place of `not` and `eq` is another condition: where the field is empty both `eq` and `ne` are undetermined.
+- **A condition of a case reads no `now`**: each step has its own instant, so the `not` of it in a later step may be asked of another.
+- `readBranches` and `writeBranches` of the [SDK](../contrib/ui/web/packages/sdk/README.md) write this form and know it again.
+
+**What the save says of a reference to a step that did not run.** A step whose `when` was false has no output, and a run that needs one stops there.
+
+- **Refused, `step_never_ran`, at the reference**: the step it reads surely did not run whenever this one does. One `when` has a condition and the other its `not`, each as
+  the whole or as a member of an `all`. They are the same by their JSON (a number by its value, the members of an object in any order) and read no `now`.
+  The reference stands in what is sent, waited for, listed or undone, or in the `when` as such a member itself.
+  One beside other values of an `in` or a `has` is not refused.
+- **A warning, `step_may_be_skipped`, at the reference**: any other reference to a step whose condition this step does not have too. A step has it with every member of its
+  `all`, and with more beside them. One that reads `now` is never the same in two steps.
+- A step in the body of an `each` runs under the `when` of the `each` too. A step that reads its own output is told nothing.
+- A save lists at most 100 of these warnings.
 
 ## What a version needs
 

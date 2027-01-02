@@ -174,16 +174,19 @@ const WarnExpectUnreachable = "expect_unreachable"
 type Patchable func(ctx context.Context, resource, flowID string) (patch, inForce bool, err error)
 
 // warnings are what the save of a version of the flow flowID says of the definition root it keeps, as {field, code, detail}, the form of a
-// decision version's; nil for none. expect_unreachable: a call step (one of an each's body too) of an action that lists action_refused in
+// decision version's; nil for none. step_may_be_skipped: a reference to a step that may not have run ([maySkip]).
+//
+// expect_unreachable: a call step (one of an each's body too) of an action that lists action_refused in
 // expect, where no allow row of the table in force of the action's resource may judge a patch by a run of the flow (the flow's id, a
 // service). A call of an action on a record past its From is judged as a patch, so that table refuses it (a 403, an incident) before the From
 // check, and action_refused never comes. It warns and never refuses: the table may change before the run, and with no table in force it says
 // nothing. The table is read only through the caller's get of its decision, as a step's decision is ([catalogue.decision]; own: the seed's
 // save): one the caller may not read says nothing, so the save tells no fact of a table its caller cannot see.
 func (c *catalogue) warnings(ctx context.Context, root any, flowID string, own bool) (out []any, err error) {
+	out = maySkip(root)
 	steps, err := StepsOf(root)
 	if c.patchable == nil || err != nil { // a definition the driver cannot read is the check's to refuse, and the run's to stop
-		return nil, nil
+		return out, nil
 	}
 	var walk func(at string, ss []Step) error
 	walk = func(at string, ss []Step) error {

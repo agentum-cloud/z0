@@ -1,0 +1,51 @@
+[
+  {
+    "name": "a value of the other branch",
+    "definition": {
+      "trigger": { "type": "refund_request.create" },
+      "steps": [
+        { "stepId": "web", "when": { "field": "$input.channel", "eq": "web" }, "operationId": "create_payout", "requestBody": { "refund_request_id": "$input.id", "amount": 1 }, "outputs": { "paid": "$response.body#/amount" } },
+        { "stepId": "shop", "when": { "not": { "field": "$input.channel", "eq": "web" } }, "operationId": "create_payout", "requestBody": { "refund_request_id": "$input.id", "amount": { "*": [{ "ref": "$steps.web.paid" }, 2] } } }
+      ]
+    },
+    "errors": [{ "code": "step_never_ran", "field": "/definition/steps/1/requestBody/amount/*/0/ref" }]
+  },
+  {
+    "name": "a condition on the other branch",
+    "definition": {
+      "trigger": { "type": "refund_request.create" },
+      "steps": [
+        { "stepId": "web", "when": { "field": "$input.channel", "eq": "web" }, "operationId": "create_payout", "requestBody": { "refund_request_id": "$input.id", "amount": 1 }, "outputs": { "paid": "$response.body#/amount" } },
+        { "stepId": "shop", "when": { "all": [{ "not": { "field": "$input.channel", "eq": "web" } }, { "field": "$steps.web.paid", "gt": 0 }] }, "delay": "1h" }
+      ]
+    },
+    "errors": [{ "code": "step_never_ran", "field": "/definition/steps/1/when/all/1/field" }]
+  },
+  {
+    "name": "a later step",
+    "definition": {
+      "trigger": { "type": "refund_request.create" },
+      "steps": [
+        { "stepId": "first", "operationId": "create_payout", "requestBody": { "refund_request_id": "$input.id", "amount": "$steps.second.paid" } },
+        { "stepId": "second", "operationId": "create_payout", "requestBody": { "refund_request_id": "$input.id", "amount": 1 }, "outputs": { "paid": "$response.body#/amount" } }
+      ]
+    },
+    "errors": [{ "code": "unknown_path", "field": "/definition/steps/0/requestBody/amount" }]
+  },
+  {
+    "name": "a name that is not there",
+    "definition": {
+      "trigger": { "type": "refund_request.create" },
+      "steps": [{ "stepId": "first", "when": { "field": "$steps.nobody.paid", "gt": 0 }, "delay": "1h" }]
+    },
+    "errors": [{ "code": "unknown_path", "field": "/definition/steps/0/when/field" }]
+  },
+  {
+    "name": "a record, of a schedule",
+    "definition": {
+      "trigger": { "schedule": { "every": "24h" } },
+      "steps": [{ "stepId": "first", "operationId": "create_payout", "requestBody": { "refund_request_id": "$input.id", "amount": 1 } }]
+    },
+    "errors": [{ "code": "unknown_path", "field": "/definition/steps/0/requestBody/refund_request_id" }]
+  }
+]

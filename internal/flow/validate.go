@@ -101,6 +101,11 @@ func validate(def []byte, c *catalogue, now time.Time, decision func(string) (st
 			break
 		}
 		v.top(root)
+		skipped(root, func(at, step string, never bool) {
+			if never {
+				v.fail(at, FaultStepNeverRan, "the step "+step+" never ran when this one runs: the `when` of one has a condition and that of the other its not. Read a step that ran, or move this one")
+			}
+		})
 	}
 	for i := range v.errs { // a pointer names a member that is there: a member that is missing is told at the object that lacks it
 		for v.errs[i].Field != base {

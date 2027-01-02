@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -4834,4 +4836,143 @@ func TestARecordProjectionKeepsNestedNulls(t *testing.T) {
 			t.Errorf("projection changed the JSON or supplied absent due: %s", got)
 		}
 	})
+}
+
+// ---- flow_branches ----
+
+// flowRefusal is a definition that the save refuses, with the code and the place of each fault; the tests of the SDK read the same file.
+type flowRefusal struct {
+	Name       string
+	Definition json.RawMessage
+	Errors     []struct{ Code, Field string }
+}
+
+func flowRefusals(t *testing.T) (out []flowRefusal) {
+	t.Helper()
+	b, err := os.ReadFile("contrib/ui/web/packages/sdk/src/__fixtures__/flow-refusals.json")
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil || len(out) < 5 {
+		t.Fatalf("%d refusals: %v", len(out), err)
+	}
+	return out
+}
+
+// TestAReferenceThatCannotBeReadIsRefusedAlikeEverywhere: a version whose step reads the output of a branch that never ran with it, of a later step, of none, or
+// a record that its trigger does not give is refused at the place of the reference, and one that reads a step that may be skipped is kept with a warning there:
+// the same over REST, in a dry run of a batch and through MCP.
+func TestAReferenceThatCannotBeReadIsRefusedAlikeEverywhere(t *testing.T) {
+	t.Parallel()
+	ts, save := definitionApp(t)
+	_, plain := save(`{"steps":[{"stepId":"a","delay":"1h"}]}`)
+	flow := flowOf(t, plain)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	versions := hrefOf(t, cs, "/flow_versions")
+	each := func(def string, check func(how, answer string)) {
+		_, rest := save(def)
+		check("REST", rest)
+		body := `{"flow_id":"` + flow + `","definition":` + def + `}`
+		_, _, batch := hdo(t, "POST", ts.URL+"/batch", `{"dry_run":true,"operations":[{"resource":"flow_versions","op":"create","body":`+body+`}]}`)
+		check("a dry run", batch)
+		var input map[string]any
+		if err := json.Unmarshal([]byte(body), &input); err != nil {
+			t.Fatal(err)
+		}
+		said, _ := tool(t, cs, "run", map[string]any{"href": versions, "control": "create", "input": input})
+		check("MCP", said)
+	}
+	for _, c := range flowRefusals(t) {
+		each(string(c.Definition), func(how, answer string) {
+			if got := flowFaults(answer, "errors"); !slices.Equal(got, c.Errors) {
+				t.Errorf("%s by %s: %v, want %v: %s", c.Name, how, got, c.Errors, answer)
+			}
+		})
+	}
+	each(`{`+onCreate+`"steps":[{"stepId":"a","when":{"field":"$input.amount","gt":100},"operationId":"create_payout","requestBody":{"refund_request_id":"$input.id","amount":1},"outputs":{"x":"$response.body#/amount"}},`+
+		`{"stepId":"b","delay":"1h","end":{"field":"$steps.a.x","eq":1}}]}`, func(how, answer string) {
+		if got := fmt.Sprint(flowFaults(answer, "warnings")); got != "[{step_may_be_skipped /definition/steps/1/end/field}]" {
+			t.Errorf("the warnings by %s: %s: %s", how, got, answer)
+		}
+	})
+}
+
+// flowFaults are the code and the field of each entry of the first member so named in the answer, at any depth.
+func flowFaults(answer, member string) (out []struct{ Code, Field string }) {
+	i := strings.Index(answer, `"`+member+`":[`)
+	if i < 0 {
+		return nil
+	}
+	_ = json.NewDecoder(strings.NewReader(answer[i+len(member)+3:])).Decode(&out)
+	return out
+}
+
+// TestTheFirstTrueCaseRuns: "if, else if, else" as the `when` of plain steps, c1, all[not c1, c2] and all[not c1, not c2]: with each of the two true, false or
+// undetermined, the first case that is true runs and no other, whatever a later one is; where the answer hangs on one that is undetermined the run stops at
+// that step with the code `when`, runs no else and writes nothing. So does a step whose condition is the not of one. It is the same after a restart, and after a
+// retry that follows it.
+func TestTheFirstTrueCaseRuns(t *testing.T) {
+	t.Parallel()
+	conds := map[byte]string{'T': `{"field":"$input.amount","gt":3}`, 'F': `{"field":"$input.amount","lt":3}`, 'U': `{"field":"$input.note","eq":"x"}`}
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+	w, ts := boot()
+	fid := w.make("/flows", `{"name":"cases"}`)
+	w.rows(fid)
+	type result struct{ name, run, stops string }
+	var runs []result
+	wrote := map[float64]bool{}
+	start := func(name, want string, whens ...string) {
+		first := float64(10 * (len(runs) + 1))
+		defs := make([]string, len(whens))
+		for i, when := range whens {
+			defs[i] = fmt.Sprintf(`{"stepId":"s%d","when":%s,"operationId":"create_refund","requestBody":{"amount":%v}}`, i, when, first+float64(i))
+		}
+		defs = append(defs, fmt.Sprintf(`{"stepId":"after","operationId":"create_refund","requestBody":{"amount":%v}}`, first+9))
+		vid := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defT(defs...)+`}`)
+		r := result{name: name, run: w.startIn(map[string]any{"amount": 5}, fid, vid, "bob", model.NewID(), "k-"+name)}
+		if step, stops := strings.CutPrefix(want, "stops "); stops {
+			r.stops = step
+		} else {
+			wrote[first+9] = true
+			if want != "" {
+				wrote[first+float64(want[1]-'0')] = true
+			}
+		}
+		runs = append(runs, r)
+	}
+	for pair, want := range map[string]string{"TT": "s0", "TF": "s0", "TU": "s0", "FT": "s1", "FF": "s2", "FU": "stops s1", "UT": "stops s0", "UF": "stops s0", "UU": "stops s0"} {
+		a, b := conds[pair[0]], conds[pair[1]]
+		start(pair, want, a, `{"all":[{"not":`+a+`},`+b+`]}`, `{"all":[{"not":`+a+`},{"not":`+b+`}]}`)
+	}
+	for c, want := range map[byte]string{'T': "", 'F': "s0", 'U': "stops s0"} {
+		start("not "+string(c), want, `{"not":`+conds[c]+`}`)
+	}
+	check := func(when string) {
+		t.Helper()
+		for _, r := range runs {
+			if r.stops != "" {
+				w.incidentAt(r.run, fl.IncidentWhen, r.stops)
+			} else if status := w.ends(r.run); status != fl.RunCompleted {
+				t.Errorf("%s, %s: %s %v", r.name, when, status, w.run(r.run))
+			}
+		}
+		got := map[float64]bool{}
+		_, page := w.call("GET", "/refunds?limit=100", "")
+		items, _ := page["items"].([]any)
+		for _, x := range items {
+			got[x.(map[string]any)["amount"].(float64)] = true
+		}
+		if len(items) != len(wrote) || !maps.Equal(got, wrote) {
+			t.Errorf("%s: %d were made, of %v, want %v", when, len(items), got, wrote)
+		}
+	}
+	check("at first")
+	w = restarted(t, w, ts, boot)
+	check("after a restart")
+	for _, r := range runs {
+		if r.stops != "" && w.move(r.run, "retry") != 200 {
+			t.Errorf("%s: no retry", r.name)
+		}
+	}
+	check("after a retry")
 }

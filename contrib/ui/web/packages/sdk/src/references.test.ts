@@ -45,7 +45,43 @@ it('rejects partial renames, including unknown nodes, forward references, duplic
     text.replace('ask.price', 'foo.price'), flow({ amount: { future: { ref: price } } }),
     text.replace('"trigger"', '"missing"'),
   ]) expect(inspectFlowDraft(draft)).toBeUndefined()
-  expect(inspectFlowDraft(flow({ tag: { literal: price } }, { field: min, eq: price }))).toBeUndefined()
+  // a string beside an operator is a text, as the service reads it
+  const text2 = flow({ tag: { literal: price } }, { field: min, eq: price })
+  expect(inspectFlowDraft(text2)?.reads.map(site => site.name)).toEqual([min])
+  expect(inspectFlowDraft(text2)?.rename('ask', 'request')?.text).toBe(text2.replace('"stepId":"ask"', '"stepId":"request"'))
+})
+
+it('renames a step wherever it is read, in every kind of step, and nowhere else', () => {
+  const definition = {
+    trigger: { type: 'order.create', criteria: { field: '$input.size', gt: 3 } },
+    steps: [
+      { stepId: 'x', operationId: 'get_offer', parameters: { id: '$input.id' }, outputs: { at: '$response.body#/due', n: '$response.body#/unit' }, expect: ['action_refused'],
+        end: { field: '$steps.x.n', eq: 0 }, compensate: { operationId: 'void_offer', parameters: { id: '$steps.x.n' }, requestBody: { why: { concat: ['$steps.x.n', { ref: '$steps.x.code' }] } } } },
+      { stepId: 'xy', operationId: 'get_offer', parameters: { id: '$steps.x.n' }, outputs: { n: '$response.body#/unit' } },
+      { stepId: 'w', when: { any: [{ not: { field: '$steps.x.n', in: [1, { ref: '$steps.x.n' }, '$steps.x.n'] } }, { field: '$steps.xy.n', eq: { ref: '$steps.x.n' } }] },
+        wait: { record: { resource: 'order', id: '$steps.x.n' }, until: { field: 'state', eq: 'paid' }, deadline: '$steps.x.at' }, expect: ['wait_timeout'] },
+      { stepId: 'e', each: { operationId: 'list_orders', parameters: { size_lt: '$steps.x.n', due_lt: { now: '24h' } } }, steps: [
+        { stepId: 'sub', when: { field: '$item.size', gt: { '*': [2, { ref: '$steps.x.n' }] } }, operationId: 'create_note', requestBody: { n: '$steps.x.n' }, outputs: { n: '$response.body#/unit' } },
+        { stepId: 'next', operationId: 'create_note', requestBody: { n: { '+': [{ ref: '$steps.sub.n' }, 1] }, tag: { literal: '$steps.sub.n' } } },
+      ] },
+      { stepId: 'ask', operationId: 'evaluate_decision', parameters: { id: 'limits' }, requestBody: { action: 'pay', inputs: { literal: '$steps.x.n', n: '$steps.e.count' }, new: { n: '$steps.x.n' } } },
+    ],
+  }
+  const text = JSON.stringify(definition, null, 2)
+  const review = inspectFlowDraft(text)
+  const renamed = review?.rename('x', 'offer')
+  expect(renamed?.edits.map(edit => edit.pointer)).toEqual(['/steps/0/stepId', '/steps/0/end/field', '/steps/0/compensate/parameters/id', '/steps/0/compensate/requestBody/why/concat/1/ref',
+    '/steps/1/parameters/id', '/steps/2/when/any/0/not/field', '/steps/2/when/any/0/not/in/1/ref', '/steps/2/when/any/1/eq/ref', '/steps/2/wait/record/id', '/steps/2/wait/deadline',
+    '/steps/3/each/parameters/size_lt', '/steps/3/steps/0/when/gt/*/1/ref', '/steps/3/steps/0/requestBody/n', '/steps/4/requestBody/inputs/literal', '/steps/4/requestBody/new/n'])
+  // what is left of the old name are two texts: one beside other texts, one in a list
+  expect(renamed?.text.match(/\$steps\.x\./g)).toHaveLength(2)
+  expect(inspectFlowDraft(renamed?.text ?? '')?.rename('offer', 'x')?.text).toBe(text)
+  expect(review?.rename('sub', 'made')?.edits.map(edit => edit.pointer)).toEqual(['/steps/3/steps/0/stepId', '/steps/3/steps/1/requestBody/n/+/0/ref'])
+  for (const to of ['xy', 'sub', 'undo', 'X', 'a-b', '', '9']) expect(review?.rename('x', to)).toBeUndefined()
+  for (const broken of [
+    text.replace('"$steps.e.count"', '"$steps.sub.n"'), text.replace('"$steps.e.count"', '"$item.size"'), text.replace('"timeout"', '"later"').replace('"deadline"', '"later"'),
+    text.replace('"stepId": "next"', '"stepId": "x"'), text.replace('"when": {\n            "field": "$item.size"', '"wait": {}, "when": {\n            "field": "$item.size"'),
+  ]) expect(inspectFlowDraft(broken)).toBeUndefined()
 })
 
 it('distinguishes null tests, null reads, invalid samples and exact comparisons', () => {

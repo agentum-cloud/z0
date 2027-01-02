@@ -12,7 +12,7 @@ import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type Doc, type Failure, type Result, ForeignHrefError } from '@agentum-cloud/z0-sdk'
-import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber, wouldApprove, wouldDo } from './client.js'
+import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber, putFirst, wouldApprove, wouldDo } from './client.js'
 
 interface Exchange {
   readonly request: { readonly method: string; readonly path: string; readonly headers: Record<string, string>; readonly body?: unknown }
@@ -136,6 +136,13 @@ test('a rule is tried as somebody else, and what is missing is named', async () 
   assert.equal(await wouldApprove(asking(422, { status: 422, title: 'Refused', code: 'not_shown', detail: 'd', field: '/rows/0/when' }), rule, table, 'i1', 'bob'), 'not_shown /rows/0/when')
   const missing = { status: 400, title: 'Bad Request', code: 'invalid_body', detail: 'd', errors: [{ field: '/facts/$request.token', code: 'required', detail: 'd' }] }
   assert.equal(await wouldApprove(asking(400, missing), rule, table, 'i1', 'bob'), 'invalid_body /facts/$request.token')
+})
+
+test('a case is put before the others of a branch, and each condition is written anew', () => {
+  const [big, web, old] = [{ field: '$input.amount', gt: 1000 }, { field: '$input.channel', eq: 'web' }, { field: '$input.age', gt: 30 }]
+  const steps = [{ stepId: 'look', when: big, delay: '1h' }, { stepId: 'hold', when: { all: [{ not: big }, web] }, delay: '2h' }, { stepId: 'pay', when: { all: [{ not: big }, { not: web }] }, delay: '3h' }]
+  assert.deepEqual(putFirst(steps, old, { stepId: 'drop', delay: '4h' })?.map((step) => step.when),
+    [old, { all: [{ not: old }, big] }, { all: [{ not: old }, { not: big }, web] }, { all: [{ not: old }, { not: big }, { not: web }] }])
 })
 
 test('a stale version is a conflict', async () => {

@@ -124,13 +124,3 @@ export function inspectCondition(when: unknown) {
     return
   }
 }
-
-// A Flow value has a direct reference shorthand. Inside terms, only a ref reads a source.
-export function flowValue(value: unknown, path: string, visit: Visit) {
-  if (typeof value === 'string') {
-    if (value.startsWith('$')) source(value, path, 'direct', visit)
-    return
-  }
-  if (typeof value === 'boolean' || (isRecord(value) && Object.keys(value).length === 1 && Object.hasOwn(value, 'literal'))) return
-  term(value, path, visit, 0)
-}

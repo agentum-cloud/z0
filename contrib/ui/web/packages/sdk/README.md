@@ -62,6 +62,7 @@ import {
   type BatchOperation,
   type Doc,
   type Failure,
+  type FlowStep,
   type Hypermedia,
   type Result,
   createApiClient,
@@ -69,6 +70,8 @@ import {
   createTransport,
   isWrite,
   newDraft,
+  readBranches,
+  writeBranches,
 } from '@agentum-cloud/z0-sdk'
 import type { components, paths } from './api.js'
 
@@ -205,14 +208,32 @@ keep the original text, and use `parseJson`. If the runtime cannot retain the di
 The create-version form offers local checks on a supported draft. They make no request and confer no permission to save, activate or run.
 Use the ordinary version controls and let the server validate the complete document.
 
-- `inspectFlowDraft(text)` lists reads with their JSON pointers for a flat draft of calls and delays. It recognizes fields, explicit refs and
-  direct values. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
-  A collision, unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, JSON keys,
+- `inspectFlowDraft(text)` lists what each step of a draft reads of the others, with JSON pointers: in `when` and `end`, in the values a call sends, in a wait, in an `each`
+  and its body, and in what undoes a step. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
+  A name that is taken or not allowed, an unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, texts in a condition, JSON keys,
   extractor paths and the spelling of numbers are preserved. The local limit is 65,536 UTF-16 code units.
 - `inspectCondition(when)` checks the numeric guard of a step of a flow. Its `trySample` takes
   numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples.
   A trial supplies hypothetical values and cannot verify a resource schema. A rule is tried by the service, with `evaluate`.
   It covers comparisons, null tests, all, any, not and the four basic arithmetic operators. Unsupported shapes return undefined.
+
+### If, else if, else
+
+A definition has no branch: [cases are plain steps](https://github.com/agentum-cloud/z0/blob/main/docs/flow.md#if-else-if-else) whose `when` are `c1`, `all[not c1, c2]` and
+`all[not c1, not c2]`. `readBranches(steps)` gives the steps of a definition, or of the body of an `each`, as parts in their order: a plain step, or a branch with its `cases` and the steps
+of its else, `otherwise`. `writeBranches(parts)` writes every `when` of a branch anew:
+
+```ts
+export function putFirst(steps: readonly FlowStep[], when: FlowStep, step: FlowStep): FlowStep[] | undefined {
+  const parts = readBranches(steps)
+  return parts && writeBranches(parts.map((part) => ('step' in part ? part : { ...part, cases: [{ when, steps: [{ step, also: [] }] }, ...part.cases] })))
+}
+```
+
+- A case is taken away, moved or changed in the same way. A step keeps in `also` what it asks beside the condition of its case, and the first step of a case or an else asks nothing more.
+- Only this form is a branch. Steps that are one node off are plain steps, and so is a branch in a branch. Reading and writing again changes nothing.
+- `writeBranches` is undefined for parts that would be read as others: a case with no step, or a condition of a case that reads `now` or a step of the branch itself.
+- A branch left with one case and no else becomes plain steps with that condition.
 
 ### A wait followed by one action
 
