@@ -17,7 +17,7 @@ import { textOf } from '../logic/fields'
 import { isOfFlow, isRefused } from '../logic/questions'
 import type { Warning } from '../logic/rule'
 import { leftBehind, madeWith, unseenIn, withoutLines } from '../logic/rule-also'
-import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, partsOfLine, rowAt, spotsOf, stillSaid, takeAt, waitsIn, withFields } from '../logic/rule-edit'
+import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, partsOfLine, rowAt, spotsOf, stillSaid, waitsIn, withFields } from '../logic/rule-edit'
 import { type Place, type RowWords, fieldWord, inputsIn, inputsOf, isNeutral, placeIn, placesOf, quotedNames, rowsIn } from '../logic/words'
 import { Idle } from './rule'
 import { Advanced, type Changes, LetThemSee, Makes, Missing, Opens, Part, type PartProps, Small } from './rule-parts'
@@ -252,7 +252,7 @@ function Foot({ changes: { onMore, onTake, nameOf }, table, i, line, name, onDon
           {t('line.copy')}
         </Button>
       )}
-      <Button type="button" variant="outline" size="sm" aria-expanded={made.length === 0 ? undefined : asking} onClick={(event) => { if (event.detail < 2) { if (made.length > 0) setAsking(!asking); else onTake(takeAt(table, rowAt(i)), line, name) } }}>
+      <Button type="button" variant="outline" size="sm" aria-expanded={made.length === 0 ? undefined : asking} onClick={(event) => { if (event.detail < 2) { if (made.length > 0) setAsking(!asking); else onTake(withoutLines(table, [line]), line, name) } }}>
         <Trash2 aria-hidden="true" />
         {t('line.take')}
       </Button>
@@ -261,7 +261,7 @@ function Foot({ changes: { onMore, onTake, nameOf }, table, i, line, name, onDon
           <p id={id} role="alert">{t(waitsIn(table, i) ? 'line.take-held' : 'line.take-sight', { count: made.length, names: quotedNames(made.map(nameOf)) })}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(withoutLines(table, [line, ...made]), line, name) }}>{t('line.take-all', { count: made.length + 1 })}</Button>
-            <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(takeAt(table, rowAt(i)), line, name) }}>{t('line.take-alone')}</Button>
+            <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(withoutLines(table, [line]), line, name) }}>{t('line.take-alone')}</Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => { setAsking(false) }}>{t('edit.leave-it')}</Button>
           </div>
         </fieldset>

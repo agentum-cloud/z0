@@ -153,23 +153,24 @@ export function freshened(table: unknown, i: number, fresh: Fresh, asked: Asked,
 
 /**
  * The line by which the same people see the record that the `i`th line lets them take a step on, or `whom` in their place. `which`: of which records, which is still to be said
- * without it. Where that line names nobody it is to be said for whom, too.
+ * without it. Where that line names nobody it is to be said for whom, too; and where it lists its fields they see no others.
  */
 export function sightBeside(table: unknown, i: number, actions: readonly string[], fields: readonly string[] | undefined, whom?: string, which: readonly unknown[] = [BLANK]): { readonly table: unknown; readonly key: string } {
   const pieces = piecesOf(table, i).filter(({ cell, is }) => cell === 'who' && is !== 'open')
+  const own = literalAt(table, `${rowAt(i)}/then/fields`)
   const isNamed = pieces.some(({ is }) => is === 'subject' || is === 'advanced')
   const who = whom !== undefined ? [{ field: '$actor.id', eq: whom }, IN_PERSON] : [...(isNamed ? [] : [{ field: '$actor.id', eq: UNSAID }]), ...pieces.map(({ node }) => node)]
-  return given(addLine(table, { when: { all: [{ field: ACTION, in: SIGHT.filter((name) => actions.includes(name)) }, ...who, ...which] }, then: { effect: 'allow' } }), fields)
+  return given(addLine(table, { when: { all: [{ field: ACTION, in: SIGHT.filter((name) => actions.includes(name)) }, ...who, ...which] }, then: { effect: 'allow' } }), Array.isArray(own) ? own.map(String) : fields)
 }
 /**
  * Which records a line is of, as whoever only sees one can be asked it too: its cards, each of the record as it is. Undefined where something of it cannot be: these are then not the
- * same records. That a step is not their own says nothing of what they see.
+ * same records. That a step is not their own says nothing of what they see; and what is their own is not that of somebody else (`isOther`).
  */
-export function sameFor(table: unknown, i: number, names: readonly Name[]): readonly unknown[] | undefined {
+export function sameFor(table: unknown, i: number, names: readonly Name[], isOther = false): readonly unknown[] | undefined {
   const all = piecesOf(table, i).filter(({ cell, is }) => cell === 'when' && is !== 'not-own').map(({ node, is }) => {
     const [text, bare] = [JSON.stringify(node), turned(node)]
     const read = namesRead(bare, names)
-    return (is !== 'card' && is !== 'own') || /"\$(?:new|request)\./.test(text) || read.length === 0 || read.some(({ refused }) => refused.some((name) => SIGHT.includes(name))) ? undefined : bare
+    return (is !== 'card' && (is !== 'own' || isOther)) || /"\$(?:new|request)\./.test(text) || read.length === 0 || read.some(({ refused }) => refused.some((name) => SIGHT.includes(name))) ? undefined : bare
   })
   return all.includes(undefined) ? undefined : all
 }

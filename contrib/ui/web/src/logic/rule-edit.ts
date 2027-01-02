@@ -410,9 +410,9 @@ export const mayNest = (before: unknown, after: unknown, i: number, was = i): bo
   return !isTooDeep(after, i) || (isTooDeep(before, was) && deep(after, i) <= deep(before, was))
 }
 
-/** The same of every line that was there: one that somebody wrote by hand may nest so deep that nothing can come to it. */
+/** The same of every line that was there: one that somebody wrote by hand may nest so deep that nothing can come to it. (2 levels are not stopped where a line lists its fields: a save takes them there as long as few lines do, and says so where it does not.) */
 export const mayPut = (before: unknown, after: unknown): boolean =>
-  rowsIn(after).every((row, i) => { const k = rowsIn(before).findIndex((one) => one['key'] === row['key']); return k < 0 || mayNest(before, after, i, k) })
+  rowsIn(after).every((row, i) => { const k = rowsIn(before).findIndex((one) => one['key'] === row['key']); return k < 0 || levels(row['when']) <= 2 || mayNest(before, after, i, k) })
 
 /** The opposite of a condition, which is unknown where it is. */
 export function oppositeOf(node: unknown): unknown {

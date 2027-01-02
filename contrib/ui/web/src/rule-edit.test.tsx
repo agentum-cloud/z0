@@ -719,6 +719,20 @@ describe('a line', () => {
     expect([canonicalJson(rowsNow()), voters()]).toEqual([before, anybody])
   })
 
+  it('that waits for a list, taken away before one is chosen, leaves a rule that can be saved', async () => {
+    show(withLists(permission([row('all-read', 'allow', asks('get', 'list'))])), EDIT, appWithLists)
+    await screen.findByRole('table', { name: 'The lines' })
+    const line = await more()
+    fireEvent.click(toggle('Who', 'Everybody'))
+    fireEvent.click(toggle('What', 'Approve'))
+    fireEvent.click(toggle('May they?', 'Needs a yes'))
+    fireEvent.click(await within(line).findByRole('radio', { name: 'Of the people in a list alone' }))
+    await waitFor(() => { expect(line.textContent).toContain('No list is chosen yet') })
+    await press('Take this line away')
+    await waitFor(() => { expect(main()).toContain('Nothing changed yet') })
+    expect(isKept()).toBe(false)
+  })
+
   it('for everybody is one by a press that says so, and says it', async () => {
     show(world(), EDIT)
     const line = await choose('Bob approves')
@@ -790,6 +804,13 @@ describe('a line', () => {
     const NOT = { not: { field: '$request.writers', intersects: { set: [{ ref: '$actor.id' }, { ref: '$actor.via' }] } } }
     await waitFor(() => { expect(rowsNow().slice(-2)).toMatchObject([{ title: 'Kim: approve up to 100', when: { all: [asks('approve'), ...KIMS, PERSON, amount('lte', 100), NOT] } }, { title: 'Kim sees up to 100', when: { all: [asks('get', 'list'), ...KIMS, PERSON, amount('lte', 100)] } }]) })
     expect(screen.getByRole('region', { name: 'Kim: approve up to 100' }).textContent).not.toMatch(/has no limit|has to see/)
+  })
+
+  it('that lists its fields and nests as deep as a save takes it is given to somebody else', async () => {
+    const either = { any: [amount('lte', 5), { field: 'status', eq: 'draft' }] }
+    show(world({ table: permission([{ ...row('some', 'allow', either), then: { effect: 'allow', fields: ['number'] } }]) }), EDIT)
+    on(await choose('Some'), 'Owners')
+    await waitFor(() => { expect(rowsNow()[0]?.['when']).toEqual({ all: [either, { field: '$actor.owner', eq: true }] }) })
   })
 
   it('that stands too deep in itself takes nothing more, and says so', async () => {

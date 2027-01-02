@@ -500,7 +500,7 @@ describe.skipIf(url === '')('the judge', async () => {
         // who was refused is allowed: a person alone, and where the refusal spoke of them
         ? [['allowed', withMay(table, 0, 'allow', [table]), (__, asks) => isPerson(asks) && speaksOf(of, is, [BOB], asks)]]
         : [
-            ...(is.who === 'some' ? [['a flow and back', withSubject(there, 0, { ids: is.people }, false, true), (was: boolean, asks: Asks) => was && isPerson(asks)] as const] : []),
+            ...(is.who === 'some' ? [['a flow and back', withSubject(there, 0, { ids: is.people }, false, (id) => id === FLOW), (was: boolean, asks: Asks) => was && isPerson(asks)] as const] : []),
             ['refused and back', withMay(withMay(table, 0, 'deny', [table]), 0, 'allow', [withMay(table, 0, 'deny', [table]), table]), (was) => was],
           ]
       return changes.flatMap(([how, after, may]) => Array.from({ length: 3 }, () => ({ is, table, how, after, may, asks: request(of, is) })))
@@ -561,7 +561,7 @@ describe.skipIf(url === '')('the judge', async () => {
         const offer = (is: Offer['is']) => offersOf(next, at, asked, false).find((one) => one.is === is && one.refused.length === 0)
         const [own, state, number] = [offer('own'), offer('state'), offer('number')]
         const value = state?.name.among?.[0] ?? ''
-        const same = sameFor(table, i, of.names)
+        const same = sameFor(table, i, of.names, whom !== undefined)
         return [
           { key, names: ['get'], isOpen: true, after: next, may: () => false },
           { key, names: ['get'], isOpen: false, after: takeAt(next, blank), may: (asks) => sees(asks) && isThem(asks) },

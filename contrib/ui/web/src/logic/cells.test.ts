@@ -8,11 +8,12 @@ import { INPUTS, type Json, generator, isObject } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import type { Operation } from './catalogue'
-import { ALSO_AI, type Cell, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, type Piece, type Tag, WROTE, cellsOf, choicesIn, leftOutBy, namedBy, piecesOf, saidOf, spelled, withDoes, withHow, withLeftOut, withMay, withSubject } from './cells'
+import { ALSO_AI, type Cell, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, type Piece, type Subject, type Tag, WROTE, cellsOf, choicesIn, comesIn, leftOutBy, namedBy, piecesOf, saidOf, spelled, withDoes, withHow, withLeftOut, withMay, withSubject } from './cells'
 import type { Name } from './condition'
 import { spaced } from './fields'
-import { type Asked, type Fresh, ONE_YES, freshened, idsOf, offersOf, openLine, parted, sameFor, sightBeside, throughYes, votersIn, waitingFor, withNone, withOffer, yesIn } from './questions'
+import { type Asked, type Fresh, ONE_YES, freshened, idsOf, isOfFlow, offersOf, openLine, parted, sameFor, sightBeside, throughYes, votersIn, waitingFor, withNone, withOffer, yesIn } from './questions'
 import { BLANK, UNSAID, addCondition, groupIn, isTooDeep, isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, takeAt, unfinishedIn, waitsIn } from './rule-edit'
+import { withoutLines } from './rule-also'
 import { type Terms, placeIn, plain, rowsIn, sentence } from './words'
 
 const [BOB, KIM, FLOW] = ['1a2b3c4d-0000-4000-8000-000000000000', '2a2b3c4d-0000-4000-8000-000000000000', '3a2b3c4d-0000-4000-8000-000000000000']
@@ -270,19 +271,52 @@ describe('a new line', () => {
 
 describe('a line that is in the rule', () => {
   const [PEOPLE_TOO, SAVED] = [[IN_PERSON, ALSO_AI, { field: '$request.kind', ne: 'person' }], (effect: string, ...more: readonly unknown[]) => table([line(effect, [asks('approve'), ...more])])]
+  const isFlow = (id: string) => id === FLOW
   const how = (of: unknown) => all(of, 0).filter((node) => JSON.stringify(node).includes('"$request.kind"'))
   it('is for no AI by going to a flow and back, or from a flow to somebody, whoever it is', () => {
     for (const was of [IN_PERSON, ALSO_AI]) {
       const flow = withSubject(SAVED('allow', is(BOB), was), 0, { ids: [FLOW], isFlow: true })
       expect(how(flow)).toEqual([])
-      for (const subject of [{ ids: [BOB] }, { ids: [] }, 'owners', 'all', { count: PEOPLE.value }] as const) expect(how(withSubject(flow, 0, subject, false, true)), JSON.stringify(subject)).toEqual([IN_PERSON])
+      for (const subject of [{ ids: [BOB] }, { ids: [] }, 'owners', 'all', { count: PEOPLE.value }] as const) expect(how(withSubject(flow, 0, subject, false, isFlow)), JSON.stringify(subject)).toEqual([IN_PERSON])
       // (the sign-in that tells no person would let nobody in, and a refusal would be narrower)
-      expect(how(withSubject(flow, 0, { ids: [BOB] }, true, true))).toEqual([])
-      expect(how(withSubject(withMay(flow, 0, 'deny', []), 0, { ids: [BOB] }, false, true))).toEqual([])
-      expect(how(withSubject(flow, 0, { ids: [FLOW], isFlow: true }, false, true))).toEqual([])
+      expect(how(withSubject(flow, 0, { ids: [BOB] }, true, isFlow))).toEqual([])
+      expect(how(withSubject(withMay(flow, 0, 'deny', []), 0, { ids: [BOB] }, false, isFlow))).toEqual([])
+      expect(how(withSubject(flow, 0, { ids: [FLOW], isFlow: true }, false, isFlow))).toEqual([])
     }
     // somebody in the place of somebody comes as the line said, and nothing is brought to it
     for (const was of [[], ...PEOPLE_TOO.map((one) => [one])]) expect(how(withSubject(SAVED('allow', is(BOB), ...was), 0, { ids: [KIM] }))).toEqual(was)
+  })
+  it('lets no AI in by any way of four presses, but where one of them was for that', () => {
+    interface At { readonly of: unknown; readonly earlier: readonly unknown[]; readonly isPressed: boolean; readonly way: string }
+    const press = (at: At, name: string, next: (of: unknown) => unknown): At => ({ of: next(at.of), earlier: [at.of, ...at.earlier], isPressed: at.isPressed || name === 'also', way: `${at.way}, ${name}` })
+    /** What the line offers now, by the functions that the page calls. */
+    const pressesOf = (at: At): readonly At[] => {
+      const { of, earlier } = at
+      const ids = namedBy(piecesOf(of, 0))
+      const isOf = isOfFlow(of, 0, isFlow)
+      const isPeople = ids.length > 0 && !isOf
+      const ticked = (id: string) => { const mine = isFlow(id) === isOf ? ids : []; return mine.includes(id) ? mine.filter((one) => one !== id) : [...mine, id] }
+      const given = (name: string, subject: Subject) => press(at, name, (now) => withSubject(now, 0, subject, false, isFlow))
+      const mayBe = (effect: 'allow' | 'deny') => press(at, effect, (now) => withMay(now, 0, effect, [now, ...earlier], !isOf))
+      return [
+        given('Bob', { ids: ticked(BOB) }), given('Kim', { ids: ticked(KIM) }), given('the flow', { ids: ticked(FLOW), isFlow: true }), ...(isPeople ? [given('nobody', { ids: [] })] : []), ...(isOf ? [given('no flow', { ids: [], isFlow: true })] : []),
+        given('everybody', 'all'), given('owners', 'owners'), given('a list', { count: PEOPLE.value }), given('no list', { ids: [] }),
+        mayBe('allow'), mayBe('deny'), ...(isOf ? [] : [press(at, 'a yes', (now) => waitingFor(now, 0, ONE_YES, ASKED))]),
+        ...(isOf || literalAt(of, '/rows/0/then/effect') !== 'allow' ? [] : [press(at, 'also', (now) => withHow(now, 0, false))]),
+      ]
+    }
+    const faults = new Set<string>()
+    let ways = 0
+    for (const [way, of] of [['a flow', SAVED('allow', is(FLOW))], ['Bob in person', SAVED('allow', is(BOB), IN_PERSON)]] as const) {
+      let now: readonly At[] = [{ of, earlier: [], isPressed: false, way }]
+      for (let step = 0; step < 4; step++) {
+        now = now.flatMap(pressesOf)
+        for (const at of now) if (literalAt(at.of, '/rows/0/then/effect') === 'allow' && !isOfFlow(at.of, 0, isFlow) && !at.isPressed && comesIn(at.of, 0) !== 'alone') faults.add(at.way)
+        ways += now.length
+      }
+    }
+    expect([...faults].slice(0, 5)).toEqual([])
+    expect(ways).toBeGreaterThan(20_000)
   })
   it('that refused lets them in person, unless it said how they come, or what it allowed before', () => {
     const refuses = SAVED('deny', { field: 'amount', gt: 5 })
@@ -313,6 +347,12 @@ describe('whose yes a line waits for', () => {
     expect([yesIn(chosen, 0), unfinishedIn(chosen)]).toEqual([{ ...ONE_YES, voters: list }, []])
     expect([votersIn(list), votersIn(idsOf({ resource: 'member', edge: 'account_id', empty: [] })), votersIn(UNSAID), votersIn({ values: { resource: 'member', field: 'account_id', where: { field: 'size', gt: 1 } } })]).toEqual([{ resource: 'member', edge: 'account_id', only: { field: 'position', value: 'manager' } }, { resource: 'member', edge: 'account_id' }, undefined, undefined])
   })
+  it('goes with its line, with all that was counted for it alone', () => {
+    const waits = waitingFor(table([line('deny', [asks('approve')]), { ...OTHER, when: { field: '$input.people', gte: 1 } }], [PEOPLE]), 0, { ...ONE_YES, voters: list }, ASKED)
+    expect((literalAt(waits, '/inputs') as unknown[]).length).toBe(3)
+    expect(literalAt(withoutLines(waits, ['one']), '/inputs')).toEqual([PEOPLE])
+    expect(literalAt(withoutLines(waits, ['one', 'other']), '/inputs')).toEqual([])
+  })
   it('is read as it was written, and another choice of it leaves nothing behind', () => {
     for (const yes of [ONE_YES, { n: 3, writer: true, ai: false }, { n: 1, writer: true, ai: true, voters: list }]) {
       const waits = waitingFor(waitingFor(of, 0, { ...ONE_YES, voters: list }, ASKED), 0, yes, ASKED)
@@ -342,11 +382,18 @@ describe('a line that is made beside another', () => {
     // and where one of them cannot be asked that, they are not said to be the same
     for (const one of [{ field: '$new.credit', lte: 5 }, WROTE, { any: [{ field: 'amount', gt: 5 }, { field: 'note', eq: null }] }, BLANK]) expect(some({ field: 'amount', lte: 100 }, one), JSON.stringify(one)).toBeUndefined()
     expect(sameFor(of, 0, ASKED.names)).toBeUndefined()
+    // what is somebody's own is not that of whoever says yes to it
+    const owns = table([line('allow', [asks('approve'), is(BOB), MADE])])
+    expect([sameFor(owns, 0, ASKED.names), sameFor(owns, 0, ASKED.names, true)]).toEqual([[MADE], undefined])
     const { table: ready } = sightBeside(table([line('allow', STEP.slice(0, 5))]), 0, ASKED.actions, undefined, undefined, [STEP[4]])
     expect([all(ready), unfinishedIn(ready)]).toEqual([[asks('get', 'list'), is(BOB), IN_PERSON, { field: 'amount', lte: 100 }], []])
     // a line that names nobody makes none for everybody, and somebody else is in person
     expect(unfinishedIn(sightBeside(table([line('allow', [asks('approve'), IN_PERSON])]), 0, ASKED.actions, undefined).table)).toMatchObject([{ needs: ['who', 'which'] }])
     expect(all(sightBeside(of, 0, ASKED.actions, undefined, KIM).table)).toEqual([asks('get', 'list'), is(KIM), IN_PERSON, {}])
+  })
+  it('opens no field that the line does not list, whatever the other lines show', () => {
+    const few = { ...line('allow', STEP.slice(0, 5)), then: { effect: 'allow', fields: ['amount'] } }
+    for (const fields of [undefined, ['amount', 'note']]) expect(rowsIn(sightBeside(table([few]), 0, ASKED.actions, fields, undefined, [STEP[4]]).table)[1]?.['then']).toEqual({ effect: 'allow', fields: ['amount'] })
   })
   it('is parted from a step that is not their own, for the same people and the same records, and each does what the one did and no more', () => {
     const both = { ...line('allow', [asks('get', 'approve', 'list', 'patch'), is(BOB), IN_PERSON, { field: 'amount', lte: 100 }]), title: 'Bob', then: { effect: 'allow', fields: ['amount'] } }

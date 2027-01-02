@@ -298,11 +298,13 @@ const inPerson = (table: unknown, i: number): unknown =>
 export type Subject = { readonly ids: readonly string[]; readonly isFlow?: boolean } | 'owners' | 'all' | { readonly count: unknown }
 /**
  * The line for somebody else. How they come, whom it leaves out and what is under "Advanced" stay: none of them makes it wider. For everybody a line that allows says that they are
- * people or an AI of theirs, where the sign-in tells it (`unknown`: it does not). Nobody asks for a yes for a flow, so a line that waits for one is a refusal then. One that was a
- * flow's (`wasFlow`) said nothing of how people come: whoever takes its place comes in person.
+ * people or an AI of theirs, where the sign-in tells it (`unknown`: it does not). Nobody asks for a yes for a flow, so a line that waits for one is a refusal then. One that was of
+ * flows (`isFlow` says it of an id) said nothing of how people come: whoever takes their place comes in person, and so does nobody, until a flow is chosen again.
  */
-export function withSubject(before: unknown, i: number, subject: Subject, unknown = false, wasFlow = false): unknown {
-  const table = wasFlow && !unknown && !(typeof subject === 'object' && 'ids' in subject && subject.isFlow === true) ? inPerson(before, i) : before
+export function withSubject(before: unknown, i: number, subject: Subject, unknown = false, isFlow: (id: string) => boolean = () => false): unknown {
+  const was = namedBy(piecesOf(before, i))
+  const isOfFlow = typeof subject === 'object' && 'ids' in subject && subject.isFlow === true && subject.ids.length > 0
+  const table = was.length > 0 && was.every(isFlow) && !unknown && !isOfFlow ? inPerson(before, i) : before
   const isWho = ({ cell, is }: Piece) => cell === 'who' && (is === 'subject' || is === 'open')
   const isAllow = literalAt(table, `${rowAt(i)}/then/effect`) === 'allow'
   if (subject === 'all') {
@@ -316,7 +318,7 @@ export function withSubject(before: unknown, i: number, subject: Subject, unknow
     return replaced(next, i, isWho, [{ field: `$input.${name}`, gte: 1 }])
   }
   const next = replaced(table, i, isWho, [named('$actor.id', subject.ids)])
-  return subject.isFlow !== true ? next : replaced(next, i, ({ is }) => is === 'how' || is === 'yes', [])
+  return !isOfFlow ? next : replaced(next, i, ({ is }) => is === 'how' || is === 'yes', [])
 }
 /** The line of whoever comes in person alone, or through an AI too. */
 export const withHow = (table: unknown, i: number, isAlone: boolean): unknown => replaced(table, i, ({ is }) => is === 'how', [isAlone ? IN_PERSON : ALSO_AI])

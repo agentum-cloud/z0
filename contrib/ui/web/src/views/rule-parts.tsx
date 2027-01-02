@@ -173,7 +173,7 @@ export const Makes = ({ icon: Picture, onPress, children }: { icon: LucideIcon; 
  */
 export function LetThemSee({ changes: { names, actions, fields, onMore }, table, i, place, whom, says }: PartProps & { place: Place; whom?: string; says: string }) {
   const called = useNamed()
-  const same = names === undefined ? undefined : sameFor(table, i, names)
+  const same = names === undefined ? undefined : sameFor(table, i, names, whom !== undefined)
   const made = same === undefined ? undefined : sightBeside(table, i, actions, fields, whom, same)
   const isReady = made !== undefined && !isUnsaid(literalAt(made.table, `${rowAt(rowsIn(made.table).length - 1)}/when`))
   const which = (same ?? []).map((node) => plain(sentence(place, node), (id) => called(id).text)).join(', ')

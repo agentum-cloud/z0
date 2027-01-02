@@ -331,7 +331,8 @@ Press a line of the table, and it opens under its row. What is chosen in a cell 
 - The first step you choose in it brings "In person alone" and, where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record), "Not their own". Each goes by a press. Whoever may change an amount and then approve it has no limit. A line that was there gets nothing that you did not choose.
   "Not their own" cannot stand beside "See" or "Create", where nobody is told who wrote the record. The page then says that the step has no limit, and one press parts the two: the step, not their own, and a line beside it that sees the same records.
 - Where other lines show some fields alone, the new one shows the same, until you press "Every field".
-- **Whoever takes a step on a record has to see it.** Where the page finds no line that lets them, or cannot tell, it says so. **"Let them see these: its amount is 100 or less"** makes a line for the same people and the same records, and the line that is open stays so.
+- **Whoever takes a step on a record has to see it.** Where the page finds no line that lets them, or cannot tell, it says so. **"Let them see these: its amount is 100 or less"** makes a line for the same people, the same records and the fields that the line lists.
+  The line that is open stays so.
   "Let them see other ones…" makes one of which the records are still to be said. Where a condition of the line cannot be asked of whoever only sees a record, as one on what the step is given, that is the only press.
 - A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". The name says all that the line asks, but that of a line that allows leaves out "in person" and "not their own".
   It follows a later change. Where the line says what no name has words for, the name goes and the page asks for one. A name that you typed stays.

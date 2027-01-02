@@ -12,7 +12,7 @@ import { type RuleDraft, keepRuleDrafts, ruleDraftOf } from './drafts'
 import { type Facts, titleOfRule } from './facts'
 import { member, spaced, textOf } from './fields'
 import { writersOf } from './people'
-import { ACTION, type Said, addLine, changedLines, groupIn, insertAt, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, valuesOf, waitsIn, withInput } from './rule-edit'
+import { ACTION, type Said, addLine, changedLines, groupIn, insertAt, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, valuesOf, waitsIn, withInput, withoutLeft } from './rule-edit'
 import { ALSO_AI, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, namedBy, piecesOf } from './cells'
 import { SIGHT } from './questions'
 import { editOfRule, mayEdit, pathOfRule, readRule } from './rule-read'
@@ -124,8 +124,8 @@ export function madeWith(table: unknown, i: number): readonly string[] {
   const held = waitsIn(table, i) ? rowsIn(table).flatMap((_, k) => (isHeld(k) ? [k] : [])) : []
   return [...new Set([...held, ...(waitsIn(table, i) ? held : [i]).flatMap((k) => sightsOf(table, k))])].map((k) => String(rowsIn(table)[k]?.['key']))
 }
-/** The table without these lines. */
-export const withoutLines = (table: unknown, keys: readonly string[]): unknown => keys.reduce((next, key) => { const k = rowsIn(next).findIndex((row) => row['key'] === key); return k < 0 ? next : takeAt(next, rowAt(k)) }, table)
+/** The table without these lines, and without what was counted for them alone. */
+export const withoutLines = (table: unknown, keys: readonly string[]): unknown => keys.reduce((next, key) => { const k = rowsIn(next).findIndex((row) => row['key'] === key); return k < 0 ? next : withoutLeft(takeAt(next, rowAt(k)), [rowsIn(next)[k]], next) }, table)
 
 /**
  * The line that opens the records of the `i`th and stayed as it was when that one was changed: its key, and the table in which it is changed in the same way. `earlier` are the

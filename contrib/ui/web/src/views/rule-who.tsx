@@ -63,8 +63,7 @@ export function WhoPart({ line, place, ...props }: PartProps & { line: string; p
   const hasFlows = lists.has(FLOWS)
   const offered: readonly Kind[] = ['some', ...(hasFlows ? (['flow'] as const) : []), 'all', 'owners', ...((view?.people?.lists.length ?? 0) > 0 ? (['list'] as const) : [])]
   // (one whose name is not known may be a flow)
-  const wasFlow = ids.length > 0 && ids.every((id) => isFlowId(id) || named(whoIs(id)).state !== 'known')
-  const choose = (next: Subject, isOfFlow = false) => { onLine(withSubject(table, i, next, asked.unknown, wasFlow), line, isOfFlow) }
+  const choose = (next: Subject, isOfFlow = false) => { onLine(withSubject(table, i, next, asked.unknown, (id) => isFlowId(id) || named(whoIs(id)).state !== 'known'), line, isOfFlow) }
   /** A list opens, or closes. A new line is for nobody from then on, until somebody is chosen in it: it would else be for whom it was, under the list of others. */
   const open = (value: 'some' | 'flow' | 'list') => {
     setOpened(opened === value ? undefined : value)
