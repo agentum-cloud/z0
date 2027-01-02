@@ -3,24 +3,24 @@
 
 // The line of a rule that is open where the rule is changed, under its row in the table: what it is called, and each of its cells with what there is to choose for it: for whom
 // (rule-who.tsx), whether they may (rule-yes.tsx), what, and when (rule-when.tsx). What is chosen is put in the table at its place (logic/cells.ts); nothing is kept here.
-import { Check, Copy, Eye, Pencil, Trash2 } from 'lucide-react'
+import { Check, Copy, Pencil, Trash2 } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { Several } from '../components/choices'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { calledAction, piecesOf, withDoes } from '../logic/cells'
+import { calledAction, calledChoice, capital, choicesIn, piecesOf, withDoes } from '../logic/cells'
 import { calledName, namesRead } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
 import { textOf } from '../logic/fields'
-import { isOfFlow, isRefused, sightBeside } from '../logic/questions'
+import { isOfFlow, isRefused } from '../logic/questions'
 import type { Warning } from '../logic/rule'
 import { leftBehind, madeWith, unseenIn, withoutLines } from '../logic/rule-also'
 import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, partsOfLine, rowAt, spotsOf, stillSaid, takeAt, waitsIn, withFields } from '../logic/rule-edit'
-import { type RowWords, fieldWord, inputsIn, inputsOf, isNeutral, placeIn, placesOf, quotedNames, rowsIn } from '../logic/words'
+import { type Place, type RowWords, fieldWord, inputsIn, inputsOf, isNeutral, placeIn, placesOf, quotedNames, rowsIn } from '../logic/words'
 import { Idle } from './rule'
-import { Advanced, type Changes, Missing, Opens, Part, type PartProps, Small } from './rule-parts'
+import { Advanced, type Changes, LetThemSee, Makes, Missing, Opens, Part, type PartProps, Small } from './rule-parts'
 import { MayPart } from './rule-may'
 import { WhenPart } from './rule-when'
 import { WhoPart, useIsFlow } from './rule-who'
@@ -38,16 +38,21 @@ interface ChosenProps {
 }
 
 const MOST_OF_A_TITLE = 120
-const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
 
-/** What a line is called, which whoever is refused reads; and that it still says what the line said before. */
-export function TitleOf({ row, table, base, onTitle }: Omit<ChosenProps, 'idle' | 'changes'>) {
+/** Whether the line with this key allows, refuses, or waits for a yes. */
+const mayOf = (table: unknown, key: string): unknown => { const i = rowsIn(table).findIndex((one) => one['key'] === key); return waitsIn(table, i) ? 'yes' : literalAt(table, `${rowAt(i)}/then/effect`) }
+
+/** What a line is called, which whoever is refused reads; and that it still says what the line said before. `earlier`: the tables there were, the last first. */
+export function TitleOf({ row, table, base, earlier = [], onTitle }: Omit<ChosenProps, 'idle' | 'changes'> & { earlier?: readonly unknown[] }) {
   const id = useId()
   const i = rowsIn(table).findIndex((one) => one['key'] === row.key)
   const title = textOf(rowsIn(table)[i] ?? {}, 'title')
   // (what it read in the words of its sentence is what its name may still say)
   const old = stillSaid(title === '' ? row.name : title, spotsOf(row), base, table)
-  const about = [row.effect === 'deny' ? t('edit.title-refused') : '', old === undefined ? '' : t('edit.title-old', { value: old }), title === '' && isNeutral(row.key) ? t('edit.title-none') : ''].filter((one) => one !== '')
+  // (the first table in which it was called so)
+  const named = title === '' ? undefined : earlier.findLast((of) => rowsIn(of).some((one) => one['key'] === row.key && one['title'] === title))
+  const isTurned = named !== undefined && mayOf(named, row.key) !== mayOf(table, row.key)
+  const about = [row.effect === 'deny' ? t('edit.title-refused') : '', old === undefined ? '' : t('edit.title-old', { value: old }), isTurned ? t('edit.title-turned') : '', title === '' && isNeutral(row.key) ? t('edit.title-none') : ''].filter((one) => one !== '')
   const isTooLong = Array.from(title).length > MOST_OF_A_TITLE
   const say = (next: string) => {
     onTitle(`${rowAt(i)}/title`, next === '' ? undefined : next)
@@ -93,7 +98,7 @@ export function Chosen({ row, table, base, onTitle, idle, changes }: ChosenProps
   return (
     <div className="flex min-w-0 flex-col gap-4 px-4 py-4 text-sm">
       {idle !== undefined && <Idle all={[idle]} table={table} />}
-      <TitleOf row={row} table={table} base={base} onTitle={onTitle} />
+      <TitleOf row={row} table={table} base={base} earlier={changes.earlier} onTitle={onTitle} />
       <WhoPart {...props} />
       <MayPart {...props} isFlow={isFlow} />
       <DoesPart {...props} isFlow={isFlow} />
@@ -107,15 +112,16 @@ export function Chosen({ row, table, base, onTitle, idle, changes }: ChosenProps
 type LineProps = PartProps & { line: string }
 
 /** That whoever may take a step has to see the record of it: the line that was made for that and says what this one said before, with the press that changes it in the same way; else that none is found, with the press that makes one. */
-function Sight({ changes: { terms, resource, actions, names, fields, earlier, nameOf, onTable, onMore }, table, i, line, isFlow }: LineProps & { isFlow: boolean }) {
+function Sight({ isFlow, place, ...props }: LineProps & { isFlow: boolean; place: Place }) {
+  const { changes: { terms, resource, actions, earlier, nameOf, onTable }, table, i } = props
   if (isUnsaid(literalAt(table, `${rowAt(i)}/when`))) return null
   const left = leftBehind(table, i, earlier)
-  if (left !== undefined) return <Missing says={t('line.left-behind', { name: nameOf(left.key) })} makes={t('line.change-too')} icon={Pencil} onPress={() => { onTable(left.table) }} />
+  if (left !== undefined) return <Missing says={t('line.left-behind', { name: nameOf(left.key) })}><Makes icon={Pencil} onPress={() => { onTable(left.table) }}>{t('line.change-too')}</Makes></Missing>
   const finds = unseenIn(table, i, actions, isFlow)
-  return finds === undefined ? null : <Missing says={t(`line.unseen-${finds}`, { one: terms.oneOf(resource) })} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { const made = sightBeside(table, i, actions, fields); onMore(made.table, made.key, line) }} />
+  return finds === undefined ? null : <LetThemSee {...props} place={place} says={t(`line.unseen-${finds}`, { one: terms.oneOf(resource) })} />
 }
 
-function DoesPart({ isFlow, place, ...props }: LineProps & { isFlow: boolean; place: ReturnType<typeof placeIn> }) {
+function DoesPart({ isFlow, place, ...props }: LineProps & { isFlow: boolean; place: Place }) {
   const { changes, table, i, line } = props
   const { actions, names, page, onLine } = changes
   const id = useId()
@@ -132,6 +138,12 @@ function DoesPart({ isFlow, place, ...props }: LineProps & { isFlow: boolean; pl
   const read = namesRead(conditions.map((at) => literalAt(table, at)), names ?? [])
   const cannot = (name: string) => read.find((one) => isRefused(one, name))
   const kept = [...new Map(all.flatMap((name) => { const one = cannot(name); return one === undefined ? [] : [[one.field, one] as const] })).values()]
+  // (two that are one choice stand apart where the line has one of them, which is then not made to be both, and where it can have but one)
+  const offered = choicesIn(all).flatMap((both) => {
+    const mine = both.filter((name) => chosen.includes(name))
+    const free = both.filter((name) => cannot(name) === undefined)
+    return mine.length === both.length || both.length === 1 ? [both] : free.length === 1 ? both.map((name) => [name]) : [both, ...mine.map((name) => [name])]
+  })
   const any = withDoes(table, i, undefined)
   const mayAny = kept.length === 0 && mayNest(table, any, i)
   const some = (these: readonly string[]) => withDoes(table, i, these)
@@ -141,14 +153,14 @@ function DoesPart({ isFlow, place, ...props }: LineProps & { isFlow: boolean; pl
       {isBelow ? <p>{t('line.actions-below')}</p> : (
         <Several
           label={t('cell.does')}
-          chosen={acts !== undefined ? chosen : except ? [] : [ANY]}
+          chosen={acts !== undefined ? choicesIn(chosen).map((both) => both.join(' ')) : except ? [] : [ANY]}
           choices={[
-            ...all.map((name) => ({ value: name, label: calledAction(name), why: cannot(name) !== undefined && !chosen.includes(name) ? `${id}-cannot` : !maySome ? `${id}-deep` : undefined })),
+            ...offered.map((both) => ({ value: both.join(' '), label: calledChoice(both), why: both.some((name) => cannot(name) !== undefined && !chosen.includes(name)) ? `${id}-cannot` : !maySome ? `${id}-deep` : undefined })),
             { value: ANY, label: t('line.anything'), why: !mayAny && (acts !== undefined || except) ? `${id}-cannot` : undefined },
           ]}
           onPick={(value, on) => {
             if (value === ANY) onLine(any, line, isFlow)
-            else onLine(some(on ? [...chosen, value] : chosen.filter((name) => name !== value)), line, isFlow)
+            else { const mine = value.split(' '); onLine(some([...chosen.filter((name) => on || !mine.includes(name)), ...mine.filter((name) => on && !chosen.includes(name))]), line, isFlow) }
           }}
         />
       )}
@@ -160,7 +172,7 @@ function DoesPart({ isFlow, place, ...props }: LineProps & { isFlow: boolean; pl
       {acts !== undefined && elsewhere && <Small>{t('line.actions-too')}</Small>}
       <Advanced changes={changes} table={table} line={line} pieces={advanced} place={place} />
       {waitsIn(table, i) && chosen.some((name) => name !== 'delete' && !steps.includes(name)) && <p>{t('line.yes-alone')}</p>}
-      <Sight {...props} isFlow={isFlow} />
+      <Sight {...props} place={place} isFlow={isFlow} />
     </Part>
   )
 }

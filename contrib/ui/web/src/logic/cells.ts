@@ -7,6 +7,7 @@
 import { t } from '../i18n'
 import { type Names, who as whoIs } from './actors'
 import { spaced } from './fields'
+import type { People } from './templates'
 import { ACTION, UNSAID, addCondition, groupIn, isBlank, isYes, literalAt, partsOfLine, putAt, rowAt, sameTable, takeAt, valuesOf, waitsIn, withActions, withEffect, withInput, withoutLeft } from './rule-edit'
 import { type Atom, type Phrase, type Place, actionWords, besideOf, bold, edgesOf, extrasIn, fieldWord, inputsIn, isObject, joined, label, notesOf, operand, ownIds, phrase, plain, rowsIn, sentence, shape, wantsIn } from './words'
 
@@ -50,7 +51,7 @@ function isSimple({ slot, op, right }: Atom): boolean {
   if (op === 'in' || op === 'not_in') return Array.isArray(right) && right.every(isLiteral)
   return right === null ? op === 'eq' || op === 'ne' : ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(op) && (isLiteral(right) || isBlank(right))
 }
-const atomOf = (node: unknown): Atom | undefined => { const one = shape(node); return one !== undefined && 'slot' in one ? one : undefined }
+export const atomOf = (node: unknown): Atom | undefined => { const one = shape(node); return one !== undefined && 'slot' in one ? one : undefined }
 
 /** A comparison of a field that takes what has no value too, "above 1,000, or none": the comparison, and where it stands in the condition. */
 export function orNone(node: unknown): { readonly node: unknown; readonly at: string } | undefined {
@@ -74,6 +75,12 @@ export function listIn(table: unknown, node: unknown): { readonly resource: stri
   const [edge] = edges
   const only = all.filter((one): one is Atom => one !== undefined && one !== edge && !(one.name === edge?.name && one.op === 'ne' && one.right === null))
   return edge === undefined || edges.length > 1 || all.includes(undefined) || !only.every((one) => one.slot === '' && isSimple(one)) ? undefined : { resource, edge: edge.name, only }
+}
+
+/** A list as somebody chooses one: all whom it names, or those of one word alone; undefined for one that is said in another way. */
+export function peopleIn({ resource, edge, only }: { readonly resource: string; readonly edge: string; readonly only: readonly Atom[] }): People | undefined {
+  const [one, ...more] = only
+  return one === undefined ? { resource, edge } : more.length > 0 || one.op !== 'eq' || typeof one.right !== 'string' ? undefined : { resource, edge, only: { field: one.name, value: one.right } }
 }
 
 /** Whether all that a condition reads is who asks. */
@@ -148,9 +155,21 @@ export interface Tag {
 export type Cells = Readonly<Record<Cell, readonly Tag[]>>
 export const CELLS = ['who', 'may', 'does', 'when'] as const satisfies readonly Cell[]
 
-const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
+export const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
 /** An action as a rule says it: "Open", "Approve". */
 export const calledAction = (name: string): string => capital(plain(actionWords([name])[0] ?? [spaced(name)]))
+/** The actions of z0 that are one choice where both are there. */
+const PAIRS = [['get', 'list'], ['patch', 'update']] as const
+/** These actions as the choices that they are: each by itself, and two that are one together, where the first of them stands. */
+export const choicesIn = (names: readonly string[]): readonly (readonly string[])[] =>
+  names.flatMap((name, i): readonly (readonly string[])[] => {
+    const pair = PAIRS.find((both) => both.some((one) => one === name) && both.every((one) => names.includes(one)))
+    return pair === undefined ? [[name]] : pair.some((one) => names.indexOf(one) < i) ? [] : [pair]
+  })
+/** Such a choice: "See" for to open and to list, "Edit" for to edit and to replace. One of the two alone has its own name, and to edit says that it is not both. */
+export const calledChoice = ([name = '', more]: readonly string[]): string => (more !== undefined ? t(name === 'get' ? 'cell.see' : 'cell.edit') : name === 'patch' ? t('cell.patch') : calledAction(name))
+/** Whose a record is, as a card: who wrote it in any way, or who made it and no more. */
+export const calledOwn = (is: 'own' | 'not-own', node: unknown): string => t(`cell.${is}${JSON.stringify(node).includes('"$request.writers"') ? '' : '-made'}`)
 
 /** A comparison as a card: "Amount > 1,000", "Status before: New". What is still to be said is left open. */
 function cardWords(place: Place, { slot, name, op, right }: Atom): Phrase {
@@ -199,12 +218,12 @@ export function cellsOf(table: unknown, i: number, place: Place): Cells {
   const [subject, how, nobody] = [of('subject')[0], of('how')[0], pieces.find(({ cell, is }) => cell === 'who' && is === 'open')]
   const kinds = atomOf(how?.node)
   const some = kinds === undefined ? [] : valuesIn(how?.node)
-  const isUsual = how === undefined || sameTable(how.node, IN_PERSON) || sameTable(how.node, ALSO_AI)
+  const isUsual = comesIn(table, i) !== 'other'
   const ofKind = kinds === undefined ? [] : phrase(isNot(kinds.op) ? 'cell.no-kind' : 'cell.of-kind', { kinds: kindsOf(some) })
   const hidden = advanced('who')
   const first: readonly Tag[] = nobody !== undefined ? [open(nobody.at)]
     : subject !== undefined ? [{ key: subject.at, look: 'main', says: whoWords(place, table, subject), ...(listIn(table, subject.node) === undefined ? {} : { full: sentence(place, subject.node) }) }]
-      : !isUsual ? [{ key: how.at, look: 'main', says: ofKind }]
+      : !isUsual && how !== undefined ? [{ key: how.at, look: 'main', says: ofKind }]
         : hidden.length > 0 ? [] : [{ key: 'everybody', look: 'main', says: [t('name.everybody')] }]
   const ofPeople = subject === undefined ? [] : namedBy([subject])
   const comes: readonly Tag[] = how === undefined
@@ -228,15 +247,15 @@ export function cellsOf(table: unknown, i: number, place: Place): Cells {
   const fields = then['fields']
   const does: readonly Tag[] = [
     ...(acts !== undefined && named.length === 0 ? [open(acts.at)] : []),
-    ...named.map((name): Tag => ({ key: `does ${name}`, look: 'tag', says: bold(calledAction(name)) })),
-    ...(acts !== undefined ? [] : except !== undefined ? [{ key: except.at, look: 'tag', says: phrase('cell.anything-but', { actions: joined(valuesIn(except.node).map((name) => bold(calledAction(String(name)))), 'or') }) } as const] : below.length > 0 ? [] : [{ key: 'anything', look: 'tag', says: bold(t('line.anything')) } as const]),
+    ...choicesIn(named).map((names): Tag => ({ key: `does ${names.join(' ')}`, look: 'tag', says: bold(calledChoice(names)) })),
+    ...(acts !== undefined ? [] : except !== undefined ? [{ key: except.at, look: 'tag', says: phrase('cell.anything-but', { actions: joined(choicesIn(valuesIn(except.node).map(String)).map((names) => bold(calledChoice(names))), 'or') }) } as const] : below.length > 0 ? [] : [{ key: 'anything', look: 'tag', says: bold(t('line.anything')) } as const]),
     ...(Array.isArray(fields) ? [{ key: 'fields', look: 'small', says: phrase('cell.fields', { fields: joined(fields.map((name) => [fieldWord(place.terms.fieldsOf(place.ruled), String(name))]), 'and') }) } as const] : []),
     ...below,
   ]
 
   const cards = pieces.filter(({ cell, is }) => cell === 'when' && is !== 'advanced').map(({ at, node, is }): Tag => {
     if (is === 'open') return open(at, 'line.open-which')
-    if (is === 'own' || is === 'not-own') return { key: at, look: 'tag', says: bold(t(`cell.${is}`)) }
+    if (is === 'own' || is === 'not-own') return { key: at, look: 'tag', says: bold(calledOwn(is, node)), full: sentence(place, node) }
     const none = orNone(node)
     const atom = atomOf(none?.node ?? node)
     return { key: at, look: 'tag', says: atom === undefined ? sentence(place, node) : none === undefined ? cardWords(place, atom) : phrase('cell.or-none', { what: cardWords(place, atom) }) }
@@ -266,18 +285,28 @@ function replaced(table: unknown, i: number, is: (piece: Piece) => boolean, node
 
 const named = (field: string, some: readonly string[], [one, many]: readonly [string, string] = ['eq', 'in']) => ({ field, ...(some.length > 1 ? { [many]: some } : { [one]: some[0] ?? UNSAID }) })
 
+/** How whoever a line is for comes, where it says it in one of the two usual ways. */
+export function comesIn(table: unknown, i: number): 'alone' | 'also' | 'any' | 'other' {
+  const how = piecesOf(table, i).find(({ is }) => is === 'how')?.node
+  return how === undefined ? 'any' : sameTable(how, IN_PERSON) ? 'alone' : sameTable(how, ALSO_AI) ? 'also' : 'other'
+}
+/** The line for people in person, where it allows and says nothing of how they come: nobody pressed for an AI. */
+const inPerson = (table: unknown, i: number): unknown =>
+  literalAt(table, `${rowAt(i)}/then/effect`) !== 'allow' || piecesOf(table, i).some(({ cell, node }) => cell === 'who' && JSON.stringify(node).includes('"$request.kind"')) ? table : addCondition(table, i, IN_PERSON)
+
 /** For whom a line is: these, by their ids; the owners; the people in a list, as the count of them; or everybody. */
 export type Subject = { readonly ids: readonly string[]; readonly isFlow?: boolean } | 'owners' | 'all' | { readonly count: unknown }
 /**
  * The line for somebody else. How they come, whom it leaves out and what is under "Advanced" stay: none of them makes it wider. For everybody a line that allows says that they are
- * people or an AI of theirs, where the sign-in tells it (`unknown`: it does not). Nobody asks for a yes for a flow, so a line that waits for one is a refusal then.
+ * people or an AI of theirs, where the sign-in tells it (`unknown`: it does not). Nobody asks for a yes for a flow, so a line that waits for one is a refusal then. One that was a
+ * flow's (`wasFlow`) said nothing of how people come: whoever takes its place comes in person.
  */
-export function withSubject(table: unknown, i: number, subject: Subject, unknown = false): unknown {
+export function withSubject(before: unknown, i: number, subject: Subject, unknown = false, wasFlow = false): unknown {
+  const table = wasFlow && !unknown && !(typeof subject === 'object' && 'ids' in subject && subject.isFlow === true) ? inPerson(before, i) : before
   const isWho = ({ cell, is }: Piece) => cell === 'who' && (is === 'subject' || is === 'open')
   const isAllow = literalAt(table, `${rowAt(i)}/then/effect`) === 'allow'
-  const how = piecesOf(table, i).find(({ is }) => is === 'how')?.node
   if (subject === 'all') {
-    const isUsual = sameTable(how, IN_PERSON) || sameTable(how, ALSO_AI)
+    const isUsual = ['alone', 'also'].includes(comesIn(table, i))
     const next = replaced(table, i, isWho, [])
     return isAllow && unknown ? (piecesOf(next, i).some(({ is }) => is === 'present') ? next : addCondition(next, i, SIGNED_IN)) : isUsual ? next : replaced(next, i, ({ is }) => is === 'how', isAllow ? [ALSO_AI] : [])
   }
@@ -294,8 +323,20 @@ export const withHow = (table: unknown, i: number, isAlone: boolean): unknown =>
 /** The line that leaves these out, and nobody else by their ids. */
 export const withLeftOut = (table: unknown, i: number, some: readonly string[]): unknown => replaced(table, i, ({ node, is }) => is === 'but' && atomOf(node)?.name === 'id', some.length === 0 ? [] : [named('$actor.id', some, ['ne', 'not_in'])])
 
-/** The line that allows, or that refuses, whoever says yes. */
-export const withMay = (table: unknown, i: number, effect: 'allow' | 'deny', earlier: readonly unknown[]): unknown => withEffect(replaced(table, i, ({ is }) => is === 'yes', []), i, effect, earlier)
+/**
+ * The line that allows, or that refuses, whoever says yes. A refusal that is turned says nothing of how they come as often as not: they come then as the line said when it allowed
+ * before, and else in person. `isOfPeople`: they are no flow, and the sign-in tells a person.
+ */
+export function withMay(table: unknown, i: number, effect: 'allow' | 'deny', earlier: readonly unknown[], isOfPeople = true): unknown {
+  const next = withEffect(replaced(table, i, ({ is }) => is === 'yes', []), i, effect, earlier)
+  if (effect === 'deny' || !isOfPeople || literalAt(table, `${rowAt(i)}/then/effect`) === 'allow') return next
+  const line = (of: unknown, k: number) => literalAt(putAt(of, `${rowAt(k)}/title`, undefined), rowAt(k))
+  const was = earlier.flatMap((of) => { const k = rowsIn(of).findIndex((row) => row['key'] === rowsIn(table)[i]?.['key']); return literalAt(of, `${rowAt(k)}/then/effect`) === 'allow' ? [{ of, k }] : [] })
+  if (was.some(({ of, k }) => sameTable(line(of, k), line(next, i)))) return next
+  const [how] = was.flatMap(({ of, k }) => piecesOf(of, k).filter(({ is }) => is === 'how'))
+  const said = inPerson(next, i)
+  return how === undefined || said === next ? said : replaced(said, i, ({ is }) => is === 'how', [how.node])
+}
 /** The line that refuses until others have said yes: `votes` is the count of those yeses, and `n` how many it takes. */
 export function withYes(table: unknown, i: number, votes: (table: unknown) => readonly [table: unknown, name: string], n: number): unknown {
   const bare = withEffect(replaced(table, i, ({ is }) => is === 'yes', []), i, 'deny')

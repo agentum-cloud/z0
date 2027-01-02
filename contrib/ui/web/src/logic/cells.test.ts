@@ -8,10 +8,10 @@ import { INPUTS, type Json, generator, isObject } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import type { Operation } from './catalogue'
-import { ALSO_AI, type Cell, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, type Piece, type Tag, WROTE, cellsOf, leftOutBy, namedBy, piecesOf, saidOf, spelled, withDoes, withHow, withLeftOut, withMay, withSubject } from './cells'
+import { ALSO_AI, type Cell, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, type Piece, type Tag, WROTE, cellsOf, choicesIn, leftOutBy, namedBy, piecesOf, saidOf, spelled, withDoes, withHow, withLeftOut, withMay, withSubject } from './cells'
 import type { Name } from './condition'
 import { spaced } from './fields'
-import { type Asked, type Fresh, ONE_YES, freshened, idsOf, offersOf, openLine, sameFor, sightBeside, throughYes, waitingFor, withNone, withOffer, yesIn } from './questions'
+import { type Asked, type Fresh, ONE_YES, freshened, idsOf, offersOf, openLine, parted, sameFor, sightBeside, throughYes, votersIn, waitingFor, withNone, withOffer, yesIn } from './questions'
 import { BLANK, UNSAID, addCondition, groupIn, isTooDeep, isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, takeAt, unfinishedIn, waitsIn } from './rule-edit'
 import { type Terms, placeIn, plain, rowsIn, sentence } from './words'
 
@@ -59,7 +59,8 @@ describe('the cells of every line that the repository ships', () => {
         if (sort === 'advanced') expect(plain(mine[0]?.full ?? [])).toBe(plain(sentence(placeIn(of, 'order', terms), node)))
       }
       const { acts } = partsOfLine(of, i)
-      expect(drawn.filter((key) => key.startsWith('does '))).toEqual((acts?.names ?? []).map((name) => `does ${name}`))
+      expect(drawn.filter((key) => key.startsWith('does '))).toEqual(choicesIn(acts?.names ?? []).map((names) => `does ${names.join(' ')}`))
+      expect(choicesIn(acts?.names ?? []).flat().toSorted()).toEqual([...(acts?.names ?? [])].toSorted())
       if (!tags.some(({ look }) => look === 'advanced')) plainOnes++
       lines++
     }
@@ -86,7 +87,13 @@ describe('the cells of every line that the repository ships', () => {
       }
       expect(others(withHow(of, i, true), i, 'who'), why).toBe(others(of, i, 'who'))
       if (names !== undefined) expect(others(withDoes(of, i, ['get']), i, 'does'), why).toBe(others(of, i, 'does'))
-      for (const effect of ['allow', 'deny'] as const) expect(others(withMay(of, i, effect, []), i, 'may'), why).toBe(others(of, i, 'may'))
+      for (const effect of ['allow', 'deny'] as const) {
+        // (a refusal that lets them from now on lets them in person, where it said nothing of that)
+        const next = withMay(of, i, effect, [])
+        const brought = piecesOf(next, i).length > pieces.filter(({ is: sort }) => sort !== 'yes').length ? piecesOf(next, i).at(-1) : undefined
+        expect(brought === undefined || (effect === 'allow' && sameTable(brought.node, IN_PERSON)), why).toBe(true)
+        expect(others(brought === undefined ? next : takeAt(next, brought.at), i, 'may'), why).toBe(others(of, i, 'may'))
+      }
       // and a card that is taken away takes nothing with it
       for (const { at, node } of pieces.filter(({ cell, is: sort }) => cell === 'when' && sort !== 'advanced')) expect(piecesOf(takeAt(of, at), i).map((one) => canonicalJson(one.node)), why).toEqual(pieces.filter((one) => one.at !== at).map((one) => canonicalJson(one.node)).concat(node === undefined ? ['never'] : []))
     }
@@ -127,13 +134,16 @@ describe('what a cell says', () => {
     expect(cards()).toEqual(['Always'])
     expect(cards({ field: 'amount', lte: 100 }, { field: '$old.status', eq: 'new' }, { field: '$new.credit', gt: 5 }, { field: 'status', not_in: ['new', 'approved'] })).toEqual(['Amount ≤ 100', 'Status before: New', 'Credit after > 5', 'Status: not New or Approved'])
     expect(cards({ any: [{ field: 'amount', eq: null }, { field: 'amount', gt: 1000 }] }, { any: [{ field: 'amount', gt: 1000 }, { field: 'amount', eq: null }] }, { field: 'note', eq: null }, { field: 'note', ne: null }, { field: 'paid', eq: true })).toEqual(['Amount > 1000, or none', 'Amount > 1000, or none', 'Note: empty', 'Note: not empty', 'Paid: yes'])
-    expect(cards(MADE, NOT_MADE, WROTE, NOT_WROTE)).toEqual(['Their own', 'Not their own', 'Their own', 'Not their own'])
+    expect(cards(MADE, NOT_MADE, WROTE, NOT_WROTE)).toEqual(['Made by them', 'Not made by them', 'Their own', 'Not their own'])
     for (const hidden of [{ any: [{ field: 'amount', eq: null }, { field: 'credit', gt: 1 }] }, { any: [{ field: 'amount', eq: null }, { field: '$old.amount', gt: 1 }] }, { not: { any: [{ field: 'amount', gt: 1 }] } }, { any: [{ field: 'amount', gt: 1 }] }, { field: 'amount', gt: { ref: '$old.amount' } }, { field: '$request.writers', has: { ref: '$actor.id' } }, { field: 'note', sounds_like: 'x' }]) expect(cards(hidden), JSON.stringify(hidden)).toEqual([expect.stringMatching(/^Advanced: /)])
     expect(said(table([line('allow', [asks('get')], { mask: 'x' })]))['when']).toEqual(['Advanced: {"mask":"x"}'])
   })
 
   it('of what are the actions, and of whether they may the yeses that it takes', () => {
     expect([when(asks('get', 'approve'))['does'], when()['does'], when({ field: '$request.action', not_in: ['get'] })['does']]).toEqual([['Open', 'Approve'], ['Anything'], ['Anything but Open']])
+    // two that are one choice are one card, and one of them alone never reads as both
+    expect([when(asks('list', 'approve', 'get'))['does'], when(asks('create', 'patch', 'update'))['does'], when({ field: '$request.action', not_in: ['get', 'list'] })['does']]).toEqual([['See', 'Approve'], ['Create', 'Edit'], ['Anything but See']])
+    expect([['get'], ['list'], ['patch'], ['update']].map((names) => when(asks(...names))['does'])).toEqual([['Open'], ['List'], ['Edit, not Replace'], ['Replace']])
     expect(when({ not: asks('get') }, asks('list'))['does']).toEqual(['List', expect.stringMatching(/^Advanced: /)])
     expect(when(asks())['does']).toEqual(['Still to say'])
     const some = said(table([{ key: 'one', when: asks('get'), then: { effect: 'allow', fields: ['amount', 'note'] } }]))
@@ -150,7 +160,7 @@ const STATES = { among: ['new', 'approved'] }
 const NO_CHANGE = ['get', 'list', 'create']
 const ASKED: Asked = {
   names: [named('amount', 'decimal', NUMBER), named('credit', 'decimal', NUMBER, { empty: true }), named('$new.credit', 'decimal', NUMBER, { empty: true, refused: ['get', 'list'] }), named('status', 'string', ['eq', 'in'], STATES), named('$old.status', 'string', ['eq', 'in'], { ...STATES, refused: NO_CHANGE }), named('created_by', 'string', ['eq', 'ne']), named('$request.writers', '[]string', ['intersects'])],
-  actions: ['approve', 'grant', 'get', 'list', 'create', 'patch'], steps: ['approve', 'grant'], unknown: false,
+  actions: ['approve', 'grant', 'get', 'list', 'create', 'patch', 'delete'], steps: ['approve', 'grant'], unknown: false,
   operations: new Map([['approve_invoice', { name: 'approve', sets: 'status', from: ['new'], takes: [] }], ['grant_invoice', { name: 'grant', takes: ['credit'] }]]) as unknown as ReadonlyMap<string, Operation>,
 }
 const offered = (effect: string, names: readonly string[] | undefined, isFlow = false, more: readonly unknown[] = []) => offersOf(table([line(effect, [...(names === undefined ? [] : [asks(...names)]), ...more])]), 0, ASKED, isFlow)
@@ -163,7 +173,7 @@ describe('what the cell of when offers', () => {
       { field: '$new.credit', lte: UNSAID }, { any: [{ field: '$new.credit', eq: null }, { field: '$new.credit', gt: UNSAID }] }, { any: [{ field: 'credit', eq: null }, { field: 'credit', gt: UNSAID }] }, { field: 'amount', gt: UNSAID }, { field: 'amount', lte: UNSAID },
     ])
     // a step among others is given the number: no one limit is of all of them
-    expect([nodeOf('allow', ['grant', 'get'], ' credit')?.isGiven, nodeOf('allow', undefined, ' credit')?.isGiven]).toEqual([true, true])
+    expect([nodeOf('allow', ['grant', 'get'], ' credit')?.isGiven, nodeOf('allow', ['grant', 'delete'], ' credit')?.isGiven, nodeOf('allow', undefined, ' credit')?.isGiven]).toEqual([true, true, true])
   })
   it('says which actions cannot read one, speaks of who wrote it where that is known, and has neither own nor not for a flow', () => {
     expect(offered('allow', ['approve']).filter(({ is: sort }) => sort.includes('own')).map(({ node, refused }) => [node, refused])).toEqual([[MADE, []], [NOT_WROTE, []]])
@@ -190,14 +200,19 @@ describe('what the cell of when offers', () => {
 })
 
 /** One press after the other on a new line, each of them followed by what the page does of itself. */
-function pressed(...steps: readonly ((of: unknown) => unknown)[]) {
+function pressed(...steps: readonly ((of: unknown, earlier: readonly unknown[]) => unknown)[]) {
   const begun = openLine(table([OTHER]), undefined)
-  return steps.reduce<{ readonly table: unknown; readonly fresh: Fresh }>((now, step) => freshened(step(now.table), 1, now.fresh, ASKED, namedBy(piecesOf(now.table, 1)).includes(FLOW)), { table: begun.table, fresh: {} })
+  const earlier: unknown[] = []
+  return steps.reduce<{ readonly table: unknown; readonly fresh: Fresh }>((now, step) => {
+    const next = step(now.table, earlier.toReversed())
+    earlier.push(now.table)
+    return freshened(next, 1, now.fresh, ASKED, namedBy(piecesOf(now.table, 1)).includes(FLOW))
+  }, { table: begun.table, fresh: {} })
 }
 const all = (of: unknown, i = 1): readonly unknown[] => piecesOf(of, i).map(({ node }) => node)
 const who = (ids: readonly string[]) => (of: unknown) => withSubject(of, 1, { ids, isFlow: ids.includes(FLOW) })
 const does = (...names: string[]) => (of: unknown) => withDoes(of, 1, names)
-const may = (effect: 'allow' | 'deny') => (of: unknown) => withMay(of, 1, effect, [])
+const may = (effect: 'allow' | 'deny') => (of: unknown, earlier: readonly unknown[] = []) => withMay(of, 1, effect, earlier)
 
 describe('a new line', () => {
   it('is open, and not finished before it is said for whom and what; one that refuses wants a name too', () => {
@@ -253,9 +268,51 @@ describe('a new line', () => {
   })
 })
 
+describe('a line that is in the rule', () => {
+  const [PEOPLE_TOO, SAVED] = [[IN_PERSON, ALSO_AI, { field: '$request.kind', ne: 'person' }], (effect: string, ...more: readonly unknown[]) => table([line(effect, [asks('approve'), ...more])])]
+  const how = (of: unknown) => all(of, 0).filter((node) => JSON.stringify(node).includes('"$request.kind"'))
+  it('is for no AI by going to a flow and back, or from a flow to somebody, whoever it is', () => {
+    for (const was of [IN_PERSON, ALSO_AI]) {
+      const flow = withSubject(SAVED('allow', is(BOB), was), 0, { ids: [FLOW], isFlow: true })
+      expect(how(flow)).toEqual([])
+      for (const subject of [{ ids: [BOB] }, { ids: [] }, 'owners', 'all', { count: PEOPLE.value }] as const) expect(how(withSubject(flow, 0, subject, false, true)), JSON.stringify(subject)).toEqual([IN_PERSON])
+      // (the sign-in that tells no person would let nobody in, and a refusal would be narrower)
+      expect(how(withSubject(flow, 0, { ids: [BOB] }, true, true))).toEqual([])
+      expect(how(withSubject(withMay(flow, 0, 'deny', []), 0, { ids: [BOB] }, false, true))).toEqual([])
+      expect(how(withSubject(flow, 0, { ids: [FLOW], isFlow: true }, false, true))).toEqual([])
+    }
+    // somebody in the place of somebody comes as the line said, and nothing is brought to it
+    for (const was of [[], ...PEOPLE_TOO.map((one) => [one])]) expect(how(withSubject(SAVED('allow', is(BOB), ...was), 0, { ids: [KIM] }))).toEqual(was)
+  })
+  it('that refused lets them in person, unless it said how they come, or what it allowed before', () => {
+    const refuses = SAVED('deny', { field: 'amount', gt: 5 })
+    expect(how(withMay(refuses, 0, 'allow', [refuses]))).toEqual([IN_PERSON])
+    expect(how(withMay(refuses, 0, 'allow', [refuses], false))).toEqual([]) // (a flow, or a sign-in that tells no person)
+    for (const was of PEOPLE_TOO) expect(how(withMay(SAVED('deny', was), 0, 'allow', []))).toEqual([was])
+    const either = { any: [is(BOB), { field: '$request.kind', eq: 'agent' }] }
+    expect(all(withMay(SAVED('deny', either), 0, 'allow', []), 0)).toEqual([asks('approve'), either])
+    // there and back is as it was, and one that was changed meanwhile comes as it did
+    const allows = SAVED('allow', is(BOB))
+    const turned = withMay(allows, 0, 'deny', [allows])
+    expect(sameTable(withMay(turned, 0, 'allow', [turned, allows]), allows)).toBe(true)
+    expect(how(withMay(withSubject(turned, 0, { ids: [KIM] }), 0, 'allow', [turned, allows]))).toEqual([IN_PERSON])
+    expect(how(withMay(SAVED('deny', is(KIM)), 0, 'allow', [SAVED('allow', is(BOB), ALSO_AI)]))).toEqual([ALSO_AI])
+  })
+})
+
 describe('whose yes a line waits for', () => {
   const of = table([line('deny', [asks('approve'), is(BOB)]), OTHER])
   const list = idsOf({ resource: 'member', edge: 'account_id', only: { field: 'position', value: 'manager' }, empty: ['account_id'] })
+  it('is of a list that is still to be said until one is chosen, and the line is not finished until then', () => {
+    const waits = waitingFor(of, 0, { ...ONE_YES, voters: UNSAID }, ASKED)
+    expect([yesIn(waits, 0), unfinishedIn(waits)]).toEqual([{ ...ONE_YES, voters: UNSAID }, [{ key: 'one', needs: ['voters'] }]])
+    expect(said(waits)['may']).toEqual(['Needs a yes', '1 yes'])
+    // another choice beside it does not end it, and a list does
+    expect(yesIn(waitingFor(waits, 0, { ...ONE_YES, n: 2, voters: UNSAID }, ASKED), 0)).toEqual({ ...ONE_YES, n: 2, voters: UNSAID })
+    const chosen = waitingFor(waits, 0, { ...ONE_YES, voters: list }, ASKED)
+    expect([yesIn(chosen, 0), unfinishedIn(chosen)]).toEqual([{ ...ONE_YES, voters: list }, []])
+    expect([votersIn(list), votersIn(idsOf({ resource: 'member', edge: 'account_id', empty: [] })), votersIn(UNSAID), votersIn({ values: { resource: 'member', field: 'account_id', where: { field: 'size', gt: 1 } } })]).toEqual([{ resource: 'member', edge: 'account_id', only: { field: 'position', value: 'manager' } }, { resource: 'member', edge: 'account_id' }, undefined, undefined])
+  })
   it('is read as it was written, and another choice of it leaves nothing behind', () => {
     for (const yes of [ONE_YES, { n: 3, writer: true, ai: false }, { n: 1, writer: true, ai: true, voters: list }]) {
       const waits = waitingFor(waitingFor(of, 0, { ...ONE_YES, voters: list }, ASKED), 0, yes, ASKED)
@@ -279,10 +336,27 @@ describe('a line that is made beside another', () => {
     expect(rowsIn(next)[1]).toMatchObject({ when: { all: [asks('get', 'list'), is(BOB), IN_PERSON, { field: '$actor.id', ne: KIM }, STEP[8], {}] }, then: { effect: 'allow', fields: ['amount'] } })
     expect(unfinishedIn(next)).toMatchObject([{ needs: ['which'] }])
     // the same records, as far as whoever opens one can be asked that
-    expect(sameFor(of, 0, ASKED.names)).toEqual([{ field: 'amount', lte: 100 }, { field: 'status', eq: 'new' }])
+    const some = (...more: readonly unknown[]) => sameFor(table([line('allow', [asks('approve'), is(BOB), ...more])]), 0, ASKED.names)
+    expect(some(IN_PERSON, NOT_WROTE, ...STEP.slice(4, 6))).toEqual([{ field: 'amount', lte: 100 }, { field: 'status', eq: 'new' }])
+    expect([some(), some(NOT_MADE), some(MADE)]).toEqual([[], [], [MADE]])
+    // and where one of them cannot be asked that, they are not said to be the same
+    for (const one of [{ field: '$new.credit', lte: 5 }, WROTE, { any: [{ field: 'amount', gt: 5 }, { field: 'note', eq: null }] }, BLANK]) expect(some({ field: 'amount', lte: 100 }, one), JSON.stringify(one)).toBeUndefined()
+    expect(sameFor(of, 0, ASKED.names)).toBeUndefined()
+    const { table: ready } = sightBeside(table([line('allow', STEP.slice(0, 5))]), 0, ASKED.actions, undefined, undefined, [STEP[4]])
+    expect([all(ready), unfinishedIn(ready)]).toEqual([[asks('get', 'list'), is(BOB), IN_PERSON, { field: 'amount', lte: 100 }], []])
     // a line that names nobody makes none for everybody, and somebody else is in person
     expect(unfinishedIn(sightBeside(table([line('allow', [asks('approve'), IN_PERSON])]), 0, ASKED.actions, undefined).table)).toMatchObject([{ needs: ['who', 'which'] }])
     expect(all(sightBeside(of, 0, ASKED.actions, undefined, KIM).table)).toEqual([asks('get', 'list'), is(KIM), IN_PERSON, {}])
+  })
+  it('is parted from a step that is not their own, for the same people and the same records, and each does what the one did and no more', () => {
+    const both = { ...line('allow', [asks('get', 'approve', 'list', 'patch'), is(BOB), IN_PERSON, { field: 'amount', lte: 100 }]), title: 'Bob', then: { effect: 'allow', fields: ['amount'] } }
+    const offer = offersOf(table([both]), 0, ASKED, false).find(({ is: sort }) => sort === 'not-own')
+    expect(offer?.refused).toEqual(['get', 'list'])
+    if (offer === undefined) return
+    const [step, sees, ...more] = rowsIn(parted(table([both]), 0, offer).table)
+    expect(step).toEqual({ ...both, when: { all: [asks('approve', 'patch'), is(BOB), IN_PERSON, { field: 'amount', lte: 100 }, NOT_WROTE] } })
+    expect({ ...sees, key: '' }).toEqual({ key: '', when: { all: [asks('get', 'list'), is(BOB), IN_PERSON, { field: 'amount', lte: 100 }] }, then: both.then })
+    expect(more).toEqual([])
   })
   it('lets the same people do with a yes what is held back, and nothing that is not', () => {
     const waits = table([line('deny', [asks('approve', 'grant'), is(BOB), { any: [{ field: 'amount', eq: null }, { field: 'amount', gt: 500 }] }, WAITS])], [VOTES])

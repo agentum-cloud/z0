@@ -7,7 +7,7 @@ import { CircleAlert, CircleCheck, Undo2 } from 'lucide-react'
 import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { type Drawn, LinesTable, inOrder } from '../components/cells'
 import { ProblemPanel } from '../components/problem'
-import { Called, Line, Notes, Sentence, hashNow, onHash, rowId } from '../components/sentence'
+import { Line, Notes, Sentence, calledLine, hashNow, onHash, rowId } from '../components/sentence'
 import { ChangingContext } from '../components/rule-value'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
@@ -72,8 +72,8 @@ function useAim(aim: Aim | undefined, box: RefObject<HTMLDivElement | null>) {
     const panel = all('[data-chosen]')[0]
     const button = all('[data-line]').find((one) => one.dataset['line'] === aim.line)
     const to = aim.to === 'button' ? (button ?? all('[data-add]')[0])
-      : aim.to === 'open' ? (panel?.querySelector<HTMLElement>('[data-piece] > div > button') ?? panel)
-        : aim.to === 'place' ? (all('[data-chosen] [data-at]').find((one) => one.dataset['at'] === at) ?? piece?.querySelector<HTMLElement>('input') ?? piece?.querySelector<HTMLElement>('select, button') ?? panel) : panel
+      : aim.to === 'open' ? (panel?.querySelector<HTMLElement>('[data-piece] > button') ?? panel)
+        : aim.to === 'place' ? (all('[data-chosen] [data-at]').find((one) => one.dataset['at'] === at) ?? piece?.querySelector<HTMLElement>('input, fieldset fieldset button') ?? piece?.querySelector<HTMLElement>('select, button') ?? panel) : panel
     to?.focus()
   })
   useEffect(() => {
@@ -146,7 +146,7 @@ export function Lines({ words, table, base, changed, checked, onTitle, aim, onAi
             changed,
             body: open !== undefined && (
               <section data-chosen tabIndex={-1} aria-label={open.title ?? open.name} className="@container min-w-0 scroll-mt-28 bg-muted/30 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-                <Chosen key={open.key} row={open} table={table} base={base} onTitle={onTitle} idle={idle} changes={changes} />
+                <Chosen key={open.key} row={open} table={table} base={base} onTitle={onTitle} idle={idle} changes={{ ...changes, onTake: (...taken) => { changes.onTake(taken[0], taken[1], taken[2], all.map(({ row }) => row.key)) } }} />
               </section>
             ),
           }}
@@ -193,7 +193,7 @@ export function Values({ words, table, base, changed, checked, onTitle, aim, onA
             {words.rows.map((row) => (
               <li key={row.key}>
                 <a {...link(rowId(row.key), row.key)} aria-current={row.key === chosen?.key ? 'true' : undefined} className={LINE}>
-                  <span className="font-medium"><Called row={row}>{changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</Called></span>
+                  <span className="font-medium"><bdi>{calledLine(row)}</bdi>{changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</span>
                   {/* (its values are pressed in the line that is chosen, and not in a link) */}
                   <span className={cn('block text-muted-foreground', typeof row.words[0] === 'string' && 'first-letter:uppercase')}><ChangingContext value={undefined}><Sentence of={row.words} /></ChangingContext></span>
                 </a>
@@ -208,7 +208,7 @@ export function Values({ words, table, base, changed, checked, onTitle, aim, onA
               <CardContent className="text-sm">{words.otherwise !== undefined ? <Sentences of={words.otherwise} /> : <p>{t('line.none-left')}</p>}</CardContent>
             ) : (
               <>
-                <CardHeader><CardTitle><h2 className="wrap-anywhere"><Called row={chosen} /></h2></CardTitle></CardHeader>
+                <CardHeader><CardTitle><h2 className="wrap-anywhere"><bdi>{calledLine(chosen)}</bdi></h2></CardTitle></CardHeader>
                 <CardContent key={chosen.key} className="flex min-w-0 flex-col gap-5 pt-4 text-sm">
                   <TitleOf row={chosen} table={table} base={base} onTitle={onTitle} />
                   <Sentences of={chosen.words} />

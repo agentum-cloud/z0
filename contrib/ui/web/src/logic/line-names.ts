@@ -80,7 +80,7 @@ export function nameOfLine(table: unknown, i: number, naming: Naming): string | 
   const isOfSomebody = whos.length > 0 || own.length > 0
   const which = (whos.length > 0 && own[0] !== undefined ? t(`name.own-${own[0]}`) : '') + (states[0] === undefined ? '' : t('name.state', { states: all(states[0], 'or') }))
   const [much = ''] = muches
-  const does = acts !== undefined ? plain(joined(actionWords(acts.names), 'or')) : nots[0] === undefined ? t('name.anything') : t('name.anything-but', { actions: plain(joined(actionWords(nots[0]), 'or')) })
+  const does = acts !== undefined ? plain(joined(actionWords(acts.names, true), 'or')) : nots[0] === undefined ? t('name.anything') : t('name.anything-but', { actions: plain(joined(actionWords(nots[0], true), 'or')) })
   const places = { who, action: does, much }
   const wanted = waits ? (/"lt":(\d+)/.exec(JSON.stringify(nodes.filter((node) => isWaiting(inputsIn(table), node))))?.[1] ?? '1') : ''
   const said = waits

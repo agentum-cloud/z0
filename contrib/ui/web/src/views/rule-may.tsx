@@ -11,13 +11,13 @@ import { Line, Notes } from '../components/sentence'
 import { Input } from '../components/ui/input'
 import { t } from '../i18n'
 import { calledAction, piecesOf, withMay } from '../logic/cells'
-import { ONE_YES, type Yes, idsOf, throughYes, waitingFor, yesIn } from '../logic/questions'
+import { ONE_YES, type Yes, idsOf, throughYes, votersIn, waitingFor, yesIn } from '../logic/questions'
 import { undoneIn } from '../logic/rule-also'
-import { literalAt, partsOfLine, rowAt, waitsIn } from '../logic/rule-edit'
+import { UNSAID, isBlank, literalAt, partsOfLine, rowAt, waitsIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
 import { type Place, notesOf, plain, sentence } from '../logic/words'
 import { Asked, ListOfPeople, Option } from './rule-choice'
-import { Advanced, Missing, Part, type PartProps, Small, doing } from './rule-parts'
+import { Advanced, Makes, Missing, Part, type PartProps, Small, doing } from './rule-parts'
 import { WhoElse, operationsOf } from './rule-yes'
 
 type MayProps = PartProps & { line: string; place: Place; isFlow: boolean }
@@ -39,7 +39,7 @@ export function MayPart({ isFlow, place, ...props }: MayProps) {
         value={value}
         onPick={(next) => {
           if (isInside) return
-          if (next === 'allow' || next === 'deny') onLine(withMay(table, i, next, earlier), line, isFlow)
+          if (next === 'allow' || next === 'deny') onLine(withMay(table, i, next, earlier, !isFlow && !asked.unknown), line, isFlow)
           else if (next === 'yes') onLine(waitingFor(table, i, ONE_YES, asked), line, isFlow)
         }}
         choices={offered.map((one) => ({ value: one, label: t(`line.${one}`) }))}
@@ -60,7 +60,6 @@ const MOST = /^[1-9]\d?$/
 /** How many have to say yes, and whose yes counts. That of whoever asked never does. */
 function Whose({ changes: { asked, resource, terms, turn, onTable }, table, i, yes }: PartProps & { yes: Yes }) {
   const [typed, setTyped] = useState(String(yes.n))
-  const [isList, setIsList] = useState(yes.voters !== undefined)
   const templates = useTemplates(resource)
   const view = templates.state === 'ready' ? templates.data : undefined
   const one = terms.oneOf(resource)
@@ -83,12 +82,12 @@ function Whose({ changes: { asked, resource, terms, turn, onTable }, table, i, y
       />
       {(view?.people?.lists.length ?? 0) > 0 && view !== undefined && (
         <>
-          <Asked question={t('line.voters')} value={isList ? 'list' : 'all'} onPick={(next) => { setIsList(next === 'list'); if (next !== 'list' && yes.voters !== undefined) put({ voters: undefined }) }}>
+          <Asked question={t('line.voters')} value={yes.voters === undefined ? 'all' : 'list'} onPick={(next) => { put({ voters: next === 'list' ? UNSAID : undefined }) }}>
             <Option value="all" title={t('line.voters-all')} />
             <Option value="list" title={t('line.voters-list')}>{t('line.voters-list-what', { one })}</Option>
           </Asked>
-          {isList && <ListOfPeople resource={view} onPick={(people, empty) => { if (people !== undefined) put({ voters: idsOf({ ...people, empty }) }) }} />}
-          {isList && yes.voters === undefined && <p>{t('line.voters-open')}</p>}
+          {yes.voters !== undefined && <ListOfPeople resource={view} picked={votersIn(yes.voters)} onPick={(people, empty) => { put({ voters: people === undefined ? UNSAID : idsOf({ ...people, empty }) }) }} />}
+          {isBlank(yes.voters) && <p>{t('line.voters-open')}</p>}
         </>
       )}
     </div>
@@ -114,14 +113,11 @@ function TheYes({ place, line, ...props }: Omit<MayProps, 'isFlow'>) {
       {yes !== undefined && <Whose {...props} yes={yes} />}
       <Small>{t('yes.no-stops-nothing')}</Small>
       {undone !== undefined && (
-        <Missing
-          says={t(`yes.undone-${undone.finds}`, { action: doing(undone.names) })}
-          makes={t('yes.do-too', { action: undone.names.map(calledAction).join(', ') })}
-          icon={Check}
-          onPress={names === undefined ? undefined : () => { const made = throughYes(table, i, undone.names, asked, fields); onMore(made.table, made.key) }}
-        />
+        <Missing says={t(`yes.undone-${undone.finds}`, { action: doing(undone.names) })}>
+          {names !== undefined && <Makes icon={Check} onPress={() => { const made = throughYes(table, i, undone.names, asked, fields); onMore(made.table, made.key) }}>{t('yes.do-too', { action: undone.names.map(calledAction).join(', ') })}</Makes>}
+        </Missing>
       )}
-      <WhoElse {...props} line={line} does={does} operations={operationsOf(page, does)} />
+      <WhoElse {...props} line={line} place={place} does={does} operations={operationsOf(page, does)} />
     </>
   )
 }

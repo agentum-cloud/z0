@@ -5,11 +5,11 @@
 // given as it will be; what the actions of a line cannot read is not offered to it; and a record that has no such number is refused, or needs a yes, unless it is said otherwise.
 // A new line is still to be said, and is not saved before it is: nothing is ever wider for what was left out.
 import type { FieldDoc } from '../sdk'
-import { ALSO_AI, IN_PERSON, MADE, ME, NOT_MADE, NOT_WROTE, type Piece, SIGNED_IN, WROTE, namedBy, openPiece, orNone, piecesOf, withHow, withSubject, withYes, withoutThese } from './cells'
+import { ALSO_AI, IN_PERSON, MADE, ME, NOT_MADE, NOT_WROTE, type Piece, SIGNED_IN, WROTE, atomOf, comesIn, namedBy, openPiece, orNone, peopleIn, piecesOf, withDoes, withHow, withSubject, withYes, withoutThese } from './cells'
 import type { Operation } from './catalogue'
 import { type Name, nameOf, namesRead } from './condition'
 import { spaced } from './fields'
-import { ACTION, BLANK, UNSAID, addCondition, addLine, groupIn, literalAt, partsOfLine, putAt, rowAt, sameTable, withFields, withInput } from './rule-edit'
+import { ACTION, BLANK, UNSAID, addCondition, addLine, groupIn, isBlank, literalAt, partsOfLine, putAt, rowAt, sameTable, withFields, withInput } from './rule-edit'
 import type { People } from './templates'
 import { inputsIn, isObject, rowsIn } from './words'
 
@@ -110,9 +110,8 @@ export function withOffer(table: unknown, i: number, node: unknown): { readonly 
 
 // ---- What a new line begins with
 
-/** What is known of a line that was made on the page and not saved yet: the line beside which it was made, whether it has what its first step brought, and whether somebody said how they come. */
+/** What is known of a line that was made on the page and not saved yet: whether it has what its first step brought, and whether somebody said how they come. */
 export interface Fresh {
-  readonly beside?: string
   readonly brought?: true
   readonly how?: true
 }
@@ -153,26 +152,41 @@ export function freshened(table: unknown, i: number, fresh: Fresh, asked: Asked,
 }
 
 /**
- * The line by which the same people see the record that the `i`th line lets them take a step on, or `whom` in their place: of which records is still to be said. Where that line names
- * nobody it is to be said for whom, too.
+ * The line by which the same people see the record that the `i`th line lets them take a step on, or `whom` in their place. `which`: of which records, which is still to be said
+ * without it. Where that line names nobody it is to be said for whom, too.
  */
-export function sightBeside(table: unknown, i: number, actions: readonly string[], fields: readonly string[] | undefined, whom?: string): { readonly table: unknown; readonly key: string } {
+export function sightBeside(table: unknown, i: number, actions: readonly string[], fields: readonly string[] | undefined, whom?: string, which: readonly unknown[] = [BLANK]): { readonly table: unknown; readonly key: string } {
   const pieces = piecesOf(table, i).filter(({ cell, is }) => cell === 'who' && is !== 'open')
   const isNamed = pieces.some(({ is }) => is === 'subject' || is === 'advanced')
   const who = whom !== undefined ? [{ field: '$actor.id', eq: whom }, IN_PERSON] : [...(isNamed ? [] : [{ field: '$actor.id', eq: UNSAID }]), ...pieces.map(({ node }) => node)]
-  return given(addLine(table, { when: { all: [{ field: ACTION, in: SIGHT.filter((name) => actions.includes(name)) }, ...who, BLANK] }, then: { effect: 'allow' } }), fields)
+  return given(addLine(table, { when: { all: [{ field: ACTION, in: SIGHT.filter((name) => actions.includes(name)) }, ...who, ...which] }, then: { effect: 'allow' } }), fields)
 }
-/** The conditions of a line that somebody who only sees the record can be asked too: its cards, each of the record as it is. */
-export function sameFor(table: unknown, i: number, names: readonly Name[]): readonly unknown[] {
-  return piecesOf(table, i).flatMap(({ node, is }) => {
-    const text = JSON.stringify(node)
-    if ((is !== 'card' && is !== 'own') || text.includes('"$new.')) return []
-    const bare: unknown = isObject(node) ? turned(node) : node
-    return namesRead(bare, names).some(({ refused }) => refused.some((name) => SIGHT.includes(name))) || text.includes('"$request.') || namesRead(bare, names).length === 0 ? [] : [bare]
+/**
+ * Which records a line is of, as whoever only sees one can be asked it too: its cards, each of the record as it is. Undefined where something of it cannot be: these are then not the
+ * same records. That a step is not their own says nothing of what they see.
+ */
+export function sameFor(table: unknown, i: number, names: readonly Name[]): readonly unknown[] | undefined {
+  const all = piecesOf(table, i).filter(({ cell, is }) => cell === 'when' && is !== 'not-own').map(({ node, is }) => {
+    const [text, bare] = [JSON.stringify(node), turned(node)]
+    const read = namesRead(bare, names)
+    return (is !== 'card' && is !== 'own') || /"\$(?:new|request)\./.test(text) || read.length === 0 || read.some(({ refused }) => refused.some((name) => SIGHT.includes(name))) ? undefined : bare
   })
+  return all.includes(undefined) ? undefined : all
 }
 /** A condition of the record as it is, whatever time it speaks of. */
 const turned = (node: unknown): unknown => (Array.isArray(node) ? node.map(turned) : isObject(node) ? Object.fromEntries(Object.entries(node).map(([name, value]) => [name, name === 'field' ? String(value).replace(/^\$old\./, '') : turned(value)])) : node)
+
+/**
+ * The line of a step that is not their own, and beside it one of what cannot be asked who wrote it (`offer`), to open a record or to make one: of the same people and the same
+ * records, so that it lets nobody do more than the line did.
+ */
+export function parted(table: unknown, i: number, { node, refused }: Offer): { readonly table: unknown; readonly key: string } {
+  const row = rowsIn(table)[i] ?? {}
+  const more = Object.fromEntries(Object.entries(row).filter(([name]) => name !== 'key' && name !== 'title'))
+  const rest = partsOfLine(table, i).acts?.names.filter((name) => !refused.includes(name))
+  const made = addLine(addCondition(withDoes(table, i, rest), i, node), { ...more, when: row['when'], then: isObject(row['then']) ? row['then'] : {} })
+  return { ...made, table: withDoes(made.table, rowsIn(made.table).length - 1, refused) }
+}
 
 /** The line by which whoever the `i`th holds back does it once somebody has said yes: the same conditions, so that it lets nobody do what that one does not hold. */
 export function throughYes(table: unknown, i: number, names: readonly string[], asked: Asked, fields: readonly string[] | undefined): { readonly table: unknown; readonly key: string } {
@@ -196,7 +210,7 @@ export function idsOf({ resource, edge, only, empty }: Listed): unknown {
   return { values: { resource, field: edge, ...(where.length === 0 ? {} : { where: together(where) }) } }
 }
 
-/** How many have to say yes, whether that of whoever wrote the record counts, whether that of an AI does, and the ids of those whose yes alone counts (an input). */
+/** How many have to say yes, whether that of whoever wrote the record counts, whether that of an AI does, and the ids of those whose yes alone counts (an input), which are still to be said while no list is chosen (`UNSAID`). */
 export interface Yes {
   readonly n: number
   readonly writer: boolean
@@ -214,8 +228,8 @@ const VOTES = ['votes', 'other_votes', 'further_votes']
 export function waitingFor(table: unknown, i: number, { n, writer, ai, voters }: Yes, { names, unknown }: Pick<Asked, 'names' | 'unknown'>): unknown {
   return withYes(table, i, (bare) => {
     const list = isObject(voters) && isObject(voters['values']) ? String(voters['values']['resource']) : ''
-    const [next, ids] = voters === undefined ? [bare, ''] : withInput(bare, voters, [`${spaced(list).replaceAll(' ', '_')}_list`])
-    const all = [...CITED, ...(writer || nameOf(names, WRITERS) === undefined ? [] : [NO_WRITER]), ...(ai || unknown ? [] : [BY_PERSON]), ...(voters === undefined ? [] : [{ field: 'created_by', in: { ref: `$input.${ids}` } }])]
+    const [next, ids] = voters === undefined || isBlank(voters) ? [bare, ''] : withInput(bare, voters, [`${spaced(list).replaceAll(' ', '_')}_list`])
+    const all = [...CITED, ...(writer || nameOf(names, WRITERS) === undefined ? [] : [NO_WRITER]), ...(ai || unknown ? [] : [BY_PERSON]), ...(voters === undefined ? [] : [{ field: 'created_by', in: isBlank(voters) ? UNSAID : { ref: `$input.${ids}` } }])]
     return withInput(next, { count: { resource: 'approval', where: { all } } }, VOTES)
   }, n)
 }
@@ -228,15 +242,19 @@ export function yesIn(table: unknown, i: number): Yes | undefined {
   if (!Number.isInteger(n) || n < 1 || where?.how !== 'all' || !CITED.every((one) => where.of.some((is) => sameTable(is, one)))) return undefined
   const has = (one: unknown) => where.of.some((is) => sameTable(is, one))
   const among = where.of.find((one) => isObject(one) && one['field'] === 'created_by' && isObject(one['in']))
-  const voters = isObject(among) && isObject(among['in']) ? inputsIn(table).get(String(among['in']['ref']).replace('$input.', '')) : undefined
+  const voters = isObject(among) && isBlank(among['in']) ? UNSAID : isObject(among) && isObject(among['in']) ? inputsIn(table).get(String(among['in']['ref']).replace('$input.', '')) : undefined
   const known = CITED.length + Number(has(NO_WRITER)) + Number(has(BY_PERSON)) + Number(voters !== undefined)
   return where.of.length === known ? { n, writer: !has(NO_WRITER), ai: !has(BY_PERSON), ...(voters === undefined ? {} : { voters }) } : undefined
 }
 
+/** The list whose people alone say yes, as somebody chooses one; undefined where it is none that is chosen so. */
+export function votersIn(voters: unknown): People | undefined {
+  const { resource, field, where } = isObject(voters) && isObject(voters['values']) ? voters['values'] : {}
+  const group = groupIn(where)
+  const all = where === undefined ? [] : (group?.of ?? [where]).map(atomOf)
+  const only = all.filter((one) => one !== undefined).filter(({ op, right }) => op !== 'ne' || right !== null)
+  return typeof resource !== 'string' || typeof field !== 'string' || all.includes(undefined) || (group !== undefined && group.how !== 'all') ? undefined : peopleIn({ resource, edge: field, only })
+}
+
 /** Whether a line is for one flow, or for several: `isFlow` says it of an id. */
 export const isOfFlow = (table: unknown, i: number, isFlow: (id: string) => boolean): boolean => { const ids = namedBy(piecesOf(table, i)); return ids.length > 0 && ids.every(isFlow) }
-/** How whoever a line is for comes, where it says it in one of the two usual ways. */
-export function comesIn(table: unknown, i: number): 'alone' | 'also' | 'any' | 'other' {
-  const how = piecesOf(table, i).find(({ is }) => is === 'how')?.node
-  return how === undefined ? 'any' : sameTable(how, IN_PERSON) ? 'alone' : sameTable(how, ALSO_AI) ? 'also' : 'other'
-}

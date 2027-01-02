@@ -234,11 +234,11 @@ describe('a rule', () => {
     await heading('Quote')
     expect(await tableNow()).toEqual([
       ['Discount over', 'Everybody', 'Refused', 'Approve', 'Discount pct > 10'],
-      ['Staff reads', 'Everybody | Also through an AI or a program', 'Allowed', 'Open | List', 'Always'],
+      ['Staff reads', 'Everybody | Also through an AI or a program', 'Allowed', 'See', 'Always'],
       ['Staff approves', 'Everybody | Also through an AI or a program', 'Allowed', 'Approve', 'Always'],
     ])
     expect(screen.queryAllByRole('button', { expanded: false }).filter((one) => one.hasAttribute('data-line'))).toEqual([]) // (it is read here, and not changed)
-    expect(main()).toContain('Everything else is refused. A line may ask for a value that is empty, missing or hidden. It has no answer then: a line that refuses then refuses, and one that allows allows nothing.')
+    expect(main()).toContain('Everything else is refused. A line may ask for a value that is empty, missing or hidden. It has no answer then. A line that refuses counts it as refused. A line that allows does not count it.')
     await waitFor(() => { expect(main()).toContain('the version in force was written by Bob') })
   })
 
@@ -246,7 +246,7 @@ describe('a rule', () => {
     const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }
     const lacks = (key: string, pct: number, n: number) => deny(key, { all: [asks('approve'), { field: 'discount_pct', gt: pct }, { field: '$input.votes', lt: n }] })
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, { ...tableOf(lacks('over-20', 20, 2), lacks('over-10', 10, 1), reads), inputs: [votes] }, { warnings: [{ field: '/rows/0/when', detail: 'null_unguarded: look' }] })] })
-    expect((await tableNow()).map(([name, , ...rest]) => [name, ...rest])).toEqual([['Over 20', 'Needs a yes | 2 yeses', 'Approve', 'Discount pct > 20'], ['Over 10', 'Needs a yes | 1 yes', 'Approve', 'Discount pct > 10'], ['Staff reads', 'Allowed', 'Open | List', 'Always']])
+    expect((await tableNow()).map(([name, , ...rest]) => [name, ...rest])).toEqual([['Over 20', 'Needs a yes | 2 yeses', 'Approve', 'Discount pct > 20'], ['Over 10', 'Needs a yes | 1 yes', 'Approve', 'Discount pct > 10'], ['Staff reads', 'Allowed', 'See', 'Always']])
     fireEvent.click(screen.getByRole('button', { name: '2 yeses: there are fewer than 2 votes' }))
     expect((await screen.findByRole('dialog', { name: '2 yeses' })).textContent).toContain('votes: approvals by people who did not ask for it')
     expect(main()).toContain('It works as it is written, and nothing has to be done. For the next version there is a note.')

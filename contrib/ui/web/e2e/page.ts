@@ -966,7 +966,12 @@ export function geometry(page: Page): Promise<string[]> {
     }
     const scope = [...document.querySelectorAll(panel)].at(-1) ?? document.body // (of a box over another the upper one)
     const controls = [...scope.querySelectorAll<HTMLElement>(':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([aria-hidden="true"])')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
-    if (controls.length === 0) faults.push('no control was found: nothing was measured')
+    // (a box that is there to be read alone has none: then all of its words stand in the window, and none is cut)
+    if (controls.length === 0) {
+      const [of, text] = [scope.getBoundingClientRect(), (scope as HTMLElement).innerText.trim()]
+      if (scope === document.body || text === '') faults.push('no control was found: nothing was measured')
+      else if (of.left < 0 || of.top < 0 || of.right > window.innerWidth || of.bottom > window.innerHeight || scope.scrollWidth > scope.clientWidth + 1) faults.push(`the box "${text.slice(0, 40)}" does not stand in the window`)
+    }
     const OVER = '[data-over="true"], [data-sonner-toaster]'
     const name = (e: HTMLElement) => `"${(e.getAttribute('aria-label') ?? e.innerText).trim().slice(0, 40)}"`
 
@@ -980,6 +985,8 @@ export function geometry(page: Page): Promise<string[]> {
         const over = up.getBoundingClientRect()
         box.top = Math.max(box.top, over.top)
         box.bottom = Math.min(box.bottom, over.bottom)
+        // (what goes by under the foot of a question is as if it were scrolled out, as at any edge: it is measured below, in the middle of the window)
+        for (const foot of up.querySelectorAll('[data-slot="alert-dialog-footer"]')) if (!foot.contains(e) && getComputedStyle(foot).position === 'sticky') box.bottom = Math.min(box.bottom, foot.getBoundingClientRect().top)
       }
       return box
     }

@@ -151,10 +151,10 @@ for (const [where, size] of [['a low window of a phone', { width: 390, height: 5
     await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
     await expect(change(question)).toBeVisible()
     await expect.poll(() => endOf(page)).toEqual(MORE)
+    expect(await geometry(page)).toEqual([])
     // the keys, from where the focus is when it opens
     await page.keyboard.press('End')
     await expect.poll(() => endOf(page)).toEqual(READ)
-    expect(await geometry(page)).toEqual([]) // (at the end: on the way a control of the question may stand half under its foot)
     await page.keyboard.press('Home')
     await expect.poll(() => endOf(page)).toEqual(MORE)
     // the finger, on the text

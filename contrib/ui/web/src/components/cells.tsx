@@ -4,13 +4,13 @@
 // The lines of a permission as a table (logic/cells.ts): the name of each over its four cells, and what no card says behind "Advanced", which is pressed to be read. Where there is
 // little room the cells stand under each other, each with the word of its column.
 import { ChevronDown, SlidersHorizontal } from 'lucide-react'
-import { type ReactNode, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { CELLS, type Cell, type Cells, type Tag, notesOfTag, saidOf, spelled } from '../logic/cells'
 import { type Phrase, type Place, type RowWords, HEADS, headOf, plain } from '../logic/words'
 import { useNamed } from './actor'
-import { Called, ICONS, Line, Notes, Sentence, TONES, hashNow, onHash, rowId } from './sentence'
+import { ICONS, Line, Notes, Sentence, TONES, calledLine, hashNow, onHash, rowId } from './sentence'
 import { ChangingContext } from './rule-value'
 import { Badge } from './ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
@@ -134,12 +134,12 @@ export function LinesTable({ label, all, place, opens, gone }: TableProps) {
             const [id, isOpen] = [rowId(row.key), opens?.key === row.key]
             const isHere = opens === undefined && id === here
             return [
-              ...(gone !== undefined && gone.before === row.key ? [<Of key={`gone ${row.key}`}>{inPlace}</Of>] : []),
+              ...(gone !== undefined && gone.before === row.key ? [<Fragment key={`gone ${row.key}`}>{inPlace}</Fragment>] : []),
               <tr key={row.key} {...ROLES.row} {...(opens === undefined ? { id, ref: isHere ? intoSight : undefined } : {})} className={cn(ROW, 'relative border-t first:border-t-0', isHere && 'bg-accent', isOpen && 'bg-accent', opens !== undefined && 'hover:bg-accent/60')}>
                 <th {...ROLES.rowheader} scope="row" className="min-w-0 text-left font-semibold wrap-anywhere @3xl:col-span-full">
-                  {opens === undefined ? <Called row={row} /> : (
+                  {opens === undefined ? <bdi>{calledLine(row)}</bdi> : (
                     <button type="button" data-line={row.key} aria-expanded={isOpen} className="flex w-full min-w-0 cursor-pointer items-start justify-between gap-2 text-left outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring" onClick={() => { opens.onToggle(row.key) }}>
-                      <span className="min-w-0"><Called row={row}>{opens.changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</Called></span>
+                      <span className="min-w-0"><bdi>{calledLine(row)}</bdi>{opens.changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</span>
                       <ChevronDown aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0 text-muted-foreground', isOpen && 'rotate-180')} />
                     </button>
                   )}
@@ -158,7 +158,6 @@ export function LinesTable({ label, all, place, opens, gone }: TableProps) {
     </div>
   )
 }
-const Of = ({ children }: { children: ReactNode }) => children
 
 /** One line as it is now and as it would be, cell by cell; what says another thing is marked, by a word too. What is said of it in words stands beside (`says`). */
 export function LineBeside({ label, sides, place, others }: { label: string; sides: readonly { readonly when: 'now' | 'after'; readonly row: RowWords | undefined; readonly cells: Cells | undefined; readonly none: string; readonly says: ReactNode }[]; place: Place; others: ReadonlySet<string> }) {

@@ -3,7 +3,7 @@
 
 // Of a line that waits until others have said yes: who may ask for that yes and who may give it, which two
 // other rules say. A line for somebody is made ready in the draft of those rules, and whoever presses for it reads it there, saves it and puts it in force: nothing here does.
-import { ArrowRight, CircleAlert, Eye, FileClock } from 'lucide-react'
+import { ArrowRight, CircleAlert, FileClock } from 'lucide-react'
 import { Fragment, use, useMemo, useState } from 'react'
 import { Actors } from '../components/actor'
 import { useComing } from '../components/coming'
@@ -20,12 +20,11 @@ import { PersonContext, ruleDraftsBeside } from '../logic/drafts'
 import { FactsContext, oneOf, titleOf } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { sightBeside } from '../logic/questions'
 import { REQUEST, type Role, VOTE, blindIn, draftsInto, mayMake, whatIs } from '../logic/rule-also'
 import { partsOfLine, waitsIn } from '../logic/rule-edit'
 import { RULES, editOfRule, readInForce } from '../logic/rule-read'
-import { anyOf, plain, rowsIn } from '../logic/words'
-import { Missing, type PartProps, Small, doing, useNaming } from './rule-parts'
+import { type Place, anyOf, plain, rowsIn } from '../logic/words'
+import { LetThemSee, type PartProps, Small, doing, useNaming } from './rule-parts'
 
 /** By what name a request calls these actions of a resource: `approve_invoice`. */
 export const operationsOf = (page: ResourcePage, actions: readonly string[] | undefined): readonly string[] => [...page.operations.values()].filter(({ name }) => actions?.includes(name) === true).map(({ id }) => id)
@@ -48,7 +47,7 @@ const Somebody = ({ label, value, onPick }: { label: string; value: string; onPi
   </fieldset>
 )
 
-type ElseProps = PartProps & { line: string; does: readonly string[]; operations: readonly string[] }
+type ElseProps = PartProps & { line: string; place: Place; does: readonly string[]; operations: readonly string[] }
 /** Somebody else who may ask, and somebody else who may say yes: each a line in another rule, which is made ready there. */
 export function WhoElse(props: ElseProps) {
   const may = useWhoMay(props.operations)
@@ -72,11 +71,11 @@ export function WhoElse(props: ElseProps) {
 }
 
 /** The lines for those who were chosen, and the ways to the rules that they are in. The first press puts all of them in the drafts of both rules. */
-function Ready({ changes, table, i, line: key, does, operations, asker, giver }: ElseProps & { asker: string; giver: string }) {
+function Ready({ changes, table, i, place, line: key, does, operations, asker, giver }: ElseProps & { asker: string; giver: string }) {
   const hm = useHypermedia()
   const person = use(PersonContext)
   const facts = use(FactsContext)
-  const { resource, terms, names, actions, fields, onMore, onAway } = changes
+  const { resource, terms, actions, onAway } = changes
   const { called } = useNaming(changes)
   const [fault, setFault] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -116,7 +115,7 @@ function Ready({ changes, table, i, line: key, does, operations, asker, giver }:
         </div>
       ))}
       {rules.length > 0 && <Small>{t('yes.open-what')}</Small>}
-      {blind !== undefined && <Missing says={t(`yes.blind-${blind}`, what)} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { const made = sightBeside(table, i, actions, fields, giver); onMore(made.table, made.key, key) }} />}
+      {blind !== undefined && <LetThemSee changes={changes} table={table} i={i} place={place} whom={giver} says={t(`yes.blind-${blind}`, what)} />}
       {fault !== undefined && <p role="alert" className="text-destructive">{fault}</p>}
     </>
   )

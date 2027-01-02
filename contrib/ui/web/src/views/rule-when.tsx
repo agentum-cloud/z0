@@ -3,20 +3,20 @@
 
 // When a line of a rule counts, where the line is open: each condition that a few words say is a card with its boxes, what the line is offered stands under them
 // (logic/questions.ts), and whatever else is written in the box of the conditions (condition-box.tsx).
-import { Plus, SlidersHorizontal } from 'lucide-react'
-import { useEffect, useEffectEvent, useId, useRef } from 'react'
+import { Plus, SlidersHorizontal, SplitSquareHorizontal } from 'lucide-react'
+import { useId } from 'react'
 import { useNamed } from '../components/actor'
 import { Several } from '../components/choices'
 import { OpenCondition } from '../components/condition'
 import { Line } from '../components/sentence'
 import { Button } from '../components/ui/button'
 import { t } from '../i18n'
-import { type Piece, calledAction, openPiece, orNone, piecesOf } from '../logic/cells'
+import { type Piece, calledAction, calledChoice, calledOwn, choicesIn, openPiece, orNone, piecesOf } from '../logic/cells'
 import { type Never, calledAlone, calledName, isChange, neverIn, openedOf } from '../logic/condition'
-import { mayHaveNone, offersOf, sameFor, withNone, withOffer } from '../logic/questions'
-import { addCondition, isUnsaid, literalAt, mayNest, partsOfLine, putAt, rowAt, takeAt } from '../logic/rule-edit'
+import { mayHaveNone, offersOf, parted, withNone, withOffer } from '../logic/questions'
+import { isUnsaid, literalAt, mayNest, partsOfLine, putAt, rowAt, sameTable, takeAt } from '../logic/rule-edit'
 import { type Place, actionWords, besideOf, fieldWord, isObject, joined, operand, plain, rowsIn, sentence } from '../logic/words'
-import { Advanced, Empties, Part, type PartProps, Small, TakeIt } from './rule-parts'
+import { Advanced, Empties, Makes, Missing, Part, type PartProps, Small, TakeIt } from './rule-parts'
 
 /** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */
 export const isOfChange = (table: unknown, i: number, actions: readonly string[]): boolean => (partsOfLine(table, i).acts?.names ?? actions).some(isChange)
@@ -55,12 +55,19 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
   const [inner, innerAt] = [none?.node ?? node, `${at}${none?.at ?? ''}`]
   const opened = is === 'card' ? openedOf(inner, names, place) : undefined
   const mine = partsOfLine(table, i).acts?.names ?? actions
-  const title = opened === undefined ? plain(sentence(place, node), (one) => called(one).text) : calledAlone(place, opened.name)
   const field = opened?.name.field ?? ''
+  const beside = piecesOf(table, i).filter((one) => one.at !== at)
+  const readsField = (one: unknown) => { const read = orNone(one)?.node ?? one; return isObject(read) && read['field'] === field }
+  const words = opened === undefined ? '' : calledAlone(place, opened.name)
+  // (two of one field have one name, and are told apart by all that they say)
+  const title = opened === undefined || beside.some((one) => one.is === 'card' && readsField(one.node)) ? plain(sentence(place, node), (one) => called(one).text) : words
+  // (one that has none is then no reason to refuse, whatever this one cannot tell of it)
+  const isFilled = beside.some((one) => sameTable(one.node, { field, ne: null }))
   const isNumber = opened !== undefined && !('whole' in opened.way) && ['gt', 'gte', 'lt', 'lte', 'eq'].includes(opened.way.op) && ['int', 'decimal'].includes(opened.name.kind)
   const turned = withNone(table, i, piece, none === undefined)
   const mayNone = none !== undefined || mayNest(table, turned, i)
   const effect = literalAt(table, `${rowAt(i)}/then/effect`)
+  const own = is === 'own' || is === 'not-own' ? calledOwn(is, node) : undefined
   return (
     <li data-card data-piece={at}>
       <fieldset aria-label={title} className="flex min-w-0 flex-col gap-2 rounded-md border bg-card px-3 py-2">
@@ -69,7 +76,7 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
             {opened !== undefined ? (
               <OpenCondition
                 key={turn}
-                called={title}
+                called={words}
                 node={inner}
                 names={names}
                 place={place}
@@ -88,12 +95,12 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
               </div>
             ) : (
               <div className="flex min-h-9 min-w-0 flex-col justify-center wrap-anywhere">
-                <p className="font-medium">{t(`cell.${is}`)}</p>
+                <p className="font-medium">{own}</p>
                 <div className="text-xs text-muted-foreground"><Line of={sentence(place, node)} /></div>
               </div>
             )}
           </div>
-          <TakeIt said={is === 'card' ? title : t(`cell.${is}`)} onPress={() => { onTable(takeAt(table, at)) }} />
+          <TakeIt said={own ?? title} onPress={() => { onTable(takeAt(table, at)) }} />
         </div>
         {isNumber && (none !== undefined || mayHaveNone(names, field)) && (
           <>
@@ -102,23 +109,17 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
           </>
         )}
         <NeverSo never={neverIn(node, table, i, actions, page.operations)} place={place} onBefore={(before) => { onTable(putAt(table, at, before)) }} />
-        {!isUnsaid(node) && none === undefined && <Empties node={node} names={names} place={place} effect={effect} />}
+        {isFilled && !isUnsaid(node) && <Small>{t(effect === 'deny' ? 'line.filled-deny' : 'line.filled', { field: words.toLocaleLowerCase() })}</Small>}
+        {!isUnsaid(node) && none === undefined && !isFilled && <Empties node={node} names={names} place={place} effect={effect} />}
       </fieldset>
     </li>
   )
 }
 
-/** Conditions in short, for a press that takes all of them over. */
-function useShort(place: Place): (nodes: readonly unknown[]) => string {
-  const called = useNamed()
-  return (nodes) => nodes.map((node) => plain(sentence(place, node), (id) => called(id).text)).join(', ')
-}
-
 export function WhenPart(props: WhenProps) {
   const { changes, table, i, line, place, isFlow } = props
-  const { names, asked, actions, page, onTable, onBox, freshOf, nameOf } = changes
+  const { names, asked, actions, page, onTable, onBox, onMore, isNew, earlier } = changes
   const id = useId()
-  const short = useShort(place)
   const pieces = piecesOf(table, i).filter(({ cell }) => cell === 'when')
   const open = openPiece(pieces, 'when')
   const cards = pieces.filter(({ is }) => is === 'card' || is === 'own' || is === 'not-own')
@@ -128,45 +129,26 @@ export function WhenPart(props: WhenProps) {
   const refused = offers.filter((one) => one.refused.length > 0)
   const given = offers.filter((one) => one.isGiven === true && one.refused.length === 0)
   const isAllow = literalAt(table, `${rowAt(i)}/then/effect`) === 'allow'
-  const fresh = freshOf(line)
-  const origin = fresh?.beside === undefined ? -1 : rowsIn(table).findIndex((row) => row['key'] === fresh.beside)
-  const same = open === undefined || origin < 0 || names === undefined ? [] : sameFor(table, origin, names)
   const steps = asked.steps.filter((name) => acts === undefined || acts.names.includes(name))
-  const isOwnOpen = isAllow && !isFlow && fresh !== undefined && steps.length > 0 && isSaid && !cards.some(({ is }) => is !== 'card') && offers.some(({ is }) => is === 'not-own')
-  const box = useRef<HTMLDivElement>(null)
-  /** The card that was just put there, whose first box the keyboard goes on at. */
-  const added = useRef<string>(undefined)
-  const point = useEffectEvent(() => {
-    const at = added.current
-    added.current = undefined
-    const card = [...(box.current?.querySelectorAll<HTMLElement>('[data-piece]') ?? [])].find((one) => one.getAttribute('data-piece') === at)
-    ;(card?.querySelector<HTMLElement>('input, fieldset fieldset button') ?? card?.querySelector<HTMLElement>('button'))?.focus()
-  })
-  const was = useRef(table)
-  useEffect(() => {
-    if (was.current !== table && added.current !== undefined) point()
-    was.current = table
-  }, [table])
-  const called = (offer: (typeof offers)[number]): string => (offer.is === 'state' || offer.is === 'number' ? calledAlone(place, offer.name) : t(`cell.${offer.is}`))
+  /** What a step brings that is chosen here: where it is not there, by a press or for what stands beside the step, it is said. A line that was there is left in peace. */
+  const notOwn = offers.find(({ is }) => is === 'not-own')
+  const base = earlier.at(-1)
+  const had = partsOfLine(base, rowsIn(base).findIndex((row) => row['key'] === line)).acts?.names ?? []
+  const isOwnOpen = isAllow && !isFlow && notOwn !== undefined && (isNew(line) || (acts !== undefined && steps.some((name) => !had.includes(name)))) && steps.length > 0
+  const limitless = { action: steps.map(calledAction).join(', '), one: place.terms.oneOf(place.ruled) }
+  const apart = notOwn === undefined || acts === undefined ? '' : choicesIn(notOwn.refused).map(calledChoice).join(', ')
+  const called = (offer: (typeof offers)[number]): string => (offer.is === 'state' || offer.is === 'number' ? calledAlone(place, offer.name) : calledOwn(offer.is, offer.node))
   const put = (node: unknown) => {
     const next = withOffer(table, i, node)
-    added.current = next.at
-    onTable(next.table)
+    onTable(next.table, undefined, next.at)
   }
   return (
     <Part title={t('cell.when')}>
-      <div ref={box} className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-2">
         {open !== undefined && (
           <div data-piece={open.at} className="flex min-w-0 flex-col items-start gap-2">
             <p>{t('line.needs-which')}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal" onClick={() => { onTable(takeAt(table, open.at)) }}>{t('line.which-all')}</Button>
-              {same.length > 0 && (
-                <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full text-left whitespace-normal" onClick={() => { onTable(same.slice(1).reduce((next, node) => addCondition(next, i, node), putAt(table, open.at, same[0]))) }}>
-                  {t('line.which-same', { name: nameOf(fresh?.beside ?? ''), what: short(same) })}
-                </Button>
-              )}
-            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => { onTable(takeAt(table, open.at)) }}>{t('line.which-all')}</Button>
           </div>
         )}
         {pieces.length === 0 && <p className="text-muted-foreground">{t('cell.always')}</p>}
@@ -178,7 +160,12 @@ export function WhenPart(props: WhenProps) {
         <Advanced changes={changes} table={table} line={line} pieces={pieces.filter(({ is }) => is === 'advanced')} place={place}>
           {({ at, node }) => <NeverSo never={neverIn(node, table, i, actions, page.operations)} place={place} onBefore={(before) => { onTable(putAt(table, at, before)) }} />}
         </Advanced>
-        {isOwnOpen && <Small>{t('line.not-own-why', { action: steps.map(calledAction).join(', '), one: place.terms.oneOf(place.ruled) })}</Small>}
+        {isOwnOpen && notOwn.refused.length === 0 && <Small>{t('line.not-own-why', limitless)}</Small>}
+        {isOwnOpen && notOwn.refused.length > 0 && (
+          <Missing says={`${t('line.not-own-why', limitless)} ${acts === undefined ? t('line.not-own-any') : t('line.not-own-beside', { others: apart })}`}>
+            {acts !== undefined && !isUnsaid(literalAt(table, `${rowAt(i)}/when`)) && <Makes icon={SplitSquareHorizontal} onPress={() => { const made = parted(table, i, notOwn); onMore(made.table, made.key, 'ready') }}>{t('line.part', { others: apart })}</Makes>}
+          </Missing>
+        )}
         {isFlow && isAllow && cards.some(({ is }) => is === 'not-own' || is === 'own') && <Small>{t('line.flow-own')}</Small>}
         {names === undefined ? <Small>{t('line.unread')}</Small> : (
           <fieldset aria-label={t('line.add-condition')} className="flex min-w-0 flex-wrap gap-2">
@@ -198,7 +185,7 @@ export function WhenPart(props: WhenProps) {
           </fieldset>
         )}
         {names !== undefined && !isSaid && <Small>{t('line.choose-first')}</Small>}
-        {refused.length > 0 && <Small id={`${id}-refused`}>{t('line.cannot-compare', { names: refused.map((one) => `“${called(one)}”`).join(', '), actions: plain(joined(actionWords([...new Set(refused.flatMap((one) => one.refused))]), 'or')) })}</Small>}
+        {refused.length > 0 && <Small id={`${id}-refused`}>{t('line.cannot-compare', { names: refused.map((one) => `“${called(one)}”`).join(', '), actions: plain(joined(actionWords([...new Set(refused.flatMap((one) => one.refused))], true), 'or')) })}</Small>}
         {given.length > 0 && <Small id={`${id}-given`}>{t('line.given', { names: given.map((one) => `“${called(one)}”`).join(', ') })}</Small>}
       </div>
     </Part>

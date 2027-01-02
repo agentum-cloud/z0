@@ -334,6 +334,7 @@ export function reference(place: Place, ref: string): Phrase {
 
 /** A value of the grammar, beside the field it is compared with. `at` is its place, when it is one that can be changed. */
 export function operand(place: Place, resource: string, value: unknown, beside: Beside = {}, at?: string): Phrase {
+  if (isObject(value) && Object.keys(value).length === 0) return [t('cell.open')] // (still to be said, which nothing that is saved holds)
   const { field } = beside
   const spot = (is: Kind, among = beside.among): Spot | undefined => (at === undefined ? undefined : { at, is, ...(beside.of === undefined ? {} : { of: beside.of }), ...(field === undefined ? {} : { type: field.type, ...(field.scale === undefined ? {} : { scale: field.scale }) }), ...(among === undefined ? {} : { among }) })
   const within = (...names: readonly string[]) => (at === undefined ? undefined : at + pointer(...names))
@@ -989,17 +990,19 @@ function verbs(op: string, right: unknown): Phrase | undefined {
   const asked = Array.isArray(right) ? (right as unknown[]) : [right]
   return !['eq', 'ne', 'in', 'not_in'].includes(op) || asked.length === 0 || !asked.every((name) => typeof name === 'string') ? undefined : joined(actionWords(asked), 'or')
 }
-/** Actions in the words of a rule, each once. */
-export function actionWords(asked: readonly string[]): readonly Phrase[] {
+/** Actions in the words of a rule, each once. `short`: two that are one have the words that go with their card in the table of a rule (`calledChoice`, cells.ts). */
+export function actionWords(asked: readonly string[], short = false): readonly Phrase[] {
+  const wordOf = (name: string) => t(short && SHORT.has(name) ? `words.short-${name}` : `words.action-${name}`)
   const left = new Set(asked)
   // a pair of z0's own that is said with one word is kept apart from the names: an application may call an action "change" too
   const pairs = new Set<string>(PAIRS.filter(([, ...both]) => both.every((name) => left.has(name)) && both.every((name) => left.delete(name))).map(([one]) => one))
-  const own = ORDER.filter((name) => pairs.has(name) || (OPERATION.has(name) && left.delete(name))).map((name) => t(`words.action-${name}`))
+  const own = ORDER.filter((name) => pairs.has(name) || (OPERATION.has(name) && left.delete(name))).map(wordOf)
   // and it may have the word that z0 has for one of its own
-  const taken = new Set(ORDER.map((name) => t(`words.action-${name}`)))
+  const taken = new Set(ORDER.map(wordOf))
   return [...own.map((one) => bold(one)), ...[...left].map((name) => (taken.has(spaced(name)) || reveal(name) !== name ? quoted(spaced(name)) : bold(spaced(name))))]
 }
 /** The operations every resource has, and the two that are said of a pair of them, in the order a person thinks of them. */
+const SHORT: ReadonlySet<string> = new Set(['read', 'change'])
 const PAIRS = [['read', 'get', 'list'], ['change', 'update', 'patch']] as const
 const OPERATION: ReadonlySet<string> = new Set(['read', 'get', 'list', 'create', 'update', 'patch', 'delete', 'restore', 'erase', 'evaluate'])
 const ORDER = ['read', 'get', 'list', 'create', 'change', 'update', 'patch', 'delete', 'restore', 'erase', 'evaluate'] as const

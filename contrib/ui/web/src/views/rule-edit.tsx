@@ -33,13 +33,14 @@ import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Owned, renamed } from '../logic/line-names'
 import { type Asked, type Fresh, freshened, openLine as withOpenLine } from '../logic/questions'
+import { piecesOf } from '../logic/cells'
 import { idsOfTable } from '../logic/rule'
 import { fieldsIn, readyCount, readyIn } from '../logic/rule-also'
-import { addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, putAt, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
+import { addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, putAt, mayPut, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
 import { wouldSave } from '../logic/rule-save'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
-import { HEADS, headOf, isObject, placesOf, rowsIn, tableWords } from '../logic/words'
+import { isObject, placesOf, rowsIn, tableWords } from '../logic/words'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { type Boxed, ConditionBox } from './condition-box'
@@ -139,7 +140,7 @@ function boxedIn(draft: RuleDraft | undefined, table: unknown): Boxed | undefine
 type FreshLines = Readonly<Record<string, Fresh>>
 function freshIn(draft: RuleDraft | undefined): FreshLines {
   const held = draft?.fresh === undefined ? undefined : parseJson(draft.fresh)
-  return !isObject(held) ? {} : Object.fromEntries(Object.entries(held).map(([line, one]): [string, Fresh] => [line, { ...(isObject(one) && textOf(one, 'beside') !== '' ? { beside: textOf(one, 'beside') } : {}), ...(isObject(one) && one['brought'] === true ? { brought: true } : {}), ...(isObject(one) && one['how'] === true ? { how: true } : {}) }]))
+  return !isObject(held) ? {} : Object.fromEntries(Object.entries(held).map(([line, one]): [string, Fresh] => [line, isObject(one) ? { ...(one['brought'] === true && { brought: true }), ...(one['how'] === true && { how: true }) } : {}]))
 }
 
 type Yeses = Readonly<Record<string, AsksAndGives>>
@@ -295,6 +296,12 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
   const { unknown } = use(FactsContext)
   const asked = useMemo((): Asked => ({ names: names ?? NO_NAMES, actions, steps: page === undefined || page === 'failed' ? NONE : page.ruled.steps.map(({ name: step }) => step).filter((step) => actions.includes(step)), operations: page === undefined || page === 'failed' ? NO_OPERATIONS : page.operations, unknown }), [names, actions, page, unknown])
   const fields = useMemo(() => (page === undefined || page === 'failed' ? undefined : fieldsIn(now.table, page.ruled.fields)?.fields), [now.table, page])
+  /** Whether a save takes these conditions as deep as they stand in each other; where it does not, that is said and nothing is changed. */
+  const nests = (table: unknown): boolean => {
+    const may = mayPut(now.table, table)
+    if (!may) toast.error(t('line.deep-stays'))
+    return may
+  }
   const changes: Changes | undefined =
     resource === undefined || terms === undefined || page === undefined || page === 'failed' || readables === undefined
       ? undefined
@@ -308,28 +315,31 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
           asked,
           fields,
           turn,
-          freshOf: (line) => fresh[line],
-          onTable: (table, typed = '') => {
-            if (!sameTable(table, now.table)) go({ ...now, table }, typed, typed !== '')
+          isNew: (line) => fresh[line] !== undefined,
+          onTable: (table, typed = '', at) => {
+            if (sameTable(table, now.table) || !nests(table)) return
+            go({ ...now, table }, typed, typed !== '')
+            if (at !== undefined) setAim({ line: undefined, to: 'place', at })
           },
           onLine: (table, line, isFlow, isHow = false) => {
             const mine = fresh[line]
             const i = rowsIn(table).findIndex((row) => row['key'] === line)
             const next = mine === undefined ? undefined : freshened(table, i, { ...mine, ...(isHow ? { how: true as const } : {}) }, asked, isFlow)
+            if (!nests(next?.table ?? table)) return
             if (next !== undefined) setFresh({ ...fresh, [line]: next.fresh })
             if (!sameTable(next?.table ?? table, now.table)) go({ ...now, table: next?.table ?? table })
           },
-          onMore: (table, line, beside) => {
-            if (beside !== undefined) setFresh({ ...fresh, [line]: { beside } })
+          onMore: (table, line, as) => {
+            if (as !== undefined) setFresh({ ...fresh, [line]: {} })
             go({ ...now, table })
+            if (as === 'ready') return
             openLine(rowId(line))
-            setAim({ line, to: beside === undefined ? 'line' : 'open' })
+            setAim({ line, to: as === 'open' ? 'open' : 'line' })
           },
           onDone: (line) => { openLine(undefined); setAim({ line, to: 'button' }) },
           earlier: [...past.map(({ table }) => table).toReversed(), base],
-          onTake: (table, key, called) => {
+          onTake: (table, key, called, drawn = []) => {
             // (the line that stood behind it is the next)
-            const drawn = HEADS.flatMap((head) => (words?.rows ?? []).filter((row) => headOf(row) === head).map((row) => row.key))
             const at = drawn.indexOf(key)
             const isThere = (one: string | undefined) => one !== undefined && one !== key && rowsIn(table).some((row) => row['key'] === one)
             const before = drawn.slice(at + 1).find(isThere)
@@ -344,9 +354,11 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
             if (saving) return
             const i = rowsIn(now.table).findIndex((row) => row['key'] === line)
             pressed.current = document.activeElement
-            const table = at === undefined ? addCondition(now.table, i) : now.table
+            // (it opens at the first condition of when; where there is none, one is begun: a name that is pressed there takes the place of no "who")
+            const first = at ?? piecesOf(now.table, i).find(({ cell }) => cell === 'when')?.at
+            const table = first === undefined ? addCondition(now.table, i) : now.table
             setTyping(undefined)
-            setBox({ line, table, at: at ?? partsOfLine(table, i).conditions.at(-1) })
+            setBox({ line, table, at: first ?? partsOfLine(table, i).conditions.at(-1) })
           },
         }
   /** What a refusal says of the table, at its place; undefined when it says nothing of what was sent. */

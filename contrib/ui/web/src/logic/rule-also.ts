@@ -13,7 +13,7 @@ import { type Facts, titleOfRule } from './facts'
 import { member, spaced, textOf } from './fields'
 import { writersOf } from './people'
 import { ACTION, type Said, addLine, changedLines, groupIn, insertAt, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, valuesOf, waitsIn, withInput } from './rule-edit'
-import { ALSO_AI, IN_PERSON, MADE, NOT_MADE, NOT_WROTE } from './cells'
+import { ALSO_AI, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, namedBy, piecesOf } from './cells'
 import { SIGHT } from './questions'
 import { editOfRule, mayEdit, pathOfRule, readRule } from './rule-read'
 import { inputsIn, isObject, joined, plain, rowsIn, shape } from './words'
@@ -101,9 +101,6 @@ export function undoneIn(table: unknown, i: number): { readonly names: readonly 
   const all = acts.names.flatMap((name) => { const finds = findsIn(table, ofLine(table, i), name, OF_OWN); return finds === undefined ? [] : [{ name, finds }] })
   return all.length === 0 ? undefined : { names: all.map(({ name }) => name), finds: all.every(({ finds }) => finds === 'none') ? 'none' : 'unsure' }
 }
-/** Whom a line names by their ids, in a condition that says nothing else. */
-const namedIn = (table: unknown, i: number): readonly string[] => ofLine(table, i).map(valuesOf).find((one) => one?.field === '$actor.id' && one.op === 'in')?.values.map(String) ?? []
-
 // ---- The lines that were made with another
 
 /** A condition whatever time it speaks of: the line that opens a record compares it as it is, and that of a step as it was or will be. */
@@ -162,7 +159,7 @@ export function leftBehind(table: unknown, i: number, earlier: readonly unknown[
 export function fieldsIn(table: unknown, every: readonly string[]): { readonly key: string; readonly fields: readonly string[]; readonly more: readonly string[] } | undefined {
   const all = rowsIn(table).flatMap((row, i) => {
     const fields = literalAt(table, `${rowAt(i)}/then/fields`)
-    const ids = namedIn(table, i).length
+    const ids = namedBy(piecesOf(table, i)).length
     return Array.isArray(fields) && asksOf(table, i, 'get') !== undefined ? [{ key: String(row['key']), fields: fields.map(String), sees: !saysWho(table, i) ? Infinity : ids === 0 ? Number.MAX_VALUE : ids }] : []
   })
   const [first] = all.toSorted((a, b) => b.sees - a.sees)
@@ -237,7 +234,7 @@ export function withRole(table: unknown, role: Role, id: string, operations: rea
 }
 /** What such a line is for: whom, what, and for which operations; undefined for any other line. */
 export function roleIn(table: unknown, i: number): { readonly role: Role; readonly id: string; readonly what: string } | undefined {
-  const [id = '', ...others] = namedIn(table, i)
+  const [id = '', ...others] = namedBy(piecesOf(table, i))
   const operations = ofLine(table, i).map((node) => operationsIn(table, node)).find((of) => of !== undefined)?.map(String) ?? []
   if (id === '' || others.length > 0 || operations.length === 0) return undefined
   const role = (['asks', 'sees', 'gives', 'hears'] as const).find((one) => withRole(table, one, id, operations).key === rowsIn(table)[i]?.['key'])

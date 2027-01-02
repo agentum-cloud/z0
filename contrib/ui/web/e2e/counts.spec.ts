@@ -106,7 +106,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await nameIt(page, 'Others approve')
     await addALine(page)
     await press(page, 'Everybody')
-    await press(page, 'Open')
+    await press(page, 'See')
 
     // and nobody but an owner where whoever made it has more than 3 warnings
     await addALine(page)

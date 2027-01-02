@@ -18,7 +18,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Changed
 
 - **z0 UI has the lines of a permission in a table**, on the page of a rule, of a version, in a difference and in an approval: who, whether they may, what, and when, in short cells. What no cell says for certain stands under "Advanced", which is pressed to read all of it. Press a line, and it is changed under its row ([docs/ui.md](docs/ui.md#how-a-rule-is-changed)).
-  It takes the place of the sentences there, and of the questions of "Add a line", which now puts an open line in the table.
+  It takes the place of the sentences there, and of the questions of "Add a line", which now puts an open line in the table. To open and to list are one choice, "See", and to edit and to replace are one, "Edit".
+- z0 UI: what a rule has to have beside a step is there by one press: "Let them see these: its amount is 100 or less", and, where a step stands beside "See", the line that parts them, for "Not their own" cannot be said of both.
 - z0 UI says a sum in the sentence of its line: "the invoices that the one who asks wrote add up to more than 500 in amount".
 - z0 UI: a line that waits for a yes, or that lets somebody take a step, says when it is taken away which lines were made with it and stay, and takes them along if you say so. Where its limit is changed, the line that opens the same records is changed with one press.
 - z0 UI: whom you chose for a yes stays chosen while other lines are open, and one press makes the line by which whoever is held back does it with a yes.

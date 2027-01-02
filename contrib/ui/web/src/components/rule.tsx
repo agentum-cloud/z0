@@ -3,6 +3,7 @@
 
 // A rule as a person reads it: the lines of a permission in a table (cells.tsx), and those of a table of values a sentence each (logic/words.ts), with what the inputs it counts are
 // under it; and the difference between two versions of it, which is what is asked before one takes the place of the other.
+import { ListChecks } from 'lucide-react'
 import { use, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
@@ -15,12 +16,12 @@ import { useFlowTerms } from '../logic/flow-read'
 import { cellsOf } from '../logic/cells'
 import { type Changed, type TableChange, changeOf, changedCells, idsOfChange, idsOfTable, isRenamed, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
-import { type IdPart, type Note, type Place, type RowWords, type TableWords, type Terms, HEADS, headOf, placeIn, plain, tableWords } from '../logic/words'
+import { type IdPart, type Note, type Place, type RowWords, type TableWords, type Terms, placeIn, plain, tableWords } from '../logic/words'
 import { Actors, Named } from './actor'
 import { LineBeside, LinesTable, inOrder } from './cells'
 import { useComing } from './coming'
 import { Exactly } from './exact'
-import { Called, ICONS, Line, Notes, Sentence, TONES, hashNow, onHash, rowId } from './sentence'
+import { Line, Notes, Sentence, calledLine, hashNow, onHash, rowId } from './sentence'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
 
@@ -76,22 +77,21 @@ const intoSight = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: 'center' })
 }
 
-function Rows({ rows, head, notes }: { rows: readonly RowWords[]; head: (typeof HEADS)[number]; notes: ReadonlyMap<string, readonly Note[]> }) {
-  const some = rows.filter((row) => headOf(row) === head)
-  const Icon = ICONS[head]
+/** What the lines of a table of values give. */
+function Rows({ rows, notes }: { rows: readonly RowWords[]; notes: readonly (readonly Note[])[] }) {
   const here = useSyncExternalStore(onHash, hashNow)
-  if (some.length === 0) return null
+  if (rows.length === 0) return null
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Icon aria-hidden="true" className={cn('size-4', TONES[head])} />
-          <h2>{t(`rule.${head}`)}</h2>
+          <ListChecks aria-hidden="true" className="size-4 text-success" />
+          <h2>{t('rule.gives')}</h2>
         </CardTitle>
       </CardHeader>
       <CardContent>
         <dl className="flex flex-col divide-y text-sm *:py-3 *:first:pt-0 *:last:pb-0">
-          {some.map((row) => (
+          {rows.map((row, i) => (
             <div
               key={row.key}
               id={rowId(row.key)}
@@ -99,11 +99,11 @@ function Rows({ rows, head, notes }: { rows: readonly RowWords[]; head: (typeof 
               className={cn('grid gap-x-6 gap-y-1 sm:grid-cols-[11rem_1fr]', rowId(row.key) === here && 'rounded-md bg-accent px-3 sm:-mx-3')}
             >
               <dt className="font-medium wrap-anywhere">
-                <Called row={row} />
+                <bdi>{calledLine(row)}</bdi>
               </dt>
               <dd className="flex min-w-0 flex-col gap-1 wrap-anywhere">
                 <Line of={row.words} />
-                <Notes of={notes.get(row.key) ?? NONE} />
+                <Notes of={notes[i] ?? NONE} />
               </dd>
             </div>
           ))}
@@ -135,10 +135,6 @@ function Lines({ words, table, place }: { words: TableWords; table: unknown; pla
 
 /** The lines of a table of values, as sentences. */
 function Whole({ words }: { words: TableWords }) {
-  // each input is said once, under the first line of the page that calls it by its name
-  const drawn = HEADS.flatMap((head) => words.rows.filter((row) => headOf(row) === head))
-  const said = once(drawn.map(({ notes }) => notes))
-  const notes = new Map(drawn.map((row, i) => [row.key, said[i] ?? NONE]))
   return (
     <>
       {words.pick !== undefined && (
@@ -146,9 +142,8 @@ function Whole({ words }: { words: TableWords }) {
           <Sentence of={words.pick} />
         </p>
       )}
-      {HEADS.map((head) => (
-        <Rows key={head} rows={words.rows} head={head} notes={notes} />
-      ))}
+      {/* (each input is said once, under the first line that calls it by its name) */}
+      <Rows rows={words.rows} notes={once(words.rows.map(({ notes }) => notes))} />
       {words.rest.map((one) => (
         <p key={plain(one)} className="text-sm">
           <Sentence of={one} />
@@ -180,9 +175,10 @@ export function Rule({ table, resource }: { table: unknown; resource: string | u
 
 const Heading = ({ of, is }: { of: RowWords | undefined; is: 'new' | 'gone' | 'changed' }) =>
   of === undefined ? null : (
-    <Called row={of}>
+    <>
+      <bdi>{calledLine(of)}</bdi>
       <span className="ml-2 font-normal text-muted-foreground">{t(`rule.row-${is}`)}</span>
-    </Called>
+    </>
   )
 
 /** The difference of two tables as a page draws it. */
@@ -216,21 +212,11 @@ export const headingOf = (of: Difference | undefined): string => {
   return of === undefined || count === 0 ? t('rule.difference') : t(`${of.of}.difference-count`, { count })
 }
 
-/** One side of a row that is another: as it is now, or as it would be. It says whether the row refuses or allows, which its words do not. */
+/** One side of a row that is another, of a table of values or of a flow: as it is now, or as it would be. */
 function Side({ of, row, when, notes, place, renamed }: { of: Difference['of']; row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined; /** The line has another title, which is said on each side. */ renamed: boolean }) {
-  const head = row === undefined ? undefined : headOf(row)
-  const Icon = head === undefined ? undefined : ICONS[head]
   return (
     <div data-side={when} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'now' ? 'border-warning' : 'border-success')}>
-      <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        <span>{t(when === 'now' ? 'rule.now' : 'rule.after')}</span>
-        {of === 'rule' && head !== undefined && Icon !== undefined && (
-          <span className="flex items-center gap-1 font-medium text-foreground">
-            <Icon aria-hidden="true" className={cn('size-3', TONES[head])} />
-            {t(`rule.${head}`)}
-          </span>
-        )}
-      </p>
+      <p className="text-xs text-muted-foreground">{t(when === 'now' ? 'rule.now' : 'rule.after')}</p>
       {renamed && <p className="font-medium">{row?.title === undefined ? t('rule.no-title') : <bdi>{`“${row.title}”`}</bdi>}</p>}
       {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Line of={row.words} />}
       {place !== undefined && <p>{place}</p>}

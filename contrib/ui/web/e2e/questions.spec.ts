@@ -11,13 +11,15 @@ import { call, expect, test } from './page'
 test.describe.configure({ mode: 'serial' })
 test.use({ actionTimeout: 10_000 })
 
-/** One press makes the line by which the same people see the record: of which records is to be said there, and nothing is saved before it is. */
-async function see(page: Page, which: string | RegExp) {
-  await press(page, 'Let them see it too')
+/** One press makes the line by which the same people see the same records, and the line that is open stays so. */
+const seeThese = (page: Page, which: string) => press(page, `Let them see these: ${which}`)
+/** Another makes one of which the records are to be said, and nothing is saved before they are. */
+async function seeAll(page: Page) {
+  await press(page, 'Let them see other ones…')
   await expect(opened(page)).toContainText('It is still to be said which records it is about.')
   await expect(opened(page).getByRole('button', { name: 'All of them' })).toBeFocused()
   await expect(main(page).getByRole('button', { name: 'Save as a new version' })).toHaveAttribute('aria-disabled', 'true')
-  await press(page, which)
+  await press(page, 'All of them')
   await expect(opened(page)).not.toContainText('still to be said')
 }
 const saveAndPutInForce = async (page: Page, isOwn = true) => {
@@ -59,11 +61,12 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(said(page, 'Bob: approve up to 100')).toContainText(/Bob.*In person alone.*Allowed.*Approve.*Not their own.*Amount ≤ 100/)
     await looksRight(page)
     await look(page, 'line-bob')
-    await see(page, /^The same as “Bob: approve up to 100”: its amount is 100 or less$/)
-    await expect(said(page, 'Bob sees up to 100')).toContainText(/Bob.*In person alone.*Allowed.*Open.*List.*Amount ≤ 100/)
+    await seeThese(page, 'its amount is 100 or less')
+    await expect(said(page, 'Bob sees up to 100')).toContainText(/Bob.*In person alone.*Allowed.*See.*Amount ≤ 100/)
+    await expect(line(page, 'Bob: approve up to 100')).toBeVisible()
     await looksRight(page)
     await look(page, 'line-sees')
-    await expect(await choose(page, 'Bob: approve up to 100')).not.toContainText('has to see')
+    await expect(line(page, 'Bob: approve up to 100')).not.toContainText('has to see')
     await nameIt(page, 'Bob approves')
     await saveAndPutInForce(page)
     expect([await status(bob, 'GET', `/invoices/${small.id}`), await approve(bob, small)]).toEqual([200, 200])
@@ -91,8 +94,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await edit(page, rule)
     await addALine(page)
     await pick(page, 'Dave')
-    await press(page, 'Open')
-    await press(page, 'List')
+    await press(page, 'See')
     await nameIt(page, 'Dave sees all')
     // and nobody of them sees the notes
     for (const name of ['Your own', 'Dave sees all', 'Bob sees up to 200']) {
@@ -165,7 +167,7 @@ test('Bob asks for a yes, Cara gives it, and he approves once: the lines for bot
   await expect(line(page, waits)).toContainText('lets them approve what this one is about.')
   await press(page, 'Let them: Approve, with a yes')
   await expect(said(page, 'Bob: approve above 500')).toContainText(/Bob.*In person alone.*Allowed.*Approve.*Amount > 500.*Not their own/)
-  await see(page, /^The same as/)
+  await seeThese(page, 'its amount is above 500')
   await expect(said(page, 'Bob sees above 500')).toBeVisible()
   await expect(await choose(page, waits)).not.toContainText('lets them approve')
 
@@ -183,8 +185,8 @@ test('Bob asks for a yes, Cara gives it, and he approves once: the lines for bot
   await expect(yes).toContainText('Whoever says yes has to see the invoice. Look whether a line lets them.')
   await looksRight(page)
   await look(page, 'yes-who')
-  await see(page, 'All of them')
-  await expect(said(page, 'Cara sees')).toContainText(/Cara.*In person alone.*Allowed.*Open.*List.*Always/)
+  await seeAll(page)
+  await expect(said(page, 'Cara sees')).toContainText(/Cara.*In person alone.*Allowed.*See.*Always/)
   await looksRight(page)
   await look(page, 'line-cara')
   // (whom she chose stays chosen while another line is open)
@@ -283,7 +285,8 @@ test('the yes of the people in a list alone counts, and the page says that it is
   const alone = opened(page).getByRole('radio', { name: 'Of the people in a list alone' })
   await alone.focus()
   await page.keyboard.press('Space')
-  await expect(opened(page)).toContainText('No list is chosen yet, so the yes of anybody who may give one counts.')
+  await expect(opened(page)).toContainText('No list is chosen yet, and until then nothing can be saved.')
+  await expect(main(page).getByRole('button', { name: 'Save as a new version' })).toHaveAttribute('aria-disabled', 'true')
   await opened(page).getByRole('combobox', { name: 'The list' }).selectOption({ label: 'Members' })
   await opened(page).getByRole('combobox', { name: 'Who of them' }).selectOption({ label: 'Position: Manager' })
   await expect(opened(page)).toContainText('that of people, not of an AI, who neither asked for it nor wrote the invoice, of those on the member list')
@@ -345,6 +348,32 @@ test('whoever made an invoice has it approved by somebody else: the line that on
   const request = String((await call(lan, 'POST', '/approval_requests', { operation: 'approve_invoice', record_id: bobs.id, input: {}, expires_at: new Date(Date.now() + 3600_000).toISOString() })).status)
   expect(request).toBe('201')
   expect([await status(dave, 'GET', `/invoices/${caras.id}`), await status(bob, 'GET', `/invoices/${caras.id}`), await status(bob, 'GET', `/invoices/${bobs.id}`)]).toEqual(['no', 'no', 200])
+  await leave()
+})
+
+test('whoever sees first and approves then is told that it has no limit, and one press parts the two: they approve what others wrote, and see all of them', async ({ page, browser, watch }) => {
+  test.setTimeout(120_000)
+  watch.forgive(/40[0349]|422/)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const rule = await begin(page, 'invoice', [OWNERS, row('makes', 'Makes', 'allow', [asks('create')])])
+  const { bob, cara, invoice, approve, status, leave } = await everybody(page, browser)
+  await edit(page, rule)
+  await addALine(page)
+  await pick(page, 'Bob')
+  await press(page, 'See')
+  await press(page, 'Approve')
+  await amount(page, 'Amount', '100')
+  await expect(opened(page).getByRole('note')).toContainText('Whoever may change the invoice and then Approve it has no limit.')
+  await looksRight(page)
+  await look(page, 'line-parts')
+  await press(page, 'Give See a line of its own, and make this one “Not their own”')
+  await expect(said(page, 'Bob: approve up to 100')).toContainText(/Bob.*In person alone.*Approve.*Amount ≤ 100.*Not their own/)
+  await expect(said(page, 'Bob sees up to 100')).toContainText(/Bob.*In person alone.*See.*Amount ≤ 100/)
+  await expect(opened(page).getByRole('note')).toHaveCount(0)
+  await saveAndPutInForce(page)
+  const [bobs, caras, large] = [await invoice(bob, '20.00'), await invoice(cara, '30.00'), await invoice(cara, '300.00')]
+  expect([await status(bob, 'GET', `/invoices/${bobs.id}`), await status(bob, 'GET', `/invoices/${caras.id}`), await status(bob, 'GET', `/invoices/${large.id}`)]).toEqual([200, 200, 'no'])
+  expect([await approve(bob, bobs), await approve(bob, caras), await approve(bob, large)]).toEqual(['no', 200, 'no'])
   await leave()
 })
 
@@ -437,7 +466,7 @@ test('beside a line whose yes stands in a group with an amount, the line that on
   // the line that lets him is of what is held back, and of nothing below it
   await press(page, 'Let them: Approve, with a yes')
   await expect(said(page, 'Bob: approve above 500')).toBeVisible()
-  await see(page, /^The same as/)
+  await seeThese(page, 'its amount is above 500')
   await look(page, 'beside-yes')
   await saveAndPutInForce(page)
   expect([await approve(bob, small), await approve(bob, large), await status(bob, 'GET', `/invoices/${small.id}`), await status(bob, 'GET', `/invoices/${large.id}`)]).toEqual(['no', 'no', 'no', 200])
@@ -462,7 +491,7 @@ test('a line that is made in a rule which shows some of the fields alone shows t
     await expect(said(page, 'Bob: approve')).toContainText('Only the fields customer, amount and status')
     await addALine(page)
     await pick(page, 'Bob')
-    await press(page, 'Open')
+    await press(page, 'See')
     await expect(said(page, 'Bob sees')).toContainText('Only the fields customer, amount and status')
     if (every) await press(page, 'Every field')
     await looksRight(page)

@@ -377,19 +377,23 @@ export function withInput(table: unknown, value: unknown, [first = 'value', ...m
 
 /** What of a condition is still to be said: who asks, which records, or something else of it; undefined for one that is whole. */
 const openIn = (node: unknown): 'who' | 'which' | 'rest' | undefined => (!isUnsaid(node) ? undefined : isBlank(node) ? 'which' : isObject(node) && node['field'] === '$actor.id' ? 'who' : 'rest')
-/** A line of which something is still to be said: who it is for, what they do, with which records, and of a new one that refuses its name, which whoever is refused reads. */
+/** A line of which something is still to be said: who it is for, what they do, with which records, in which list whoever says yes is, and of a new one that refuses its name, which whoever is refused reads. */
 export interface Unfinished {
   readonly key: string
-  readonly needs: readonly ('who' | 'does' | 'which' | 'rest' | 'name')[]
+  readonly needs: readonly ('who' | 'does' | 'which' | 'rest' | 'voters' | 'name')[]
 }
 const isNameless = ({ key, title = '', then }: Readonly<Record<string, unknown>>): boolean => isNeutral(String(key)) && title === '' && isObject(then) && then['effect'] === 'deny'
-export const unfinishedIn = (table: unknown): readonly Unfinished[] =>
-  rowsIn(table).flatMap((row, i) => {
+export const unfinishedIn = (table: unknown): readonly Unfinished[] => {
+  const inputs = inputsIn(table)
+  /** (whose yes counts stands in what the line counts) */
+  const isOpenIn = (row: unknown) => inputsOf(inputs, row).some((name) => { const is = inputs.get(name); return isObject(is) && isObject(is['count']) && isUnsaid(is['count']['where']) })
+  return rowsIn(table).flatMap((row, i) => {
     const { acts, conditions } = partsOfLine(table, i)
     const open = new Set(conditions.map((at) => openIn(literalAt(table, at))))
-    const needs = (['who', 'does', 'which', 'rest', 'name'] as const).filter((one) => (one === 'does' ? acts?.names.length === 0 : one === 'name' ? isNameless(row) : open.has(one)))
+    const needs = (['who', 'does', 'which', 'rest', 'voters', 'name'] as const).filter((one) => (one === 'does' ? acts?.names.length === 0 : one === 'name' ? isNameless(row) : one === 'voters' ? isOpenIn(row) : open.has(one)))
     return needs.length === 0 ? [] : [{ key: String(row['key']), needs }]
   })
+}
 export const stillToSay = ({ needs }: Unfinished): string => needs.map((one) => t(`line.needs-${one}`)).join(' ')
 
 /** How deep a condition nests: 0 for a comparison, and for a `not` over one. */
@@ -400,11 +404,15 @@ const levels = (node: unknown): number => {
 }
 /** Whether the condition of a line nests deeper than a save takes it beside other lines: 2 levels, and 1 where the line lists fields (docs/policy-reference.md, "What is refused when the document is read"). */
 export const isTooDeep = (table: unknown, i: number): boolean => levels(literalAt(table, `${rowAt(i)}/when`)) > (literalAt(table, `${rowAt(i)}/then/${FIELDS}`) === undefined ? 2 : 1)
-/** Whether a change leaves the condition of a line as a save takes it: not deeper than it may nest, or no deeper than it is already. */
-export const mayNest = (before: unknown, after: unknown, i: number): boolean => {
-  const deep = (table: unknown) => levels(literalAt(table, `${rowAt(i)}/when`))
-  return !isTooDeep(after, i) || (isTooDeep(before, i) && deep(after) <= deep(before))
+/** Whether a change leaves the condition of a line as a save takes it: not deeper than it may nest, or no deeper than it is already. `was`: where it stood before. */
+export const mayNest = (before: unknown, after: unknown, i: number, was = i): boolean => {
+  const deep = (table: unknown, k: number) => levels(literalAt(table, `${rowAt(k)}/when`))
+  return !isTooDeep(after, i) || (isTooDeep(before, was) && deep(after, i) <= deep(before, was))
 }
+
+/** The same of every line that was there: one that somebody wrote by hand may nest so deep that nothing can come to it. */
+export const mayPut = (before: unknown, after: unknown): boolean =>
+  rowsIn(after).every((row, i) => { const k = rowsIn(before).findIndex((one) => one['key'] === row['key']); return k < 0 || mayNest(before, after, i, k) })
 
 /** The opposite of a condition, which is unknown where it is. */
 export function oppositeOf(node: unknown): unknown {

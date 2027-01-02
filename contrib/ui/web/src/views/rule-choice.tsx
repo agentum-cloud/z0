@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The page on which a person chooses who may use a resource: one of the ready-made rules (logic/templates.ts), whom it means, and what holds of each step. It puts
-// nothing in force. It saves a version of a whole rule, as an AI or a program does, and leads to the page of that version, which says in sentences what was saved.
+// nothing in force. It saves a version of a whole rule, as an AI or a program does, and leads to the page of that version, which has the table of what was saved.
 import { FileQuestion } from 'lucide-react'
 import { type ReactNode, use, useId, useMemo, useRef, useState } from 'react'
 import { CopyButton } from '../components/copy-button'
@@ -111,7 +111,7 @@ function WhoIs({ of, resource, who, onPick }: { of: 'everybody' | 'owner'; resou
         <Option value="all" title={t(`choice.${of}-all`)} />
         <Option value="list" title={t(`choice.${of}-list`)} />
       </Asked>
-      {who.by === 'list' && <ListOfPeople resource={resource} onPick={(people) => { onPick({ by: 'list', people }) }} />}
+      {who.by === 'list' && <ListOfPeople resource={resource} picked={who.people} onPick={(people) => { onPick({ by: 'list', people }) }} />}
     </div>
   )
 }
@@ -146,20 +146,18 @@ function useLists(resource: View) {
   }, [others, pages, resource, rules])
 }
 
-/** One of the lists of the app that may stand for people. What is picked comes with the fields of it that may be empty. */
-export function ListOfPeople({ resource, onPick }: { resource: View; onPick: (people: People | undefined, empty: readonly string[]) => void }) {
+/** One of the lists of the app that may stand for people: `picked` is the one that is chosen. What is picked comes with the fields of it that may be empty. */
+export function ListOfPeople({ resource, picked, onPick }: { resource: View; picked: People | undefined; onPick: (people: People | undefined, empty: readonly string[]) => void }) {
   const lists = useLists(resource)
   const [list, only] = [useId(), useId()]
-  const [at, setAt] = useState('')
-  const [kind, setKind] = useState('')
+  const at = picked === undefined ? '' : `${picked.resource} ${picked.edge}`
+  const kind = picked?.only === undefined ? '' : `${picked.only.field} ${picked.only.value}`
   if (lists === undefined) return <Skeleton className="h-9 w-full" />
   if ('code' in lists) return <ProblemPanel problem={lists} />
   const offered = lists.filter(({ writers }) => writers === 'owners').flatMap((one) => one.edges.map((edge) => ({ ...one, edge, key: `${one.resource} ${edge.name}` })))
   const chosen = offered.find(({ key }) => key === at)
   const kinds = (chosen?.kinds ?? []).flatMap((field) => (Array.isArray(field.options) ? field.options : []).map((value) => ({ field, value: String(value), key: `${field.name} ${String(value)}` })))
   const pick = (key: string, word: string) => {
-    setAt(key)
-    setKind(word)
     const one = offered.find((other) => other.key === key)
     const narrowed = kinds.find((other) => other.key === word)
     onPick(one === undefined ? undefined : { resource: one.resource, edge: one.edge.name, ...(narrowed === undefined ? {} : { only: { field: narrowed.field.name, value: narrowed.value } }) }, [one?.edge, narrowed?.field].flatMap((field) => (field !== undefined && mayBeEmpty(field) ? [field.name] : [])))

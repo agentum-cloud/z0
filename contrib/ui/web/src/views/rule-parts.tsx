@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the parts of the page on which a rule is changed are drawn with, and what each of them is given.
-import { ChevronRight, type LucideIcon, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, Eye, type LucideIcon, Pencil, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { useNamed } from '../components/actor'
 import { Line } from '../components/sentence'
@@ -14,9 +14,9 @@ import type { Piece } from '../logic/cells'
 import { type Name, emptiesIn, saidName } from '../logic/condition'
 import { who } from '../logic/actors'
 import { type Naming, statesOf } from '../logic/line-names'
-import type { Asked } from '../logic/questions'
-import { takeAt } from '../logic/rule-edit'
-import { type Place, type Terms, actionWords, joined, plain, sentence } from '../logic/words'
+import { type Asked, sameFor, sightBeside } from '../logic/questions'
+import { isUnsaid, literalAt, rowAt, takeAt } from '../logic/rule-edit'
+import { type Place, type Terms, actionWords, joined, plain, rowsIn, sentence } from '../logic/words'
 
 export function Opens({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -55,16 +55,16 @@ export interface Changes {
   readonly asked: Asked
   /** The fields that the other lines show, where they do not show all: a new line that allows shows the same. */
   readonly fields: readonly string[] | undefined
-  /** Another table. `typed`: the place where it was typed, which is one change however many letters it has. */
-  readonly onTable: (table: unknown, typed?: string) => void
+  /** Another table. `typed`: the place where it was typed, which is one change however many letters it has. `at`: the condition at which the keyboard goes on. */
+  readonly onTable: (table: unknown, typed?: string, at?: string) => void
   /** The same of what was chosen in a cell of a line: a new one has what its first step brings. `isFlow`: it is for a flow. `isHow`: how they come was said. */
   readonly onLine: (table: unknown, line: string, isFlow: boolean, isHow?: boolean) => void
-  /** Another table with a line more, which is opened. `beside`: the line it was made for, whose sight it is. */
-  readonly onMore: (table: unknown, line: string, beside?: string) => void
-  /** What a new line was made beside, and what is not new has none. */
-  readonly freshOf: (line: string) => { readonly beside?: string } | undefined
-  /** The line is taken away: its key and its name. */
-  readonly onTake: (table: unknown, key: string, name: string) => void
+  /** Another table with a line more, which is opened. `as`: it was made for the one that is open, as one to be said (`open`), or as one that is finished, and that one stays open (`ready`). */
+  readonly onMore: (table: unknown, line: string, as?: 'open' | 'ready') => void
+  /** Whether a line was made here and is not saved yet. */
+  readonly isNew: (line: string) => boolean
+  /** The line is taken away: its key and its name, and the keys of all lines as they are drawn. */
+  readonly onTake: (table: unknown, key: string, name: string, drawn?: readonly string[]) => void
   /** The line that is open is put away. */
   readonly onDone: (line: string) => void
   /** How often something was taken back: what was typed in a box goes with it. */
@@ -153,23 +153,40 @@ export function Empties({ node, names, place, effect, isInNone = false }: { node
   return <p className="text-xs text-muted-foreground">{t(effect === 'deny' ? 'box.empty-deny' : isInNone ? 'box.empty-none' : 'box.empty', { name: said })}</p>
 }
 
-/** A line that may be missing beside this one, and the press that asks for it. */
-export function Missing({ says, makes, icon: Picture, onPress }: { says: string; makes: string; icon: LucideIcon; onPress?: (() => void) | undefined }) {
+/** What may be missing beside this line, and the presses that put it there. */
+export const Missing = ({ says, children }: { says: string; children?: ReactNode }) => (
+  <div role="note" className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
+    <p>{says}</p>
+    {children}
+  </div>
+)
+export const Makes = ({ icon: Picture, onPress, children }: { icon: LucideIcon; onPress: () => void; children: ReactNode }) => (
+  <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full bg-background text-left whitespace-normal" onClick={(event) => { if (event.detail < 2) onPress() }}>
+    <Picture aria-hidden="true" />
+    {children}
+  </Button>
+)
+
+/**
+ * That whoever takes a step, or `whom`, who says yes to it, has to see the record, and the lines that let them: of the records that this line is of, by one press that says which
+ * they are, or of others, which are then to be said. Where not all of them can be asked of whoever only sees one, they are not called the same.
+ */
+export function LetThemSee({ changes: { names, actions, fields, onMore }, table, i, place, whom, says }: PartProps & { place: Place; whom?: string; says: string }) {
+  const called = useNamed()
+  const same = names === undefined ? undefined : sameFor(table, i, names)
+  const made = same === undefined ? undefined : sightBeside(table, i, actions, fields, whom, same)
+  const isReady = made !== undefined && !isUnsaid(literalAt(made.table, `${rowAt(rowsIn(made.table).length - 1)}/when`))
+  const which = (same ?? []).map((node) => plain(sentence(place, node), (id) => called(id).text)).join(', ')
   return (
-    <div role="note" className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
-      <p>{says}</p>
-      {onPress !== undefined && (
-        <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onPress() }}>
-          <Picture aria-hidden="true" />
-          {makes}
-        </Button>
-      )}
-    </div>
+    <Missing says={says}>
+      {isReady && <Makes icon={Eye} onPress={() => { onMore(made.table, made.key, 'ready') }}>{which === '' ? t('line.see-all') : t('line.see-these', { which })}</Makes>}
+      {names !== undefined && <Makes icon={Eye} onPress={() => { const open = sightBeside(table, i, actions, fields, whom); onMore(open.table, open.key, 'open') }}>{t(isReady ? 'line.see-other' : 'line.see-too')}</Makes>}
+    </Missing>
   )
 }
 
 /** Actions inside a sentence: "approve or cancel". */
-export const doing = (names: readonly string[]): string => plain(joined(actionWords(names), 'or'))
+export const doing = (names: readonly string[]): string => plain(joined(actionWords(names, true), 'or'))
 
 /** What a line is named with on this page. */
 export function useNaming({ terms, page }: Pick<Changes, 'terms' | 'page'>): Naming {

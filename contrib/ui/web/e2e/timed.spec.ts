@@ -133,7 +133,7 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   await forTheFlow()
   await press(page, 'Cancel')
   await expect(opened(page)).toContainText('Whoever does this has to see the invoice.')
-  await press(page, 'Open')
+  await press(page, 'See')
   await expect(opened(page)).not.toContainText('has to see the invoice')
   await expect(opened(page).getByRole('button', { name: 'Needs a yes' })).toHaveCount(0)
   await expect(opened(page).getByRole('textbox', { name: 'What this line is called' })).toHaveValue(/^The flow Late invoices: /)

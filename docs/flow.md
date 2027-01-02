@@ -22,7 +22,7 @@ The state is looked at when the flow checks, so one that came and went in betwee
 
 **Use these steps** fills the definition. Create the version: its permission report says what the rules in force let the flow do, and leads to each step and to **Edit the rule**. There:
 
-- **Add a line**, press **A flow** and choose it, then **Cancel** and **Open**, for it has to see the invoice.
+- **Add a line**, press **A flow** and choose it, then **Cancel** and **See**, for it has to see the invoice.
 - To keep invoices above 1,000 open, add a second line for the flow: **Refused**, **Cancel**, and an **Amount** above 1,000. The amount is checked at the write, even if it changed during the wait.
   A new version can name that line as the refusal that ends a run normally.
 

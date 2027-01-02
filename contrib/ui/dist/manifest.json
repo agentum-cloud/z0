@@ -1,6 +1,6 @@
 {
-  "_locales-CmyAix2k.js": {
-    "file": "locales-CmyAix2k.js",
+  "_locales-D7S3kEHl.js": {
+    "file": "locales-D7S3kEHl.js",
     "name": "locales"
   },
   "_react-D0RUMPTR.js": {
@@ -14,8 +14,8 @@
     "file": "rolldown-runtime-BLXQ4ufn.js",
     "name": "rolldown-runtime"
   },
-  "_vendor-BD4-kjD7.js": {
-    "file": "vendor-BD4-kjD7.js",
+  "_vendor-CaH9wtNs.js": {
+    "file": "vendor-CaH9wtNs.js",
     "name": "vendor",
     "imports": [
       "_rolldown-runtime-BLXQ4ufn.js",
@@ -23,18 +23,18 @@
     ]
   },
   "index.html": {
-    "file": "index-CZ9VOw7P.js",
+    "file": "index-BAbuQ3_R.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "imports": [
       "_rolldown-runtime-BLXQ4ufn.js",
       "_react-D0RUMPTR.js",
-      "_locales-CmyAix2k.js",
-      "_vendor-BD4-kjD7.js"
+      "_locales-D7S3kEHl.js",
+      "_vendor-CaH9wtNs.js"
     ],
     "css": [
-      "index-CJqHxIEo.css"
+      "index-CBAIl_Fq.css"
     ],
     "assets": [
       "inter-latin-wght-normal-Dx4kXJAl.woff2",

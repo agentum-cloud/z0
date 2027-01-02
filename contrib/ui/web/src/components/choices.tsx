@@ -24,7 +24,7 @@ export function Choices({ value, onPick, ...some }: ChoicesProps) {
 }
 
 interface SeveralProps extends Pick<ChoicesProps, 'label' | 'className'> {
-  choices: readonly (Choice & { /** It takes no press: `id` is of the words that say why. */ readonly why?: string | undefined })[]
+  choices: readonly (Choice & { /** It takes no press: `id` is of the words that say why. */ readonly why?: string | undefined; /** It opens something under it, which is there, or is not. */ readonly opened?: boolean })[]
   chosen: readonly string[]
   onPick: (value: string, on: boolean) => void
 }
@@ -42,9 +42,10 @@ export function Several({ label, choices, chosen, onPick, className }: SeveralPr
             size="sm"
             variant={on ? 'default' : 'outline'}
             aria-pressed={on}
+            aria-expanded={choice.opened}
             aria-disabled={choice.why === undefined ? undefined : true}
             aria-describedby={choice.why}
-            className="pointer-coarse:h-11 aria-disabled:cursor-default aria-disabled:opacity-50"
+            className="pointer-coarse:h-11 aria-expanded:border-ring aria-disabled:cursor-default aria-disabled:opacity-50"
             onClick={() => {
               if (choice.why === undefined) onPick(choice.value, !on)
             }}

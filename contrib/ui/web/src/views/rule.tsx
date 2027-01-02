@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): what the rule in force says, in sentences; the
+// A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): the lines of the rule in force; the
 // versions there have been; and of one version what it would change, before it is put in force. A flow is held as a rule is (`flow`, `flow_version`), so its
 // pages are these too, with its steps where a rule has its lines.
 import { FlowReview, Replacement } from './version-review'

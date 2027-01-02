@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What a rule is drawn with, in a sentence and in a cell of its table: the pieces of a sentence, what the inputs in it are, the name of a line, and the place of a line on its page.
-import { Ban, Check, Footprints, ListChecks, UserCheck } from 'lucide-react'
+import { Ban, Check, UserCheck } from 'lucide-react'
 import { Fragment, type ReactNode, createElement } from 'react'
-import { look } from '../logic/looks'
-import { type Note, type Part, type Phrase, type RowWords, isNeutral } from '../logic/words'
+import { type Note, type Part, type Phrase, type RowWords } from '../logic/words'
 import { Id } from './actor'
 import { ValueOf } from './rule-value'
 
@@ -80,9 +79,9 @@ export const Notes = ({ of }: { of: readonly Note[] }) =>
     </p>
   ))
 
-export const ICONS = { deny: Ban, yes: UserCheck, allow: Check, gives: ListChecks, step: Footprints }
-/** The colour of each: what refuses, what waits for others, and the rest. */
-export const TONES = { deny: 'text-destructive', yes: 'text-warning', allow: 'text-success', gives: 'text-success', step: 'text-success' }
+export const ICONS = { deny: Ban, yes: UserCheck, allow: Check }
+/** The colour of each: what refuses, what waits for others, and what allows. */
+export const TONES = { deny: 'text-destructive', yes: 'text-warning', allow: 'text-success' }
 
 /** The place of a row on the page of its rule, for the address of a refusal. */
 export const rowId = (key: string): string => `row-${key}`
@@ -101,11 +100,5 @@ export function hashNow(): string {
     return '' // (an address that somebody typed)
   }
 }
-/** What a line is called: its title, with its key in small under it, which is what a program knows it by, where that says something and something else. `children` stand behind the title. */
-export const Called = ({ row, children }: { row: RowWords; children?: ReactNode }) => (
-  <>
-    <bdi>{row.title ?? row.name}</bdi>
-    {children}
-    {row.title !== undefined && !isNeutral(row.key) && look(row.title).toLocaleLowerCase() !== look(row.name).toLocaleLowerCase() && <span className="block text-xs font-normal text-muted-foreground">{row.name}</span>}
-  </>
-)
+/** What a line is called. Its key, which is what a program knows it by, stands in the exact text of it alone. */
+export const calledLine = ({ title, name }: RowWords): string => title ?? name

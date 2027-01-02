@@ -13,7 +13,7 @@ import { WHOLE, questionOf, soOf } from '../src/logic/is-it-so'
 import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, takeAt, waitsIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
 import { type Piece, leftOutBy, namedBy, piecesOf, withDoes, withHow, withMay, withSubject } from '../src/logic/cells'
 import { spaced } from '../src/logic/fields'
-import { type Asked, type Fresh, type Listed, type Offer, ONE_YES, SIGHT, type Yes, countOf, freshened, idsOf, offersOf, openLine, sameFor, sightBeside, throughYes, waitingFor, withNone, withOffer } from '../src/logic/questions'
+import { type Asked, type Fresh, type Listed, type Offer, ONE_YES, SIGHT, type Yes, countOf, freshened, idsOf, offersOf, openLine, parted, sameFor, sightBeside, throughYes, waitingFor, withNone, withOffer } from '../src/logic/questions'
 import { undoneIn } from '../src/logic/rule-also'
 import { type Place, type Terms, placeIn, rowsIn } from '../src/logic/words'
 import { type PermissionAnswer, parseJson } from '../src/sdk'
@@ -334,6 +334,8 @@ describe.skipIf(url === '')('a line that is made in its cells', async () => {
     const fields = of.catalogue.ruled.fields.slice(0, 2)
     const lists = { ...(empty([{ key: 'some', when: { field: '$request.action', in: of.actions.filter((name) => SIGHT.includes(name)) }, then: { effect: 'allow', fields } }]) as Json), outputs: [{ name: 'effect', values: ['deny', 'allow'] }, { name: 'fields', type: 'list' }] }
     const both = [...all, ...everyLine(of, of.resource !== tried, () => lists, fields).filter(({ is }) => is.does === 'allow')].map(({ table }) => table)
+    // (and the line that one press makes beside one that waits, which lists the same fields and may take what has no number)
+    both.push(...all.filter(({ is }) => is.does === 'yes').map(({ table, is }) => throughYes(table, 0, is.actions ?? [], askedOf(of), fields).table))
     const groups = Array.from({ length: Math.ceil(both.length / 25) }, (__, i) => both.slice(i * 25, i * 25 + 25))
     const faults = await inTurn(groups, 6, async (tables) => {
       const { status, body } = await call('POST', '/batch', { dry_run: true, operations: tables.map((table) => ({ resource: 'decision_versions', op: 'create', body: { decision_id: of.decision, table } })) })
@@ -488,6 +490,50 @@ describe.skipIf(url === '')('the judge', async () => {
     expect(Math.min(seen.passes, seen.held), JSON.stringify(seen)).toBeGreaterThan(10)
   })
 
+  it.each(all.map((of) => [of.resource, of] as const))('opens no line about %s to an AI by a change of whom it is for, or of whether they may, that nobody pressed for', { timeout: 120_000 }, async (_, of) => {
+    const seen = { allowed: 0, same: 0, not: 0 }
+    const isPerson = ({ who }: Asks) => who.kind === 'person'
+    const cases = everyLine(of, of.resource !== tried).filter(({ is }) => is.who !== 'flow' && is.does !== 'yes').flatMap(({ is, table }) => {
+      // (none of them is new by now: nothing is brought to a saved line but by the change itself)
+      const there = withSubject(table, 0, { ids: [FLOW], isFlow: true })
+      const changes: readonly (readonly [string, unknown, (was: boolean, asks: Asks) => boolean])[] = is.does === 'deny'
+        // who was refused is allowed: a person alone, and where the refusal spoke of them
+        ? [['allowed', withMay(table, 0, 'allow', [table]), (__, asks) => isPerson(asks) && speaksOf(of, is, [BOB], asks)]]
+        : [
+            ...(is.who === 'some' ? [['a flow and back', withSubject(there, 0, { ids: is.people }, false, true), (was: boolean, asks: Asks) => was && isPerson(asks)] as const] : []),
+            ['refused and back', withMay(withMay(table, 0, 'deny', [table]), 0, 'allow', [withMay(table, 0, 'deny', [table]), table]), (was) => was],
+          ]
+      return changes.flatMap(([how, after, may]) => Array.from({ length: 3 }, () => ({ is, table, how, after, may, asks: request(of, is) })))
+    })
+    await inTurn(cases, 8, async ({ is, table, how, after, may, asks }) => {
+      const [was, will] = [await ask(of, table, asks, is.number?.field), await ask(of, after, asks, is.number?.field)]
+      const why = `${how}\n${JSON.stringify(is)}\n${JSON.stringify(asks)}\n${JSON.stringify(after)}`
+      const isMore = will.effect === 'allow'
+      if (isMore) expect(may(was.effect === 'allow', asks), why).toBe(true)
+      // (and whoever was let in, in person, is so still)
+      else if (is.does === 'allow') expect(may(was.effect === 'allow', asks), why).toBe(false)
+      seen[isMore ? (was.effect === 'allow' ? 'same' : 'allowed') : 'not']++
+    })
+    expect(Math.min(seen.allowed, seen.same, seen.not), JSON.stringify(seen)).toBeGreaterThan(10)
+  })
+
+  it.each(all.map((of) => [of.resource, of] as const))('parts a step about %s from what opens a record, so that nobody does more, and not what they wrote', { timeout: 120_000 }, async (_, of) => {
+    const seen = { kept: 0, closed: 0 }
+    const cases = everyLine(of, of.resource !== tried).flatMap(({ is, table }) => {
+      const offer = offersOf(table, 0, askedOf(of), is.who === 'flow').find((one) => one.is === 'not-own' && one.refused.length > 0)
+      const isBoth = offer !== undefined && is.does === 'allow' && is.who !== 'flow' && is.actions?.some((name) => !offer.refused.includes(name)) === true && is.actions.some((name) => offer.refused.includes(name))
+      return !isBoth ? [] : Array.from({ length: 6 }, () => ({ is, table, after: parted(table, 0, offer).table, asks: request(of, is) }))
+    })
+    await inTurn(cases, 8, async ({ is, table, after, asks }) => {
+      const [was, will] = [await ask(of, table, asks, is.number?.field), await ask(of, after, asks, is.number?.field)]
+      const wrote = asks.writers.includes(asks.who.id) || asks.who.via.some((id) => asks.writers.includes(id))
+      const isOpening = ['get', 'list', 'create'].includes(asks.action)
+      expect(will.effect, `${JSON.stringify(is)}\n${JSON.stringify(asks)}\n${JSON.stringify(after)}`).toBe(was.effect === 'allow' && (isOpening || !wrote) ? 'allow' : 'deny')
+      if (was.effect === 'allow') seen[will.effect === 'allow' ? 'kept' : 'closed']++
+    })
+    if (of.names.some(({ field }) => field === '$request.writers') && cases.length > 0) expect(Math.min(seen.kept, seen.closed), JSON.stringify(seen)).toBeGreaterThan(3)
+  })
+
   /** A line that waits in a group of its own, as somebody may write it: of what is above 500 alone. */
   const GROUPED = (names: readonly string[], ...more: readonly unknown[]) => ({ hit: 'PRIORITY', inputs: [{ name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [{ key: 'grouped', when: { all: [{ field: '$request.action', in: names }, { field: '$actor.id', eq: BOB }, ...more, { all: [{ field: 'amount', gt: 500 }, { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }] }] }, then: { effect: 'deny' } }] })
   /** The rules in force, and what somebody may have written. */
@@ -522,7 +568,7 @@ describe.skipIf(url === '')('the judge', async () => {
           ...(own === undefined ? [] : [{ key, names: ['get'], isOpen: false, after: withOffer(next, at, own.node).table, may: (asks: Asks) => sees(asks) && isThem(asks) && asks.record.created_by === asks.who.id }]),
           ...(state === undefined ? [] : [{ key, names: ['get'], isOpen: false, after: withOffer(next, at, { field: state.name.field, in: [value] }).table, may: (asks: Asks) => sees(asks) && isThem(asks) && asks.record.states[state.name.field] === value }]),
           ...(number === undefined ? [] : [{ key, names: ['get'], isOpen: false, field: number.name.field, after: withOffer(next, at, { field: number.name.field, lte: 7 }).table, may: (asks: Asks) => sees(asks) && isThem(asks) && asks.record.number !== null && asks.record.number <= 7 }]),
-          ...(same.length === 0 ? [] : [{ key, names: ['get'], isOpen: false, after: same.slice(1).reduce((now, node) => addCondition(now, at, node), putAt(next, blank, same[0])), may: (asks: Asks) => sees(asks) && isThem(asks) }]),
+          ...(same === undefined || isOpen ? [] : [undefined, of.catalogue.ruled.fields.slice(0, 2)].map((fields) => ({ key: `${key} same`, names: ['get'], isOpen: false, after: sightBeside(table, i, of.actions, fields, whom, same).table, may: (asks: Asks) => sees(asks) && isThem(asks) }))),
         ]
       })
       // what a line holds back is let through once others have said yes, and not before
