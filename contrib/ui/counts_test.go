@@ -86,10 +86,14 @@ func TestACountOfWhoeverMadeTheRecord(t *testing.T) {
 	const ofMaker = `{"field":"account_id","eq":{"ref":"$record.created_by"}}`
 	allow := `{"key":"on-duty","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.shifts","gte":1}]},"then":{"effect":"allow"}}`
 	byDave := invoice("dave")
-	for where, code := range map[string]int{ofMaker: 403, `{"all":[{"field":"account_id","ne":null},` + ofMaker + `]}`: 200} {
-		s.force("invoice", counting(fmt.Sprintf(shifts, where), allow, ownersRow, strings.Replace(everybodyRow, `"approve",`, "", 1)))
-		if got, doc := s.do("cara", "POST", byDave+"/approve", "{}", 1); got != code {
-			t.Errorf("an approval where the shifts of the maker are counted by %s: %d %v, want %d", where, got, doc, code)
+	// (one invoice for both: the refusal comes first, for the approval makes another version of it)
+	for _, by := range []struct {
+		where string
+		code  int
+	}{{ofMaker, 403}, {`{"all":[{"field":"account_id","ne":null},` + ofMaker + `]}`, 200}} {
+		s.force("invoice", counting(fmt.Sprintf(shifts, by.where), allow, ownersRow, strings.Replace(everybodyRow, `"approve",`, "", 1)))
+		if got, doc := s.do("cara", "POST", byDave+"/approve", "{}", 1); got != by.code {
+			t.Errorf("an approval where the shifts of the maker are counted by %s: %d %v, want %d", by.where, got, doc, by.code)
 		}
 	}
 }
