@@ -76,7 +76,7 @@ func runUse(name, what, app string) scopeUse {
 		return scopeUse{phrase: verb[z0.Op(name)] + " the " + what + " of " + app, rank: rankChange}
 	case "requirements":
 		return scopeUse{phrase: "check what flows need in " + app, rank: rankTry}
-	case "evaluate":
+	case "evaluate", "preview":
 		return scopeUse{phrase: "try the " + what + " of " + app, rank: rankTry}
 	case "activate":
 		decides := map[string]string{"rules": "who may do what in " + app, "flows": "what " + app + " does by itself"}

@@ -779,3 +779,67 @@ it.each([['too_large', 'The results of “Big” together exceed 64 KiB'], ['val
   const list = await screen.findByRole('list', { name: 'Stopped' })
   await within(list).findByText(brief)
 })
+
+it('PreviewLateReply drops an earlier sample and a result after the control disappears', async () => {
+  const path = `/flow_versions/${NEXT}`
+  const href = `${path}/preview`
+  let enabled = true
+  let release: () => void = () => undefined
+  const delayed = new Promise<void>((done) => { release = done })
+  const reply = (amount: number) => ({ body: { version_id: NEXT, at: NOW, effects_sent: 0, trigger: 'assumed', complete: false, steps: [{ step_id: 'pay', status: 'would_call', operationId: 'create_payout', parameters: {}, requestBody: { amount }, sources: [{ field: '/definition/steps/0/requestBody/amount', reads: ['$input.amount'] }] }] } })
+  const { asked } = open(path, { answers: ({ path: here, init }) => {
+    if (here === path) return { body: { _links: { self: { href: path } }, id: NEXT, version: 1, flow_id: FLOW, definition: flowOf(pay), created_at: NOW, _controls: enabled ? { preview: { method: 'POST', href, type: 'application/json' } } : {} } }
+    if (here === href) return typeof init.body === 'string' && init.body.includes('111') ? delayed.then(() => reply(111)) : reply(222)
+    return undefined
+  } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Try this flow' }))
+  fireEvent.click(screen.getByRole('button', { name: 'My own sample' }))
+  expect.soft(button('My own sample')?.getAttribute('data-variant')).toBe('default')
+  expect.soft(button('Existing record')?.getAttribute('data-variant')).toBe('outline')
+  const sample = screen.getByRole('textbox', { name: 'Sample record' })
+  const change = (amount: number) => fireEvent.change(sample, { target: { value: JSON.stringify({ amount }) } })
+  change(111)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await waitFor(() => { expect(asked.some((a) => a.path === href)).toBe(true) })
+  change(222)
+  expect(asked.find((a) => a.path === href)?.init.signal?.aborted).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await says('222')
+  await act(async () => { release(); await delayed })
+  expect.soft(screen.queryByRole('link', { name: 'Create payout' })?.getAttribute('href')).toBe('#flow-step-pay')
+  expect(main()).not.toContain('111')
+  expect(main()).toContain('$input.amount')
+  change(333)
+  expect(main()).not.toContain('222')
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await says('222')
+  enabled = false
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+  await waitFor(() => { expect(button('Try this flow')).toBeNull() })
+  expect(main()).not.toContain('333')
+  expect(main()).not.toContain('222')
+})
+
+it.each([
+  [{ deadline: '2001-01-01T00:00:00Z', on_timeout: 'wait_timeout' }, 'The deadline has already passed.', 'continues with the code wait_timeout.'],
+  [{ default_timeout: true, on_timeout: 'incident' }, "The app's default timeout applies.", 'A timeout would stop the run.'],
+] as const)('Preview explains the wait %j', async (wait, deadline, result) => {
+  const path = `/flow_versions/${NEXT}`
+  const href = `${path}/preview`
+  open(path, { answers: ({ path: here }) => {
+    if (here === path) return { body: { _links: { self: { href: path } }, id: NEXT, version: 1, flow_id: FLOW, definition: flowOf({ stepId: 'hold', wait: { record: { resource: 'quote', id: '$input.id' }, until: { field: 'status', eq: 'approved' } } }), created_at: NOW, _controls: { preview: { method: 'POST', href, type: 'application/json' } } } }
+    if (here === href) return { body: { version_id: NEXT, at: NOW, effects_sent: 0, trigger: 'assumed', complete: false, steps: [{ step_id: 'hold', status: 'waiting', code: 'future_unknown', wait }] } }
+    return undefined
+  } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Try this flow' }))
+  const id = screen.getByRole('textbox', { name: 'Record ID' })
+  fireEvent.change(id, { target: { value: QUOTE } })
+  expect.soft(id.closest('form')).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await says('Would wait here')
+  expect.soft(main()).toContain(deadline)
+  expect.soft(main()).toContain(result)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(main()).toContain('Would wait here')
+})

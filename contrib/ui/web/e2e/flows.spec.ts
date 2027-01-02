@@ -289,3 +289,55 @@ test('the table of a rule is typed in the form of a version, saved and read back
   expect(stored['decision_id']).toBe(parent['id'])
   expect(stored['table']).toMatchObject(table)
 })
+
+test('PreviewLateReply keeps the last sample on the saved version', async ({ page }) => {
+  const { path } = await largerCompanies(page)
+  await open(page, 'owner', path)
+  const endpoint = `**${path}/preview`
+  let seen: () => void = () => undefined
+  const received = new Promise<void>((resolve) => { seen = resolve })
+  let send: () => void = () => undefined
+  const release = new Promise<void>((resolve) => { send = resolve })
+  await page.route(endpoint, async (route) => {
+    const response = await route.fetch()
+    seen()
+    await release
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await button(page, 'Try this flow').press('Enter')
+  await button(page, 'My own sample').click()
+  const sample = page.getByRole('textbox', { name: 'Sample record' })
+  await sample.fill('{"email_domain":"first.example"}')
+  await button(page, 'Preview').press('Enter')
+  await received
+  await sample.fill('{"email_domain":"last.example"}')
+  await button(page, 'Preview').press('Enter')
+  const details = main(page).locator('#preview-free')
+  await expect(details).toContainText('last.example')
+  send()
+  await expect(details).toContainText('$input.email_domain')
+  await expect(details).not.toContainText('first.example')
+  await expect(main(page).locator('#flow-step-free')).toHaveAttribute('data-preview', 'would_call')
+  await expect(main(page).locator('#flow-step-enterprise')).toHaveAttribute('data-preview', 'not_evaluated')
+  const border = (step: string) => main(page).locator(`#flow-step-${step}`).evaluate((el) => getComputedStyle(el).borderLeftColor)
+  expect(await border('enterprise')).not.toBe(await border('free'))
+  await expect(details.getByRole('link')).toHaveText(await main(page).locator('#flow-step-free bdi').first().innerText())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sample.fill('{}')
+  await expect(details).toHaveCount(0)
+  await button(page, 'Preview').click()
+  await expect(details).toContainText('Add the missing field')
+  await button(page, 'Close preview').press('Enter')
+  await expect(details).toHaveCount(0)
+})
+
+test('a flow preview uses the selected record and leaves the run alone', async ({ page }) => {
+  const { quote, run } = await stoppedQuote(page)
+  const before = await call(page, 'owner', 'GET', run)
+  await open(page, 'owner', `/flow_versions/${String(before['flow_version_id'])}`)
+  await button(page, 'Try this flow').click()
+  await page.getByRole('textbox', { name: 'Record ID' }).fill(id(quote))
+  await page.getByRole('textbox', { name: 'Record ID' }).press('Enter')
+  await expect(main(page)).toContainText('The current record stands in for the input at delivery.')
+  expect((await call(page, 'owner', 'GET', run))['version']).toBe(before['version'])
+})

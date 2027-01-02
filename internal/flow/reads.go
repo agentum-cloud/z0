@@ -44,17 +44,23 @@ func valueReads(at string, x any, visit func(condition.ReadSite)) error {
 // memberReads takes values at the operation's parameter and body slots. The inputs
 // and the new of evaluate are other sets of slots, even when an input is named "literal".
 func memberReads(at, operation string, values map[string]any, visit func(condition.ReadSite)) error {
+	return visitMembers(at, operation, values, func(path string, value any) error {
+		return valueReads(path, value, visit)
+	})
+}
+
+func visitMembers(at, operation string, values model.Record, visit func(string, any) error) error {
 	for _, k := range keys(values) {
 		p := at + "/" + model.PointerToken(k)
 		if operation == EvaluateID && slices.Contains(evaluateObjects, k) {
 			if inputs, ok := values[k].(map[string]any); ok {
-				if err := memberReads(p, "", inputs, visit); err != nil {
+				if err := visitMembers(p, "", inputs, visit); err != nil {
 					return err
 				}
 				continue
 			}
 		}
-		if err := valueReads(p, values[k], visit); err != nil {
+		if err := visit(p, values[k]); err != nil {
 			return err
 		}
 	}

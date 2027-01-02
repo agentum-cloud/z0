@@ -357,6 +357,45 @@ or its undoing does where what undoes the step reads it.
 - A step in the body of an `each` runs under the `when` of the `each` too. A step that reads its own output is told nothing.
 - A save lists at most 100 of these warnings.
 
+## Trying a saved version
+
+Open the version and follow its `preview` control. `POST /flow_versions/{id}/preview` works on a draft too.
+You need `flow_versions:preview` and a read of the version showing `definition` and `flow_id`.
+It reads one snapshot as you. It never starts a run, writes a record, sends a step or uses the flow's account.
+This preview shows what you can see, but the flow's own account may see less and send something different or stop.
+A batch with a preview takes only reads and no idempotency key.
+
+- Send `{"record_id":"…"}` for a record you can read. A delete trigger can use a deleted record.
+  This is the input as it looks now, at delivery. The preview assumes a start. It cannot reconstruct an earlier event.
+- Send `{"record":{"amount":80,"status":"open"}}` for your own sample. Include `id` if a step reads it.
+  Only a sample can include `old`. For an edit, try both images with `{"old":{"amount":120},"record":{"amount":80}}`.
+  A missing field stops the check where it is read. Use `null` for an explicitly empty field.
+- Send `{}` for a manual or scheduled flow. No record is available to its steps.
+
+The answer gives `version_id`, the instant `at`, `trigger`, `complete`, `effects_sent` (always zero) and `steps` in order.
+The source is `current` or `sample` where there is one. A supplied `old` is marked `sample`.
+With enough sample data the trigger is `matched` or `not_matched`. An assumed start is `assumed`.
+If the trigger cannot be checked, `unknown` comes with the place to look. Only a fully determined path has `complete: true`.
+
+Each step has a `step_id` and `status`. A calculation gives `computed` with `outputs`. A false condition gives `skipped`.
+An early end gives `ended`. At the first operation, even a get, a list, an `each` or a table, `would_call` gives
+`operationId`, `parameters` and `requestBody`. Each entry of `sources` names a `field` in the definition and the references it `reads`.
+This says nothing about whether a real call would be allowed.
+
+A wait or delay gives `waiting` and `future_unknown`.
+A wait shows its condition and what a timeout would do. An explicit deadline or timeout gives a deadline.
+When the app's default applies, `default_timeout` is true and no timeout or deadline is shown.
+The clock stays still. Later steps are `not_evaluated`.
+
+A step that cannot continue gives `blocked` with a `code` and a JSON Pointer in `field`.
+An empty field you can always see is `null`. A field shown only under a condition can be hidden from you or empty.
+Either way, its absence gives `not_shown` before any calculation or comparison, even a test for null.
+Other codes are `missing_input`, `missing_output`, `when`, `value`, `end`, `operation_gone`, `too_large` and `limit`.
+Wrong sources, extra members and invalid samples give 400. A refused preview gives 403.
+An absent version or record and one you cannot see give the same 404.
+
+In the SDK use `hm.previewFlow(control, input, { signal })`. Discard the answer when the caller, access, version or input changes.
+
 ## What a version needs
 
 Follow the `requirements` control of a saved version. `POST /flow_versions/{id}/requirements` takes `{}` and needs

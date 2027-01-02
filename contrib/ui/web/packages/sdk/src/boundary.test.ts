@@ -289,3 +289,25 @@ it('reads the offered requirements at the deployment prefix without a write or a
   } }))
   expect((await hm.requirements({ href, method: 'POST' })).ok).toBe(true)
 })
+
+it('PreviewLateReply checks the version, endpoint, signal and absence of effects', async () => {
+  const href = '/app/api/flow_versions/one/preview'
+  const control = { href, method: 'POST' } as const
+  const input = { record: { amount: 12 } }
+  const { signal } = new AbortController()
+  const reply = { version_id: 'one', at: '2026-01-01T00:00:00Z', effects_sent: 0, trigger: 'assumed', complete: false, steps: [{ step_id: 'fee', status: 'computed', outputs: { total: 20 } }] }
+  const hm = createHypermedia(createTransport({ baseUrl: BASE, fetch: (target, init) => {
+    expect(target instanceof Request ? target.url : target.toString()).toBe('http://app.test' + href)
+    expect(init?.method).toBe('POST')
+    expect(init?.body).toBe(JSON.stringify(input))
+    expect(init?.signal).toBe(signal)
+    expect(new Headers(init?.headers).has('Idempotency-Key')).toBe(false)
+    return Promise.resolve(Response.json(reply))
+  } }))
+  expect((await hm.previewFlow(control, input, { signal })).ok).toBe(true)
+  for (const bad of [{ version_id: 'two' }, { effects_sent: 1 }, { steps: [null] }, { steps: [{ step_id: 'x', status: 'would_call' }] }]) {
+    expect((await hypermedia(() => Response.json({ ...reply, ...bad })).previewFlow(control, input)).ok).toBe(false)
+  }
+  await expect(hm.previewFlow({ ...control, href: '/app/api/flow_runs' }, input)).rejects.toThrow()
+  await expect(hm.previewFlow({ ...control, high_impact: true }, input)).rejects.toThrow()
+})

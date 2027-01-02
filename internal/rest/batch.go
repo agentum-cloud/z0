@@ -118,6 +118,27 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
 		return
 	}
+	if slices.ContainsFunc(ops, func(op batchOp) bool { return op.row.Read != nil && op.row.Read.ViewOnly }) {
+		if keyed || slices.ContainsFunc(ops, func(op batchOp) bool { return op.row.Read == nil || op.row.Writes }) {
+			problem(w, http.StatusBadRequest, model.CodeInvalidBatch, "A preview needs a read-only batch without an Idempotency-Key.")
+			return
+		}
+		var rec model.Record
+		err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
+			rec, _, err = runBatch(req.Context(), tx, ops, model.StampOf(req.Context()))
+			return err
+		})
+		if err != nil {
+			h.refuse(w, req, err)
+			return
+		}
+		if dry {
+			rec["dry_run"] = true
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		writeBody(w, http.StatusOK, "application/json", encode(rec))
+		return
+	}
 	outside := 0
 	ctx := req.Context()
 	for _, op := range ops {

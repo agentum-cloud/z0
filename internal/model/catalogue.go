@@ -54,6 +54,7 @@ const (
 // request, or in the transaction of a batch, where it sees the earlier operations. It writes nothing; it is a control of the record, an op
 // of /batch and a path of OpenAPI.
 type ReadOp struct {
+	ViewOnly      bool     // needs a read-only snapshot even in a batch, never a kept reply
 	Required      []string // offer and execute only with a get showing these fields
 	Name, Summary string
 	// Comment says how it is asked: the description of its control, for a client that reads the document of the record and no other.
@@ -75,6 +76,8 @@ type Asks struct {
 	Hidden  func(resource string, rec Record) (map[string]bool, error) // the fields that a get of the stored record rec leaves out for them
 	// Get is the record of that id as it is stored, a deleted one too, where a get of theirs, with their token, shows it.
 	Get func(resource, id string) (Record, bool, error)
+	// Shown is the caller's GET projection, including only visible fields.
+	Shown func(resource, id string, withDeleted bool) (Record, bool, error)
 	// Try judges a request that nobody makes, as the write of it would be.
 	Try func(resource string, t Trial) (Tried, error)
 }

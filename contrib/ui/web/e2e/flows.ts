@@ -121,6 +121,18 @@ export const FLOW_SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'a flow preview with a sample',
+    part: 'main [aria-live="polite"] ol',
+    show: async (page) => {
+      await open(page, 'owner', (await largerCompanies(page)).path)
+      await button(page, 'Try this flow').click()
+      await button(page, 'My own sample').click()
+      await page.getByRole('textbox', { name: 'Sample record' }).fill('{"email_domain":"sample.example"}')
+      await button(page, /^Preview$/).click()
+      await expect(page.locator('#preview-free')).toContainText('sample.example')
+    },
+  },
+  {
     name: 'a request to put a version of a flow in force',
     part: 'main',
     show: async (page) => {

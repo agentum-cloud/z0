@@ -4,27 +4,36 @@
 package z0
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -3298,5 +3307,861 @@ func TestDeletedRequirementsDraftIsOfferedAgain(t *testing.T) {
 	for i := range 3 {
 		exec(t, u, `UPDATE decision_versions v SET deleted_at=now() FROM decisions d WHERE d.id=v.decision_id AND d.resource='flow_version' AND v.id<>d.active_version_id`)
 		start(2, 3+i)
+	}
+}
+
+// ---- flow_preview ----
+
+// The platform tables are the ones installed on a fresh database.
+func previewWorld(t *testing.T) *flowWorld {
+	t.Helper()
+	return worldOf(t, postgresApp, []Interface{Refund{}}, owned, previewCaller())
+}
+
+func previewCaller() Option {
+	return WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a := model.Actor{ID: tableOwner, Kind: KindPerson}
+			if s := r.Header.Get("X-Scopes"); s != "" {
+				a.Token = &model.Token{Check: true, Scopes: strings.Fields(s)}
+			}
+			if r.Header.Get("X-Visitor") != "" {
+				a.ID = "visitor"
+			}
+			if model.ActorFrom(r.Context()).ID == "" {
+				r = r.WithContext(model.WithActor(r.Context(), a))
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+}
+
+func previewPath(id string) string { return "/flow_versions/" + id + "/preview" }
+
+func previewAnswer(t *testing.T, w *flowWorld, vid, input string, want int, headers ...string) string {
+	t.Helper()
+	code, h, b := hdo(t, "POST", w.base+previewPath(vid), input, headers...)
+	if code != want {
+		t.Fatalf("preview %d want %d: %s", code, want, b)
+	}
+	if code == 200 && (!strings.Contains(h.Get("Cache-Control"), "no-store") || !strings.Contains(b, `"effects_sent":0`) || !strings.Contains(b, vid)) {
+		t.Fatalf("unsafe reply %v %s", h, b)
+	}
+	return b
+}
+
+const previewPatch = `{"trigger":{"type":"refund.patch"},"steps":[`
+const previewSend = `{"stepId":"send","operationId":"create_refund","requestBody":{"amount":"$input.amount"}}`
+const previewCalc = `{"stepId":"fee","compute":{"total":{"+":[{"ref":"$input.amount"},7]}}}`
+
+func previewHiddenAmount(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	id := w.make("/refunds", `{"amount":5}`)
+	var versions []string
+	for i, step := range []string{
+		previewSend, previewCalc,
+		`{"stepId":"skip","when":{"not":{"field":"$input.amount","eq":null}},"delay":"1h"}`,
+		`{"stepId":"end","compute":{"ok":1},"end":{"field":"$input.amount","gt":5}}`,
+		`{"stepId":"bad","compute":{"x":{"/":[1,{"ref":"$input.amount"}]}}}`,
+	} {
+		_, vid := w.flow(fmt.Sprintf("twin%d", i), previewPatch+step+`]}`)
+		versions = append(versions, vid)
+	}
+	// Only the source is restricted. In particular, reading as the flow would show more.
+	d := tableOf(`[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow","fields":["note","status"]}},{"key":"service","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"allow"}}]`)
+	d["outputs"] = append(d["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+	activateTable(t, w.app, "", Refund{}, d)
+	db := testdb.Fixture(t, w.pool)
+	first := map[string]string{}
+	for i := range 24 {
+		var value any = (i * i * i * 97) % 10000
+		if i == 1 {
+			value = nil
+		}
+		if _, err := db.Exec(t.Context(), `UPDATE refunds SET amount=$1 WHERE id=$2`, value, id); err != nil {
+			t.Fatal(err)
+		}
+		if c, r := w.call("GET", "/refunds/"+id, ""); c != 200 || r["amount"] != nil {
+			t.Fatal(c, r)
+		}
+		for _, v := range versions {
+			b := previewAnswer(t, w, v, `{"record_id":"`+id+`"}`, 200)
+			var r struct{ At string }
+			if json.Unmarshal([]byte(b), &r) != nil || r.At == "" || !strings.Contains(b, `"code":"not_shown"`) || !strings.Contains(b, `"status":"blocked"`) || !strings.Contains(b, `"field":"/definition/steps/0/`) {
+				t.Fatal(b)
+			}
+			b = strings.Replace(b, r.At, "", 1)
+			if i == 0 {
+				first[v] = b
+			} else if b != first[v] {
+				t.Fatalf("hidden value changed reply: %s vs %s", first[v], b)
+			}
+		}
+	}
+}
+
+func TestPreviewAbsentHidden(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	live := w.make("/refunds", `{"amount":80}`)
+	gone := w.make("/refunds", `{"amount":10}`)
+	if c, b := w.call("DELETE", "/refunds/"+gone, "", "If-Match", `"1"`); c != 204 {
+		t.Fatal(c, b)
+	}
+	for typ, id := range map[string]string{"patch": live, "delete": gone} {
+		_, v := w.flow("on"+typ, strings.Replace(previewPatch, "refund.patch", "refund."+typ, 1)+previewSend+`]}`)
+		in := func(id string) string { return `{"record_id":"` + id + `"}` }
+		if b := previewAnswer(t, w, v, in(id), 200); !strings.Contains(b, "would_call") {
+			t.Fatal(b)
+		}
+		if typ == "patch" {
+			previewAnswer(t, w, v, in(gone), 404)
+			// The caller can read the source but cannot make the call.
+			if b := previewAnswer(t, w, v, in(id), 200, "X-Scopes", "flow_versions:read flow_versions:preview refunds:read"); !strings.Contains(b, "would_call") {
+				t.Fatal(b)
+			}
+		}
+		const limited = "flow_versions:read flow_versions:preview"
+		a := previewAnswer(t, w, v, in(id), 404, "X-Scopes", limited)
+		b := previewAnswer(t, w, v, in(model.NewID()), 404, "X-Scopes", limited)
+		if a != b || !strings.Contains(a, "not_found") {
+			t.Fatal(a, b)
+		}
+		previewAnswer(t, w, v, in(id), 403, "X-Scopes", "flow_versions:read refunds:read")
+		previewAnswer(t, w, v, in(id), 404, "X-Visitor", "yes")
+		previewAnswer(t, w, model.NewID(), in(id), 404)
+	}
+}
+
+func TestPreviewNoEffects(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	tap(t, func(h http.Handler, rw http.ResponseWriter, r *http.Request) { calls.Add(1); h.ServeHTTP(rw, r) })
+	w := previewWorld(t)
+	_, v := w.flow("nothing", previewPatch+previewSend+`]}`)
+	id := w.make("/refunds", `{"amount":2}`)
+	input := `{"record_id":"` + id + `"}`
+	w.quiet()
+	db := testdb.Fixture(t, w.pool)
+	contents := func() map[string]string {
+		rows, err := db.Query(t.Context(), `SELECT tablename FROM pg_tables WHERE schemaname='public'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, name := range tables {
+			// The outbox heartbeat changes even when nothing is sent.
+			expr := "count(*)::text"
+			if name != "z0_outbox_instances" {
+				expr += " || ':' || coalesce(md5(string_agg(x::text, ',' ORDER BY x::text)), '')"
+			}
+			var digest string
+			if err := db.QueryRow(t.Context(), "SELECT "+expr+" FROM "+pgx.Identifier{name}.Sanitize()+" x").Scan(&digest); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = digest
+		}
+		if _, ok := out["z0_outbox"]; !ok {
+			t.Fatal(out)
+		}
+		return out
+	}
+	before, n := contents(), calls.Load()
+	previewAnswer(t, w, v, input, 200, "Idempotency-Key", "no-save")
+	op := `{"resource":"flow_versions","op":"preview","id":"` + v + `","body":` + input + `}`
+	for _, tc := range []struct {
+		extra, key string
+		want       int
+	}{{"", "", 200}, {"", "no-save", 400}, {`,{"resource":"refunds","op":"create","body":{}}`, "", 400}} {
+		c, b := w.call("POST", "/batch", `{"operations":[`+op+tc.extra+`]}`, "Idempotency-Key", tc.key)
+		if c != tc.want {
+			t.Fatal(c, b)
+		}
+	}
+	check := func() {
+		t.Helper()
+		if after := contents(); !maps.Equal(before, after) || calls.Load() != n {
+			t.Fatal(before, after, calls.Load()-n)
+		}
+	}
+	check()
+	tx, err := db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err = tx.Exec(t.Context(), "LOCK refunds IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, "POST", previewPath(v), strings.NewReader(input))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	w.app.ServeHTTP(httptest.NewRecorder(), req)
+	if ctx.Err() != context.DeadlineExceeded {
+		t.Fatal("request did not time out")
+	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestPreviewWait72h(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	_, v := w.flow("pending", waitExpectDef(paidUntil, "72h"))
+	b := previewAnswer(t, w, v, `{"record":{"id":"`+model.NewID()+`"}}`, 200)
+	for _, s := range []string{`"status":"waiting"`, `"code":"future_unknown"`, `"complete":false`, "wait_timeout", "paid", "72h"} {
+		if !strings.Contains(b, s) {
+			t.Fatal(b)
+		}
+	}
+	if strings.Count(b, "not_evaluated") != 2 || strings.Contains(b, "would_call") {
+		t.Fatal(b)
+	}
+}
+
+func TestPreviewManualAndClock(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	for name, def := range map[string]string{"manual": defOf(mkStep), "hourly": hourly} {
+		_, v := w.flow(name, def)
+		if b := previewAnswer(t, w, v, "{}", 200); !strings.Contains(b, `"trigger":"assumed"`) {
+			t.Fatal(b)
+		}
+		for _, bad := range []string{`{"record":{}}`, `{"record_id":"` + model.NewID() + `"}`, `{"old":{}}`, `{"account":"x"}`, `{"steps":[]}`, `{"definition":{}}`, `{"token":null}`} {
+			if b := previewAnswer(t, w, v, bad, 400); !strings.Contains(b, "invalid_body") {
+				t.Fatal(b)
+			}
+		}
+	}
+}
+
+func TestPreviewOldNew(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	_, v := w.flow("cross", `{"trigger":{"type":"refund.patch","fields":["amount"],"criteria":{"all":[{"field":"$old.amount","gt":100},{"field":"$new.amount","lte":100}]}},"steps":[`+previewSend+`]}`)
+	id := w.make("/refunds", `{"amount":5000}`)
+	for _, tc := range []struct{ in, trigger, send string }{
+		{`{"old":{"amount":101},"record":{"amount":80}}`, "matched", `"amount":80`},
+		{`{"old":{"amount":80},"record":{"amount":80}}`, "not_matched", "not_evaluated"},
+		{`{"record_id":"` + id + `"}`, "assumed", `"amount":5000`},
+		{`{"record":{}}`, "assumed", "missing_input"},
+		{`{"old":{},"record":{"amount":80}}`, "unknown", "missing_input"},
+	} {
+		b := previewAnswer(t, w, v, tc.in, 200)
+		if !strings.Contains(b, `"trigger":"`+tc.trigger+`"`) || !strings.Contains(b, tc.send) {
+			t.Fatal(b)
+		}
+	}
+	for _, bad := range []string{"{}", `{"record_id":"` + id + `","old":{"amount":120}}`, `{"record":{"amount":"80"}}`, `{"record":{},"old":null}`, `{"record":{"unknown":1}}`, `{"record":{},"record_id":"` + id + `"}`} {
+		previewAnswer(t, w, v, bad, 400)
+	}
+}
+
+func TestPreviewRemovedModule(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	_, v := w.flow("gone", defOf(mkStep))
+	db := testdb.Fixture(t, w.pool)
+	// The operation of an already saved version is no longer in this catalogue.
+	if _, err := db.Exec(t.Context(), `UPDATE flow_versions SET definition=jsonb_set(definition,'{steps,0,operationId}','"create_removed"') WHERE id=$1`, v); err != nil {
+		t.Fatal(err)
+	}
+	if b := previewAnswer(t, w, v, "{}", 200); !strings.Contains(b, `"code":"operation_gone"`) {
+		t.Fatal(b)
+	}
+}
+
+func TestPreviewMatchesSend(t *testing.T) {
+	t.Parallel()
+	sent := make(chan string, 1)
+	tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/refunds" {
+			data, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			select {
+			case sent <- string(data):
+			default:
+			}
+		}
+		next.ServeHTTP(rw, r)
+	})
+	w := previewWorld(t)
+	fid, v := w.flow("send", previewPatch+`{"stepId":"fee","compute":{"total":"$input.amount"}},{"stepId":"send","operationId":"create_refund","requestBody":{"amount":"$steps.fee.total","note":"$input.note"}}]}`)
+	id := w.make("/refunds", `{"amount":80,"note":"test"}`)
+	b := previewAnswer(t, w, v, `{"record_id":"`+id+`"}`, 200)
+	var ans struct {
+		Steps []struct{ RequestBody json.RawMessage }
+	}
+	if json.Unmarshal([]byte(b), &ans) != nil || len(ans.Steps) != 2 || !strings.Contains(b, `"reads":["$steps.fee.total"]`) {
+		t.Fatal(b)
+	}
+	input := w.record("/refunds/" + id)
+	run := w.startIn(input, fid, v, tableOwner, id, "one")
+	if w.ends(run) != fl.RunCompleted {
+		t.Fatal(w.run(run))
+	}
+	select {
+	case got := <-sent:
+		if got != string(ans.Steps[1].RequestBody) {
+			t.Fatal(got, b)
+		}
+	default:
+		t.Fatal("no call")
+	}
+}
+
+func TestPreviewLateReply(t *testing.T) {
+	t.Parallel()
+	w := previewWorld(t)
+	_, v := w.flow("later", previewPatch+previewSend+`]}`)
+	path := "/flow_versions/" + v
+	for _, via := range []string{"rest", "mcp"} {
+		t.Run(via, func(t *testing.T) {
+			ready, release := make(chan struct{}), make(chan struct{})
+			var hold atomic.Bool
+			ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if !hold.CompareAndSwap(true, false) {
+					w.app.ServeHTTP(rw, r)
+					return
+				}
+				rec := httptest.NewRecorder()
+				w.app.ServeHTTP(rec, r)
+				close(ready)
+				<-release
+				maps.Copy(rw.Header(), rec.Header())
+				rw.WriteHeader(rec.Code)
+				_, _ = rw.Write(rec.Body.Bytes())
+			}))
+			t.Cleanup(ts.Close)
+			cs := mcpSession(t, ts.URL+"/mcp")
+			if doc, bad := tool(t, cs, "open", map[string]any{"href": path}); bad || !strings.Contains(doc, path+"/preview") {
+				t.Fatal(doc)
+			}
+			ask := func(amount int) string {
+				input := map[string]any{"record": map[string]any{"amount": amount}}
+				if via == "rest" {
+					resp, err := http.Post(ts.URL+previewPath(v), "application/json", strings.NewReader(mustJSON(input)))
+					if err != nil {
+						return err.Error()
+					}
+					defer func() { _ = resp.Body.Close() }()
+					data, _ := io.ReadAll(resp.Body)
+					return string(data)
+				}
+				r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "run", Arguments: map[string]any{"href": path, "control": "preview", "input": input}})
+				if err != nil {
+					return err.Error()
+				}
+				return r.Content[0].(*mcp.TextContent).Text
+			}
+			first := make(chan string, 1)
+			hold.Store(true)
+			go func() { first <- ask(11) }()
+			select {
+			case <-ready:
+			case b := <-first:
+				close(release)
+				t.Fatal(b)
+			}
+			latest := ask(22)
+			close(release)
+			old := <-first
+			if !strings.Contains(latest, `"amount":22`) || strings.Contains(latest, `"amount":11`) || !strings.Contains(old, `"amount":11`) {
+				t.Fatal(old, latest)
+			}
+		})
+	}
+}
+
+func rvFields() []Field {
+	return []Field{Int("n").Optional().Filter(), Decimal("d", 12, 3).Optional(), String("s").MaxLen(200).Optional(), Text("x").Optional(), Bool("b").Optional(), Time("t").Optional().Filter(), Date("day").Optional(),
+		JSON("j").Optional(), Enum("e").Values("one", "two").Optional(),
+		Int("hn").Optional(), Decimal("hd", 12, 3).Optional(), String("hs").MaxLen(4000).Optional(), Bool("hb").Optional(), Time("ht").Optional().Filter(), JSON("hj").Optional(), Int("gate").Optional(), String("c").MaxLen(200).Optional()}
+}
+
+type Rv struct{ Schema }
+
+func (Rv) Fields() []Field { return append(rvFields(), String("sec").MaxLen(100).Optional().Secret()) }
+
+type Sink struct{ Schema }
+
+func (Sink) Fields() []Field { return rvFields() }
+
+func init() {
+	rowsOf[reflect.TypeOf(Rv{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Sink{})] = "[" + allowRow + "]"
+}
+
+func rvWorld(t *testing.T, opts ...Option) *flowWorld {
+	return worldOf(t, postgresApp, []Interface{Rv{}, Sink{}}, append([]Option{owned, previewCaller()}, opts...)...)
+}
+
+const previewShownFields = `"n","d","s","x","b","t","day","j","e"`
+
+func previewMask(t *testing.T, w *flowWorld, service string) {
+	d := tableOf(`[{"key":"pc","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"gate","gt":100}]},"then":{"effect":"allow","fields":[` + previewShownFields + `,"c"]}},
+	{"key":"p","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow","fields":[` + previewShownFields + `]}},
+	{"key":"svc","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"` + service + `"}}]`)
+	d["outputs"] = append(d["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+	activateTable(t, w.app, "", Rv{}, d)
+}
+
+type previewGenerator struct{ *rand.Rand }
+
+func (g previewGenerator) of(xs ...string) string { return xs[g.Intn(len(xs))] }
+func (g previewGenerator) num() string {
+	return g.of(`{"ref":"$input.n"}`, `{"ref":"$input.hn"}`, `{"ref":"$input.gate"}`, `{"ref":"$input.d"}`, `{"ref":"$input.hd"}`, `0`, `7`, `{"length":[{"ref":"$input.hs"}]}`, `{"length":[{"ref":"$input.s"}]}`)
+}
+func (g previewGenerator) val() string {
+	switch g.Intn(5) {
+	case 0:
+		return g.num()
+	case 1:
+		return `{"` + g.of("+", "-", "*", "/") + `":[` + g.num() + `,` + g.num() + `]}`
+	case 2:
+		return `{"concat":[` + g.of(`"a"`, `{"ref":"$input.s"}`) + `,` + g.of(`{"ref":"$input.hs"}`, `{"ref":"$input.c"}`, `"z"`) + `]}`
+	case 3:
+		return `"$input.` + g.of("n", "hn", "s", "hs", "c", "t", "ht", "b", "hb", "sec", "id") + `"`
+	}
+	return g.of("1", `"lit"`, "null", `{"literal":"$input.hn"}`)
+}
+func (g previewGenerator) cond(depth int) string {
+	if depth > 0 && g.Intn(2) == 0 {
+		switch g.Intn(3) {
+		case 0:
+			return `{"not":` + g.cond(depth-1) + `}`
+		case 1:
+			return `{"all":[` + g.cond(depth-1) + `,` + g.cond(depth-1) + `]}`
+		}
+		return `{"any":[` + g.cond(depth-1) + `,` + g.cond(depth-1) + `]}`
+	}
+	return g.of(`{"field":"$input.hn","eq":null}`, `{"field":"$input.hn","ne":null}`, `{"field":"$input.hn","gt":5}`, `{"field":"$input.n","gt":5}`, `{"field":"$input.n","eq":8}`, `{"field":"$input.n","lte":100}`,
+		`{"field":"$input.hb","eq":true}`, `{"field":"$input.b","eq":true}`, `{"field":"$input.c","eq":null}`, `{"field":"$input.hs","eq":"q"}`, `{"field":"$input.s","ne":null}`, `{"field":"$input.ht","lt":{"now":"0s"}}`,
+		`{"field":"$input.n","gt":{"ref":"$input.hn"}}`, `{"field":"$input.hd","gt":{"/":[1,{"ref":"$input.n"}]}}`)
+}
+func (g previewGenerator) step(i int) string {
+	s := fmt.Sprintf(`{"stepId":"s%d"`, i)
+	if g.Intn(3) == 0 {
+		s += `,"when":` + g.cond(2)
+	}
+	switch g.Intn(9) {
+	case 0, 1, 2, 3:
+		s += `,"compute":{"a":` + g.val() + `,"b":` + g.val() + `}`
+		if g.Intn(3) == 0 {
+			s += `,"end":` + strings.ReplaceAll(g.cond(1), "$input.n\"", fmt.Sprintf(`$steps.s%d.a"`, i))
+		}
+	case 4, 5:
+		s += `,"operationId":"create_sink","requestBody":{"n":"$input.` + g.of("n", "hn") + `","s":"$input.` + g.of("s", "hs", "c") + `"}`
+	case 6:
+		s += `,"wait":{"record":{"resource":"rv","id":"$input.id"},"until":{"field":"n","gt":3}` + g.of(``, `,"timeout":"3h"`, `,"deadline":"$input.t"`, `,"deadline":"$input.ht"`) + `}`
+	case 7:
+		s += `,"operationId":"list_sinks","parameters":{"n":"$input.` + g.of("n", "hn") + `"}`
+	case 8:
+		s += `,"operationId":"get_rv","parameters":{"id":"$input.id"}`
+	}
+	return s + "}"
+}
+func (g previewGenerator) def() string {
+	d := g.raw()
+	if g.Intn(3) > 0 { // mostly what is shown, one thing hidden at the end or none
+		for _, x := range [][2]string{{"hn", "n"}, {"hd", "d"}, {"hs", "s"}, {"hb", "b"}, {"ht", "t"}, {"gate", "n"}, {"c", "s"}} {
+			if g.Intn(4) > 0 {
+				d = strings.ReplaceAll(d, "put."+x[0]+"\"", "put."+x[1]+"\"")
+			}
+		}
+	}
+	return d
+}
+func (g previewGenerator) raw() string {
+	tr := g.of(`{"type":"rv.patch"}`, `{"type":"rv.patch"}`, `{"type":"rv.create"}`, `{"type":"rv.patch","fields":["`+g.of("hn", "n")+`"]}`, `{"type":"rv.patch","criteria":`+strings.ReplaceAll(g.cond(2), "$input.", g.of("$input.", "$new.", "$old."))+`}`,
+		`{"at":{"resource":"rv","field":"`+g.of("t", "ht")+`"}}`, `{"at":{"resource":"rv","field":"t"},"criteria":`+g.cond(1)+`}`)
+	var ss []string
+	for i := range 1 + g.Intn(4) {
+		ss = append(ss, g.step(i))
+	}
+	return `{"trigger":` + tr + `,"steps":[` + strings.Join(ss, ",") + `]}`
+}
+
+var previewClock = regexp.MustCompile(`"at":"([^"]+)"`)
+
+// Compare the status, headers, length and bytes apart from the request
+// identity, clock and deadlines relative to that clock.
+func previewResponse(t *testing.T, w *flowWorld, method, path, body string, h ...string) string {
+	c, hd, b := hdo(t, method, w.base+path, body, h...)
+	if c >= 500 {
+		t.Fatalf("%s: %d %s", path, c, b)
+	}
+	hd.Del("Date")
+	hd.Del("X-Request-Id")
+	if length := hd.Get("Content-Length"); length != "" && length != strconv.Itoa(len(b)) {
+		t.Fatal(length, len(b))
+	}
+	if match := previewClock.FindStringSubmatch(b); match != nil {
+		at, err := time.Parse(time.RFC3339Nano, match[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = strings.ReplaceAll(b, match[1], "<at>")
+		b = strings.ReplaceAll(b, model.TimeText(at.Add(3*time.Hour)), "<at+3h>")
+		b = strings.ReplaceAll(b, model.TimeText(at.Add(fl.MaxWait)), "<at+max>")
+		if hd.Get("Content-Length") != "" {
+			hd.Set("Content-Length", strconv.Itoa(len(b)))
+		}
+	}
+	return fmt.Sprintln(c, hd, len(b), b)
+}
+
+func TestPreviewTwinWorlds(t *testing.T) {
+	t.Parallel()
+	t.Run("hidden amount", previewHiddenAmount)
+	w := rvWorld(t)
+	db := testdb.Fixture(t, w.pool)
+	id := w.make("/rvs", `{"n":8,"d":"1.5","s":"hello","b":true,"t":"2031-01-01T00:00:00Z","hn":1,"hs":"q","gate":3,"c":"secret-c","sec":"topsecret"}`)
+	g := previewGenerator{rand.New(rand.NewSource(304))}
+	var vids, defs []string
+	refusedN := 0
+	fid := w.make("/flows", `{"name":"rnd"}`)
+	for len(vids) < 160 && refusedN < 2000 {
+		def := g.def()
+		c, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+def+`}`)
+		if c != 201 {
+			refusedN++
+			if c != 422 {
+				t.Fatal(c, m, def)
+			}
+			continue
+		}
+		vids, defs = append(vids, m["id"].(string)), append(defs, def)
+	}
+	if len(vids) != 160 {
+		t.Fatalf("accepted %d, refused %d", len(vids), refusedN)
+	}
+	previewMask(t, w, "allow")
+	long := strings.Repeat("x", 3900)
+	type hidden struct{ hn, hd, hs, hb, ht, hj, gate, c any }
+	worlds := []hidden{{1, "2.5", "q", true, "2020-01-01", `{"a":1}`, 3, "cc"}, {nil, nil, nil, nil, nil, nil, nil, nil}, {0, "0", "", false, "2040-01-01", `[]`, -5, ""},
+		{9007199254740991, "999999999.999", long, true, "2026-12-31", `"t"`, 99, long[:190]}, {6, "-1", "$input.n", false, nil, `null`, 0, "dd"}, {6, "-1", "$input.n", false, nil, `null`, 200, nil}}
+	seen, stat := map[string]string{}, map[string]int{}
+	var firstGet string
+	for i, h := range worlds {
+		if i == 3 {
+			previewMask(t, w, "deny") // the flow's account loses its rights
+		}
+		if _, err := db.Exec(t.Context(), `UPDATE rvs SET hn=$2, hd=$3::text::numeric, hs=$4, hb=$5, ht=$6::text::timestamptz, hj=$7::text::jsonb, gate=$8, c=$9, sec=CASE WHEN $10::boolean THEN NULL ELSE sec END WHERE id=$1`, id, h.hn, h.hd, h.hs, h.hb, h.ht, h.hj, h.gate, h.c, i == 1); err != nil {
+			t.Fatal(err)
+		}
+		get := previewResponse(t, w, "GET", "/rvs/"+id, "") + previewResponse(t, w, "GET", "/rvs/"+id, "", "Accept", "application/vnd.z0+json")
+		if i == 0 {
+			firstGet = get
+			if !strings.HasPrefix(get, "200 ") {
+				t.Fatal(get)
+			}
+		} else if get != firstGet {
+			t.Errorf("the worlds differ for the caller %d\n%s\n%s", i, get, firstGet)
+		}
+		for k, v := range vids {
+			for _, in := range []string{`{"record_id":"` + id + `"}`, `{"record":{"n":8,"t":null,"b":false}}`, `{"record":{"id":"` + id + `","n":4}}`, `{"record":{"n":9,"hn":2,"hs":"q"},"old":{"n":1}}`} {
+				key := v + in
+				got := previewResponse(t, w, "POST", previewPath(v), in)
+				bat := previewResponse(t, w, "POST", "/batch", `{"operations":[{"resource":"flow_versions","op":"preview","id":"`+v+`","body":`+in+`}]}`)
+				got += bat
+				if strings.Contains(got, "topsecret") || strings.Contains(got, long[:50]) {
+					t.Fatalf("hidden value in preview %s %s", defs[k], got)
+				}
+				if i == 0 {
+					seen[key] = got
+					for _, s := range []string{"not_shown", "missing_input", "missing_output", `"would_call"`, `"computed"`, `"skipped"`, `"ended"`, `"waiting"`, `"when"`, `"value"`, `"end"`, `"assumed"`, `"matched"`, `"not_matched"`, `"unknown"`, "invalid_body"} {
+						if strings.Contains(got, s) {
+							stat[s]++
+						}
+					}
+				} else if seen[key] != got {
+					t.Fatalf("preview differs in world %d\n%s\n%s\n%s\n%s", i, defs[k], in, seen[key], got)
+				}
+			}
+		}
+	}
+	if stat["not_shown"] == 0 || stat[`"would_call"`] == 0 || stat[`"computed"`] == 0 || stat[`"waiting"`] == 0 {
+		t.Fatal("missing paths", stat)
+	}
+}
+
+func TestPreviewRows(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t)
+	_, v := w.flow("f", `{"trigger":{"type":"rv.delete"},"steps":[{"stepId":"a","compute":{"x":"$input.n"}}]}`)
+	_, v2 := w.flow("f2", `{"trigger":{"type":"rv.patch"},"steps":[{"stepId":"a","compute":{"x":"$input.n"}}]}`)
+	live, gone, hid, hgone := w.make("/rvs", `{"n":1}`), w.make("/rvs", `{"n":1}`), w.make("/rvs", `{"n":666}`), w.make("/rvs", `{"n":666}`)
+	for _, x := range []string{gone, hgone} {
+		if c, b := w.call("DELETE", "/rvs/"+x, "", "If-Match", `"1"`); c != 204 {
+			t.Fatal(c, b)
+		}
+	}
+	activateTable(t, w.app, "", Rv{}, tableOf(`[{"key":"a","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"n","lt":600}]},"then":{"effect":"allow"}}]`))
+	show := func(name string) {
+		for _, vv := range []string{v, v2} {
+			ref := previewResponse(t, w, "POST", previewPath(vv), `{"record_id":"`+model.NewID()+`"}`)
+			for n, x := range map[string]string{"hidden": hid, "hidden deleted": hgone} {
+				if got := previewResponse(t, w, "POST", previewPath(vv), `{"record_id":"`+x+`"}`); got != ref {
+					t.Errorf("%s %s: %s != %s", name, n, got, ref)
+				}
+			}
+			if !strings.HasPrefix(ref, "404 ") {
+				t.Fatal(ref)
+			}
+			for _, id := range []string{live, gone} {
+				got := previewResponse(t, w, "POST", previewPath(vv), `{"record_id":"`+id+`"}`)
+				if name == "no get at all" || id == gone && vv == v2 {
+					if got != ref {
+						t.Error(name, got, ref)
+					}
+				} else if !strings.HasPrefix(got, "200 ") {
+					t.Error(name, got)
+				}
+			}
+		}
+	}
+	show("rows")
+	activateTable(t, w.app, "", Rv{}, tableOf(`[{"key":"a","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`))
+	show("no get at all")
+	// a version hidden and a version that is not there
+	a := previewResponse(t, w, "POST", previewPath(v), `{"record_id":"`+live+`"}`, "X-Visitor", "1")
+	b := previewResponse(t, w, "POST", previewPath(model.NewID()), `{"record_id":"`+live+`"}`, "X-Visitor", "1")
+	if a != b || !strings.HasPrefix(a, "404 ") {
+		t.Error("version", a, b)
+	}
+}
+
+// Every type of a field, directly and through a cell: what the trial says and what the run sends.
+func TestPreviewTypes(t *testing.T) {
+	t.Parallel()
+	sent := make(chan string, 20)
+	tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/sinks" {
+			data, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			sent <- string(data)
+		}
+		next.ServeHTTP(rw, r)
+	})
+	w := rvWorld(t)
+	rec := `{"n":9007199254740991,"d":"1.50","s":"h\u00e9 <b>","x":"long","b":false,"t":"2031-01-01T07:00:00.120+07:00","day":"2027-02-03","j":{"k":[1,2.50,null]},"e":"two"}`
+	type cs struct{ name, def string }
+	var cases []cs
+	var direct, cells, refs []string
+	for _, f := range []string{"n", "d", "s", "x", "b", "t", "day", "e"} {
+		direct = append(direct, `"`+f+`":"$input.`+f+`"`)
+		cells = append(cells, `"`+f+`":"$steps.c.`+f+`"`)
+		refs = append(refs, `"`+f+`":{"ref":"$input.`+f+`"}`)
+	}
+	send := func(body []string) string {
+		return `{"stepId":"send","operationId":"create_sink","requestBody":{` + strings.Join(body, ",") + `}}`
+	}
+	cases = append(cases, cs{"direct", send(direct)}, cs{"cells", `{"stepId":"c","compute":{` + strings.Join(direct, ",") + `}},` + send(cells)}, cs{"terms", send(refs)})
+	cases = append(cases, cs{"created", `{"stepId":"c","compute":{"v":"$input.created_at","u":"$input.updated_at","w":"$input.version","i":"$input.created_by"}},{"stepId":"send","operationId":"create_sink","requestBody":{"t":"$steps.c.v","s":"$steps.c.i","n":"$steps.c.w"}}`},
+		cs{"created direct", `{"stepId":"send","operationId":"create_sink","requestBody":{"t":"$input.created_at","s":"$input.created_by"}}`},
+		cs{"now", `{"stepId":"c","compute":{"stamp":{"now":"0s"}}},{"stepId":"send","operationId":"create_sink","requestBody":{"t":"$steps.c.stamp"}}`},
+		cs{"when time", `{"stepId":"c","compute":{"v":1},"when":{"field":"$input.t","gt":"2031-01-01T00:00:00Z"}},{"stepId":"send","operationId":"create_sink","requestBody":{"n":"$input.n"}}`},
+		cs{"math", `{"stepId":"c","compute":{"v":{"round":[{"/":[{"ref":"$input.d"},7]},3]}}},{"stepId":"send","operationId":"create_sink","requestBody":{"d":"$steps.c.v"}}`},
+		cs{"math2", `{"stepId":"send","operationId":"create_sink","requestBody":{"d":{"/":[{"ref":"$input.d"},7]}}}`},
+		cs{"null", `{"stepId":"c","when":{"field":"$input.hn","eq":null},"compute":{"v":"$input.hn"}},{"stepId":"send","operationId":"create_sink","requestBody":{"n":"$steps.c.v","s":"$input.hs","b":false}}`})
+	id := w.make("/rvs", rec)
+	_, _, raw := hdo(t, "GET", w.base+"/rvs/"+id, "")
+
+	for i, c := range cases {
+		fid, v := w.flow(fmt.Sprintf("t%d", i), `{"trigger":{"type":"rv.create"},"steps":[`+c.def+`]}`)
+		cur := previewAnswer(t, w, v, `{"record_id":"`+id+`"}`, 200)
+		// A typed sample must supply an explicit null for an empty field.
+		sample := func(body string) string {
+			return previewAnswer(t, w, v, `{"record":{"hn":null,"hs":null,`+body[1:]+`}`, 200)
+		}
+		smp := sample(raw)
+		typed := sample(rec)
+		var input map[string]any
+		_ = model.Unmarshal([]byte(raw), &input)
+		run := w.startIn(input, fid, v, tableOwner, id, fmt.Sprint("k", i))
+		end := w.ends(run)
+		// The unrounded quotient is sent but the target refuses its scale.
+		if c.name == "math2" {
+			if end != fl.RunIncident || w.run(run)["incident_code"] != "invalid_record" {
+				t.Fatal(c.name, end)
+			}
+		} else if end != fl.RunCompleted {
+			t.Fatal(c.name, end)
+		}
+		var got string
+		select {
+		case got = <-sent:
+		default:
+			t.Fatal(c.name, "nothing sent")
+		}
+		body := func(b string) string {
+			var a struct {
+				Steps []struct {
+					Status, Code string
+					RequestBody  json.RawMessage
+				}
+			}
+			_ = json.Unmarshal([]byte(b), &a)
+			for _, s := range a.Steps {
+				if s.Status == "would_call" {
+					return string(s.RequestBody)
+				}
+				if s.Status == "blocked" {
+					return "blocked " + s.Code
+				}
+			}
+			return b
+		}
+		for how, p := range map[string]string{"current": cur, "sample of the get": smp, "sample typed": typed} {
+			if how == "sample typed" && strings.HasPrefix(c.name, "created") {
+				if body(p) != "blocked missing_input" {
+					t.Error(c.name, p)
+				}
+				continue
+			}
+			if c.name == "now" {
+				var trial struct{ At string }
+				if json.Unmarshal([]byte(p), &trial) != nil || trial.At == "" || body(p) != mustJSON(map[string]any{"t": trial.At}) || got != mustJSON(map[string]any{"t": w.steps(run)["c"]["decided_at"]}) {
+					t.Error(how, p, got)
+				}
+				continue
+			}
+			if body(p) != got {
+				t.Errorf("DIFF %s, %s: trial %s, run %s (%s)", c.name, how, body(p), got, end)
+			}
+		}
+	}
+}
+
+func TestPreviewHiddenTrigger(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t)
+	id := w.make("/rvs", `{"n":8,"hn":42}`)
+	const steps = `,"steps":[{"stepId":"c","compute":{"x":"$input.n"}}]}`
+	_, old := w.flow("old", `{"trigger":{"type":"rv.patch","criteria":{"field":"$old.hn","gt":5}}`+steps)
+	_, empty := w.flow("empty", `{"trigger":{"type":"rv.patch","criteria":{"field":"$input.c","eq":null}}`+steps)
+	_, shown := w.flow("shown", `{"trigger":{"type":"rv.patch","criteria":{"field":"$old.n","gt":5}}`+steps)
+	previewMask(t, w, "deny")
+	in := `{"record_id":"` + id + `"}`
+	for _, v := range []string{old, empty} {
+		b := previewAnswer(t, w, v, in, 200)
+		if !strings.Contains(b, `"trigger":"unknown"`) || !strings.Contains(b, `"code":"not_shown"`) || !strings.Contains(b, "not_evaluated") {
+			t.Fatal(b)
+		}
+	}
+	for _, sample := range []string{in, `{"record":{"id":"` + id + `","n":3}}`} {
+		b := previewAnswer(t, w, shown, sample, 200)
+		if !strings.Contains(b, `"trigger":"assumed"`) || strings.Contains(b, `"old":`) || (sample != in && !strings.Contains(b, `"x":3`)) {
+			t.Fatal(b)
+		}
+	}
+}
+
+func TestPreviewEmptySystemFields(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t)
+	id := w.make("/rvs", `{"n":1}`)
+	_, v := w.flow("empty", `{"trigger":{"type":"rv.patch"},"steps":[{"stepId":"a","compute":{"creator":"$input.created_by","editor":"$input.updated_by","empty":"$input.e"}}]}`)
+	if _, err := testdb.Fixture(t, w.pool).Exec(t.Context(), `UPDATE rvs SET created_by=NULL,updated_by=NULL WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	b := previewAnswer(t, w, v, `{"record_id":"`+id+`"}`, 200)
+	if !strings.Contains(b, `"outputs":{"creator":null,"editor":null,"empty":null}`) {
+		t.Fatal(b)
+	}
+}
+
+func TestPreviewSamples(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t, withSource(map[string]string{"z0.flow.wait_timeout": `10800000`}))
+	const calc = `,"steps":[{"stepId":"c","compute":{"x":"$input.n"}}]}`
+	_, v := w.flow("at", `{"trigger":{"at":{"resource":"rv","field":"t"},"criteria":{"field":"$input.n","gt":5}}`+calc)
+	for rec, want := range map[string]string{`{"t":null,"n":10}`: "not_matched", `{"t":"2031-01-01T00:00:00Z","n":1}`: "not_matched", `{"t":"2031-01-01T00:00:00Z","n":10}`: "matched", `{"n":10}`: "unknown"} {
+		b := previewAnswer(t, w, v, `{"record":`+rec+`}`, 200)
+		if !strings.Contains(b, `"trigger":"`+want+`"`) || strings.Contains(b, "computed") != (want == "matched") {
+			t.Error(b)
+		}
+	}
+	_, v = w.flow("wait", `{"trigger":{"type":"rv.patch"},"steps":[{"stepId":"c","wait":{"record":{"resource":"rv","id":"$input.id"},"until":{"field":"n","gt":1}}}]}`)
+	b := previewAnswer(t, w, v, `{"record":{"id":"`+model.NewID()+`"}}`, 200)
+	if !strings.Contains(b, `"default_timeout":true`) || strings.Contains(b, `"timeout":`) || strings.Contains(b, `"deadline":`) {
+		t.Error(b)
+	}
+	for input, field := range map[string]string{`{"record":{"n":"bad","d":"bad"}}`: "/record/d", `{"record":{},"old":{"n":false}}`: "/old/n", `{"record":{"a/b":1}}`: "/record/a~1b"} {
+		if b := previewAnswer(t, w, v, input, 400); !strings.Contains(b, field) {
+			t.Error(b)
+		}
+	}
+}
+
+func TestPreviewGoneTrigger(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t)
+	db := testdb.Fixture(t, w.pool)
+	_, v := w.flow("removed", `{"trigger":{"type":"rv.patch"},"steps":[{"stepId":"a","compute":{"v":1}}]}`)
+	for _, tr := range []string{`{"type":"gone.patch"}`, `{"type":"rv.gone"}`, `{"at":{"resource":"gone","field":"t"}}`} {
+		if _, err := db.Exec(t.Context(), `UPDATE flow_versions SET definition=jsonb_set(definition,'{trigger}',$2::text::jsonb) WHERE id=$1`, v, tr); err != nil {
+			t.Fatal(err)
+		}
+		for _, in := range []string{`{"record_id":"` + model.NewID() + `"}`, `{"record":{"n":5}}`, `{}`} {
+			c, b := w.call("POST", previewPath(v), in)
+			if c != 200 || b["trigger"] != "unknown" || b["code"] != "operation_gone" || b["field"] != "/definition/trigger" || b["complete"] != false {
+				t.Error(tr, in, c, b)
+			}
+		}
+	}
+}
+
+// Hold the source read until after the version has been read. The transaction
+// that changes both the value and its visibility commits between those reads.
+func TestPreviewSnapshot(t *testing.T) {
+	t.Parallel()
+	w := rvWorld(t)
+	id := w.make("/rvs", `{"gate":0,"c":"before"}`)
+	_, v := w.flow("snapshot", `{"trigger":{"type":"rv.patch"},"steps":[{"stepId":"a","compute":{"value":"$input.c"}}]}`)
+	previewMask(t, w, "allow")
+	w.quiet()
+	tx, err := testdb.Fixture(t, w.pool).Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err = tx.Exec(t.Context(), "LOCK rvs IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	in := `{"record_id":"` + id + `"}`
+	done := make(chan string, 1)
+	go func() {
+		_, _, b := hdo(t, "POST", w.base+previewPath(v), in)
+		done <- b
+	}()
+	eventually(t, "preview waits for the source", func() bool {
+		var waiting bool
+		if err := tx.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='rvs'::regclass AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		return waiting
+	})
+	if _, err = tx.Exec(t.Context(), `UPDATE rvs SET gate=200,c='after' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b := <-done; !strings.Contains(b, `"code":"not_shown"`) {
+		t.Fatal(b)
+	}
+	if b := previewAnswer(t, w, v, in, 200); !strings.Contains(b, `"value":"after"`) {
+		t.Fatal(b)
 	}
 }

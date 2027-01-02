@@ -87,6 +87,12 @@ happened.
 The answer is the same envelope as `open`, or a problem with its `code`; a problem is an error result. One sentence
 tells what to do for a 412: open the record again and retry with the new `etag`; the `detail` says the rest.
 
+For the [preview of a saved flow](flow.md#trying-a-saved-version), open the version and use
+`run({href:"/flow_versions/{id}",control:"preview",input:{record:{amount:80}}})` with its actual address.
+Use `input:{record_id:"…"}` for a record you can read, or `input:{}` without a record trigger.
+This control reads the version and input as you, sends no step and takes no version header.
+Discard its reply if the caller, access, version or input changes.
+
 ## An AI that operates an application
 
 One assistant can do both jobs. While building, leave rules and flows alone, even drafts. Trying a feature is still building.
@@ -99,7 +105,7 @@ No other credential, no code change. Return to code only on request. After deplo
 1. Open your account in the intended environment. Check the application name and address. Use a client your administrator approved.
    An administrator can start with **New OAuth client**, choose the assistant option and select scopes. Keep it public with PKCE, closed, kind `agent`.
    For a draft choose only `decisions` and `decision_versions` or `flows` and `flow_versions`, each with `:list`, `:read` and `:create`.
-   Evaluation, `flow_versions:requirements` and business operations are separate. Leave out voting and activation.
+   Evaluation, `flow_versions:requirements`, `flow_versions:preview` and business operations are separate. Leave out voting and activation.
 2. Open **AI assistants** on the account page. Check that the configured MCP address includes the intended prefix.
    For a registered public client, use the guide matching its public client ID and return address.
    If the provider advertises CIMD or dynamic registration, **Connect by URL** also offers setup for compatible clients.

@@ -282,6 +282,9 @@ func questions(ctx context.Context, tx model.Tx, r model.Resource) model.Asks {
 		Hidden: func(resource string, rec model.Record) (map[string]bool, error) {
 			return hiddenOn(ctx, tx, r.Peers[resource], rec)
 		},
+		Shown: func(resource, id string, withDeleted bool) (model.Record, bool, error) {
+			return shownAs(ctx, &reader{tx: tx, peers: r.Peers}, resource, id, withDeleted, true)
+		},
 		Get: func(resource, id string) (model.Record, bool, error) {
 			return getDeletedAs(ctx, &reader{tx: tx, peers: r.Peers}, resource, id)
 		},

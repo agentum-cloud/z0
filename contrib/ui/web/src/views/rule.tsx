@@ -4,6 +4,7 @@
 // A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): the lines of the rule in force; the
 // versions there have been; and of one version what it would change, before it is put in force. A flow is held as a rule is (`flow`, `flow_version`), so its
 // pages are these too, with its steps where a rule has its lines.
+import { Preview } from './flow-preview'
 import { FlowReview, Replacement } from './version-review'
 import { ChevronRight, CircleAlert, FileClock, Pencil } from 'lucide-react'
 import { Fragment, type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
@@ -647,7 +648,7 @@ function VersionPage({ version: first, of, holder, title, again }: VersionProps)
             <>
               <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
               {of !== undefined && resource === undefined && <Results read={of} version={version} />}
-              <Held holder={holder} version={version} resource={resource} />
+              {holder.resource === 'flow' ? <Preview version={version} /> : <Held holder={holder} version={version} resource={resource} />}
             </>
           )}
         </Whole>

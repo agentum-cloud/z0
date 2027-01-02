@@ -56,8 +56,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_purchase": `{"status":"new","note":"n"}`, "update_purchase": `{"status":"new","note":"m"}`, "patch_purchase": `{"note":"p"}`,
 		"cancel_purchase": `{"cancel_reason":"late"}`, "reopen_purchase": `{"status":"paid"}`,
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
-		"requirements_flow_version": `{}`,
-		"patch_decision":            `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
+		"requirements_flow_version": `{}`, "preview_flow_version": `{}`,
+		"patch_decision": `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
 	}
 	// the runs, steps, waits, scans and tasks are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task"}
@@ -1271,7 +1271,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		name, plural string
 		moves        []string
 	}{
-		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", []string{"requirements"}},
+		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", []string{"requirements", "preview"}},
 		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate", "settle"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
 		{"flow_scan", "flow_scans", nil}, {"flow_task", "flow_tasks", nil},
 	} {

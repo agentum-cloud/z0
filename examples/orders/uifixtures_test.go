@@ -228,6 +228,9 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	doc = names.ReplaceAllFunc(indent(t, doc), func(list []byte) []byte {
 		return []byte("[" + strings.Join(strings.Fields(string(list[1:len(list)-1])), " ") + "]")
 	})
+	// Keep simple type and constant schemas on one line too.
+	simple := regexp.MustCompile(`\{\n +("(?:type|const)": "[A-Za-z_0-9]+")\n +\}`)
+	doc = simple.ReplaceAll(doc, []byte(`{${1}}`))
 	file := filepath.Join(fixtureDir, "openapi.json")
 	if !rec {
 		want, err := os.ReadFile(file)

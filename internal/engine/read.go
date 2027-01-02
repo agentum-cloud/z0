@@ -70,11 +70,15 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 // getAs is the get of a client of the principal ctx carries, asked inside a hook (model.Getter): the record as that client's get shows it, masked
 // and with no Secret. A record the rule refuses is not found, as for a client. An error of the database is the transaction's, for it to run again.
 func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
+	return shownAs(ctx, rd, resource, id, false, false)
+}
+
+func shownAs(ctx context.Context, rd *reader, resource, id string, withDeleted, fill bool) (model.Record, bool, error) {
 	r, ok := rd.peers[resource]
 	if !ok || r.Judge == nil {
 		return nil, false, nil
 	}
-	rec, ok, shown, err := getMask(withoutChain(ctx), rd.tx, r, id, false)
+	rec, ok, shown, err := getMask(withoutChain(ctx), rd.tx, r, id, withDeleted)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return nil, false, nil
 	}
@@ -89,6 +93,26 @@ func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any
 	if err != nil {
 		rd.fail(err)
 		return nil, false, err
+	}
+	if fill {
+		// Only an unconditional absence means NULL. With a condition the
+		// caller cannot distinguish an empty field from a hidden one.
+		rec = maps.Clone(rec)
+		fillEmpty := func(name string) {
+			_, present := rec[name]
+			_, conditional := shown[name]
+			if !present && !conditional {
+				rec[name] = nil
+			}
+		}
+		for _, f := range r.Fields {
+			if !f.Secret {
+				fillEmpty(f.Name)
+			}
+		}
+		for _, f := range model.SystemFields {
+			fillEmpty(f.Name)
+		}
 	}
 	return rec, true, nil
 }

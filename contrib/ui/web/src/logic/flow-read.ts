@@ -7,7 +7,7 @@ import type { FieldDoc } from '../sdk'
 import { type ResourcePage, manyOf, useCatalogue, useFieldsOf, useReadablesOf, useResources } from './catalogue'
 import { spaced } from './fields'
 import type { FlowApp } from './flow-names'
-import { type FlowTerms, resourcesOf } from './flow-words'
+import { type FlowTerms, flowWords, resourcesOf } from './flow-words'
 
 const NONE: readonly FieldDoc[] = []
 const NOTHING: readonly string[] = []
@@ -33,6 +33,11 @@ export function useFlowTerms(definitions: readonly unknown[]): FlowTerms | undef
       operationOf,
     }
   }, [catalogue, fields, operationOf, wanted])
+}
+
+export function useFlowWords(definition: unknown) {
+  const terms = useFlowTerms(useMemo(() => [definition], [definition]))
+  return useMemo(() => (terms === undefined ? undefined : flowWords(definition, terms)), [definition, terms])
 }
 
 /** What a flow is changed with. */

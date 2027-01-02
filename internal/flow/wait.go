@@ -233,21 +233,27 @@ func register(ctx context.Context, req model.Request, rec map[string]any, ops Op
 // step) and never again, so a later edit of the record it came from moves nothing. Either way it is at most MaxWait after `at`. A deadline that is
 // no instant is the refused create wait_deadline_invalid.
 func endOf(ctx context.Context, at time.Time, run map[string]any, w *WaitFor, timeout func(context.Context) time.Duration) (time.Time, string, error) {
-	if w.Deadline == nil {
-		d := w.Timeout
-		if d == 0 {
-			d = timeout(ctx)
-		}
-		return deadlineOf(at, d), DeadlineDuration, nil
+	if w.Deadline == nil && w.Timeout == 0 {
+		return deadlineOf(at, timeout(ctx)), DeadlineDuration, nil
 	}
-	t, err := deadlineValue(ctx, run, w.Deadline)
+	return w.endAt(at, func(ref any) (time.Time, error) {
+		return deadlineValue(ctx, run, ref)
+	})
+}
+
+// endAt resolves an explicit timeout or deadline at the same instant in a run and a preview.
+func (w *WaitFor) endAt(at time.Time, resolve func(any) (time.Time, error)) (time.Time, string, error) {
+	if w.Deadline == nil {
+		return deadlineOf(at, w.Timeout), DeadlineDuration, nil
+	}
+	t, err := resolve(w.Deadline)
 	if err != nil {
 		return time.Time{}, "", err
 	}
 	if t.IsZero() {
 		return time.Time{}, "", model.FieldError{Field: "/deadline", Code: IncidentWaitDeadlineInvalid, Detail: "the deadline of the wait is no instant"}
 	}
-	return deadlineOf(at, min(t.Sub(at), MaxWait)), DeadlineInstant, nil
+	return deadlineOf(at, t.Sub(at)), DeadlineInstant, nil
 }
 
 // deadlineValue reads the deadline a definition names: the zero time for a NULL or a value that is no instant.

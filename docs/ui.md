@@ -521,8 +521,19 @@ The result beside it uses only the samples you enter here. Leave a sample blank 
 - A step that the page has no form for, such as one that is done for each record of a list, is drawn and kept as it is. **Exactly as it is written** has the text of a step, of the start and of the whole flow, and takes a changed one.
 - What is wrong or still to be said stands at its step and field, and counts at the top from the first change on. The flow is saved once nothing is left. What the service refuses leads to its place too.
 - **May the flow do it?** says where the rule in force refuses an action to the flow on every record, and of a wait whether it may see the record. It grants nothing. The report of the saved version says the rest.
-- A flow cannot be tried before it is in force.
+- Save the version to try it. It can stay a draft.
 - What you changed is kept in this tab until you save it or drop it.
+
+### Trying a flow
+
+Choose **Try this flow** on the saved version. Pick an existing record or enter its ID.
+For **My own sample**, enter a JSON object with the fields the steps read. For an edit you can supply the previous record too.
+A manual flow or a schedule needs no record.
+
+Choose **Preview**. The diagram marks the path. Follow a step to its values and their sources beside the diagram.
+On a phone the details come first. The preview stops at a hidden or missing value, a wait or the first call.
+The page shows what would be sent and leaves the call unsent. It uses your view of the record.
+[Trying a saved version](flow.md#trying-a-saved-version) explains when a start is assumed.
 
 ### Runs of a flow
 

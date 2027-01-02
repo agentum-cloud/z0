@@ -379,6 +379,24 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     get: async <R extends object>(href: string, call?: GetOptions) => seen(await get<R>(href, call)),
     evaluate,
     batch: async (control, operations, call) => seen(await batch(control, operations, call)),
+    previewFlow: async (control, input, call = {}) => {
+      const id = /\/flow_versions\/([^/?#]+)\/preview$/.exec(control.href)?.[1]
+      if (control.method !== 'POST' || control.high_impact === true || id === undefined) throw new UnsupportedMethodError(control.method)
+      const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      const { response, text } = await send('POST', resolveHref(transport.baseUrl, control.href), headers, JSON.stringify(input), call)
+      const step = (s: unknown) => isRecord(s) && isText(s.step_id) && isText(s.status) &&
+        ['not_evaluated', 'computed', 'skipped', 'ended', 'would_call', 'blocked', 'waiting'].includes(s.status) &&
+        (s.status !== 'would_call' || (isText(s.operationId) && isRecord(s.parameters) && isRecord(s.requestBody))) &&
+        (s.status !== 'computed' || isRecord(s.outputs)) &&
+        [s.field, s.code, s.delay, s.operationId].every((v) => v === undefined || isText(v)) &&
+        [s.outputs, s.wait, s.requestBody, s.parameters].every((v) => v === undefined || isRecord(v)) &&
+        (s.sources === undefined || (Array.isArray(s.sources) && s.sources.every((v) => isRecord(v) && isText(v.field) && isTexts(v.reads))))
+      return seen(settle(response, text, (v): v is import('./preview.ts').FlowPreview =>
+        isRecord(v) && v.version_id === id && isText(v.at) && v.effects_sent === 0 && typeof v.complete === 'boolean' &&
+        isText(v.trigger) && ['matched', 'not_matched', 'assumed', 'unknown'].includes(v.trigger) &&
+        (v.source === undefined || v.source === 'sample' || v.source === 'current') && (v.old === undefined || v.old === 'sample') &&
+        (v.field === undefined || isText(v.field)) && (v.code === undefined || isText(v.code)) && Array.isArray(v.steps) && v.steps.every(step)))
+    },
     requirements: async (control, call = {}) => {
       if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/requirements$/.test(control.href)) throw new UnsupportedMethodError(control.method)
       const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })

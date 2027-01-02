@@ -6,6 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- [Try a saved flow](docs/flow.md#trying-a-saved-version) with a record you can read or a sample. The version page, REST, MCP and `hm.previewFlow` show the steps and the first proposed call without starting a run or sending anything.
 - A flow can `compute` up to 32 named values in one step, including inside an `each`. The page shows the cells and the SDK tracks their references.
 - The requirements of a flow now give their `sources` and the refusing `row` when certain. A visible rule can give a `source_may_be_hidden` warning at the reference ([flows](docs/flow.md)).
 
@@ -14,7 +15,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   have been skipped is the warning `step_may_be_skipped` ([docs/flow.md](docs/flow.md#if-else-if-else)). A run that meets one stops as an incident, as it did, or its undoing does where what undoes the step reads it.
 - `@agentum-cloud/z0-sdk`: `readBranches` and `writeBranches` read and write "if, else if, else" as the `when` of plain steps. `readFlow` takes the place of `inspectFlowDraft`, which is gone: it reads every kind of step (`end`, a wait, an `each` and its body, what undoes a step) and a draft with faults too, and renames a step.
 - **A flow is built on its page** ([docs/ui.md](docs/ui.md#building-a-flow)): what starts it, calls, waits for a state or for a while, and "if, else if, else", added between two steps and changed in a form that offers what is there at that step.
-  Steps are named, moved with their way and taken back. What the page has no form for is kept as it is written. A fault leads to its step and field, and **Go on from this one** is there for a version of a flow too. There is no trial of a flow yet.
+  Steps are named, moved with their way and taken back. What the page has no form for is kept as it is written. A fault leads to its step and field, and **Go on from this one** is there for a version of a flow too.
   The address of a new version with no flow asks which flow. The local checks of a draft in the form of a version are gone: the page does what they did.
 - `@agentum-cloud/z0-sdk`: `readFlow` says which steps are done before a step, `rewriteFlow` writes a changed definition and keeps the text of all the rest, and `jsonAt` and `putJsonAt` read and replace one place of a text.
 - A line of a rule can be for a flow, or leave one out: **Add a line**, **A flow**, and **Except a flow** in a line that refuses whoever is no person.

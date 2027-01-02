@@ -847,3 +847,18 @@ func TestWhoIsWhoDocIsTheExample(t *testing.T) {
 		t.Errorf("docs/who-is-who.md has %d words, at most 1,200", n)
 	}
 }
+
+func TestFlowPreviewWords(t *testing.T) {
+	t.Parallel()
+	const about = "This preview shows what you can see, but the flow's own account may see less and send something different or stop."
+	for _, path := range []string{"docs/flow.md", "contrib/ui/web/src/locales/en.json"} {
+		if !strings.Contains(read(t, path), about) {
+			t.Errorf("%s must explain whose view the preview uses", path)
+		}
+	}
+	ui := read(t, "docs/ui.md")
+	_, after, found := strings.Cut(ui, "### Trying a flow")
+	if !found || !strings.Contains(ui, "- What you changed is kept in this tab") || strings.Contains(after, "- What you changed is kept in this tab") {
+		t.Error("the note about unsaved edits belongs to the editor")
+	}
+}
