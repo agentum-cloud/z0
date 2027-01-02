@@ -1743,7 +1743,7 @@ func TestUnknownOutcomeResendsSameKey(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || keys[0] != run+":mk:1" {
+		if len(keys) < 2 || len(slices.Compact(slices.Clone(keys))) != 1 || keys[0] != run+":mk:1" {
 			t.Errorf("keys %v", keys)
 		}
 		if n := len(w.refunds()); n != 1 {

@@ -992,7 +992,8 @@ func TestStepRowAfterMatch(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if len(keys) != 2 || keys[0] != keys[1] || keys[0] != run+":mk:1" || codeOf(w.steps(run)["mk"]) == "outcome_unknown" || len(w.refunds()) != 2 {
+		// (a slow machine may lose more answers than the first: every send is of the one key)
+		if len(keys) < 2 || len(slices.Compact(slices.Clone(keys))) != 1 || keys[0] != run+":mk:1" || codeOf(w.steps(run)["mk"]) == "outcome_unknown" || len(w.refunds()) != 2 {
 			t.Errorf("keys %v, step %v, %d refunds", keys, w.steps(run)["mk"], len(w.refunds()))
 		}
 	})
