@@ -8,6 +8,7 @@ import { UserCheck } from 'lucide-react'
 import { use, useMemo, useSyncExternalStore } from 'react'
 import { FOOT } from '../components/actions'
 import { Actors, Maker, Named } from '../components/actor'
+import { Arriving, COMING, useIsComing } from '../components/coming'
 import { Exactly } from '../components/exact'
 import { FieldValue } from '../components/field-value'
 import { Link } from '../components/link'
@@ -270,10 +271,11 @@ interface VerdictProps {
   again: () => void
 }
 
-/** The yes and the no. */
+/** The yes and the no. The yes takes no press until all that is said before it has come. */
 function Verdict({ read, title, thing, shown, hint, again }: VerdictProps) {
   const { press } = runnerOf(useHypermedia())
   const phone = useIsMobile()
+  const isComing = useIsComing()
   const { asked, votes } = read
   const create = votes === undefined ? undefined : createOf(votes.controls)
   if (create === undefined) return null
@@ -299,19 +301,21 @@ function Verdict({ read, title, thing, shown, hint, again }: VerdictProps) {
     <div data-over={phone} className={cn('flex flex-col gap-2', phone && ['mt-auto', FOOT])}>
       {hint !== undefined && <p className="text-sm text-muted-foreground">{hint}</p>}
       <div className="flex items-center gap-2">
-        {all.map((action) => (
-          <Button
+        {all.map((action) => {
+          const isEarly = isComing && action.name === 'approve'
+          return <Button
             key={action.name}
+            aria-disabled={isEarly}
             variant={action.name === 'approve' ? 'default' : 'outline'}
             size={phone ? 'lg' : 'default'}
-            className={cn('min-w-28', phone && 'min-w-0 flex-1')}
+            className={cn('min-w-28', COMING, phone && 'min-w-0 flex-1')}
             onClick={(event) => {
-              if (event.detail < 2) press(target, action, event.currentTarget)
+              if (event.detail < 2 && !isEarly) press(target, action, event.currentTarget)
             }}
           >
             {action.asks ? t('action.asks', { action: action.label }) : action.label}
           </Button>
-        ))}
+        })}
       </div>
     </div>
   )
@@ -468,7 +472,7 @@ export function ApprovalView({ plural, id, title }: { plural: string; id: string
     case 'failed':
       return <ProblemScreen problem={loaded.problem} again={loaded.again} />
     case 'ready':
-      return <Whole read={loaded.data} title={title} again={loaded.again} />
+      return <Arriving><Whole read={loaded.data} title={title} again={loaded.again} /></Arriving>
   }
 }
 

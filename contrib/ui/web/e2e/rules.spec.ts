@@ -49,11 +49,20 @@ test('a version is put in force by two owners, and the one before it again the s
 })
 
 test('a change that reads alike has its exact list open, and a yes', async ({ page }) => {
-  await open(page, 'bob', await askAlike(page))
+  const request = await askAlike(page)
+  // the notes over the yes are held back: until they have come it takes no press
+  let goOn: () => void = () => undefined
+  const held = new Promise<undefined>((done) => { goOn = () => { done(undefined) } })
+  await page.route(/\/app\/api\/decisions\?/, async (route) => { await held; await route.continue() })
+  await open(page, 'bob', request)
   const list = change(page).getByRole('button', { name: 'Exactly: 3 values change' })
   await expect(list).toHaveAttribute('aria-expanded', 'true')
   await expect(change(page).getByRole('listitem').filter({ hasText: 'when.all[1].not' })).toContainText('nothing → {"field": "discount_pct", "lte": 10}')
-  await button(page, 'Approve').click()
+  const approve = button(page, 'Approve')
+  await expect(approve).toHaveAttribute('aria-disabled', 'true')
+  goOn()
+  await expect(approve).toHaveAttribute('aria-disabled', 'false')
+  await approve.click()
   await expect(page.getByText('You approved it.')).toBeVisible()
   await list.click() // (whoever has read it puts it away)
   await expect(change(page).getByRole('listitem')).toHaveCount(0)

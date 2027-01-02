@@ -1129,6 +1129,25 @@ describe('what this person is not told is not nothing', () => {
   })
 })
 
+it('takes no yes before the notes over it have come, and a no at any time', async () => {
+  const said = 'The people in “customers” are let in by this version. That list is not open yet, so nobody may write it.'
+  const people = { ...tableOf(allow('friends', { all: [asks('approve'), { field: '$input.friends', gte: 1 }] })), inputs: [{ name: 'friends', value: { count: { resource: 'customer', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }] }
+  const held: (() => void)[] = []
+  const inForce = collectionOf('/decisions', [], [rule()])
+  const answers = (a: Asked) => (a.path === '/decisions' && a.query.get('limit') === '200' ? new Promise<Answer>((settle) => { held.push(() => { settle(inForce) }) }) : undefined)
+  const { writes } = open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: [version(THIRD, '2026-12-03T10:00:00Z', people), ...VERSIONS.slice(1)], requests: [ofRule()], answers })
+  const yes = await screen.findByRole('button', { name: 'Approve' })
+  await waitFor(() => { expect(held.length).toBeGreaterThan(0) })
+  expect([yes.getAttribute('aria-disabled'), screen.getByRole('button', { name: 'Reject…' }).getAttribute('aria-disabled'), screen.queryByText(said)]).toEqual(['true', 'false', null])
+  fireEvent.click(yes)
+  expect(writes()).toEqual([])
+  for (const settle of held) settle()
+  await screen.findByText(said)
+  await waitFor(() => { expect(yes.getAttribute('aria-disabled')).toBe('false') })
+  fireEvent.click(yes)
+  await waitFor(() => { expect(writes()).toHaveLength(1) })
+})
+
 it('says before a yes who may write a list of people that the version lets in, as the page of the version does', async () => {
   const people = { ...tableOf(allow('friends', { all: [asks('approve'), { field: '$input.friends', gte: 1 }] })), inputs: [{ name: 'friends', value: { count: { resource: 'customer', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }] }
   const versions = [version(THIRD, '2026-12-03T10:00:00Z', people), ...VERSIONS.slice(1)]

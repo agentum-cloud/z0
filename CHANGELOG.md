@@ -28,6 +28,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - z0 UI: a line that refuses for a moment, or waits for a yes, and then allows again shows no field that it did not show before.
 - z0 UI says of a line for a flow that the flow has to see the record, where only people are let see it.
+- z0 UI: "Approve" on a request takes no press before the notes over it have come, as who may write a list of people that the rule lets in.
 
 ## v0.15.0 - 2027-01-01
 
