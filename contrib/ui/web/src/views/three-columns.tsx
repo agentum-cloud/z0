@@ -9,6 +9,7 @@ import { Question } from '../components/question'
 import { Button } from '../components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog'
 import { t } from '../i18n'
+import { cn } from '../lib/cn'
 
 interface Column {
   readonly title: string
@@ -21,7 +22,8 @@ interface ThreeProps {
   left: Column
   /** Its heading is its own. */
   middle: Column
-  right: Column
+  /** What it comes to, where that can be asked. */
+  right?: Column | undefined
   /** What stands in the foot beside the buttons. */
   says: ReactNode
   /** The button that puts it where it belongs. */
@@ -72,7 +74,7 @@ export function ThreeColumns({ content, title, about, left, middle, right, says,
           </div>
           <div className="@container min-h-0 flex-1">
             {/* (what is hidden from the eye is placed in what scrolls, and not in the box around it, which would scroll with its head and its foot) */}
-            <div className="relative h-full scroll-pt-28 overflow-y-auto @4xl:grid @4xl:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,19rem)] @4xl:divide-x @4xl:overflow-hidden">
+            <div className={cn('relative h-full scroll-pt-28 overflow-y-auto @4xl:grid @4xl:divide-x @4xl:overflow-hidden', right === undefined ? '@4xl:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]' : '@4xl:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,19rem)]')}>
               <section aria-label={left.title} className="relative max-h-64 overflow-y-auto border-b p-4 @4xl:max-h-none @4xl:border-b-0">
                 <h3 className="pb-3 font-semibold">{left.title}</h3>
                 {left.body}
@@ -80,10 +82,12 @@ export function ThreeColumns({ content, title, about, left, middle, right, says,
               <section aria-label={middle.title} className="relative p-4 @4xl:overflow-y-auto">
                 {middle.body}
               </section>
-              <section aria-label={right.title} className="relative border-t p-4 @4xl:flex @4xl:min-h-0 @4xl:flex-col @4xl:border-t-0 @4xl:px-0 @4xl:pb-0">
-                <h3 className="pb-3 font-semibold @4xl:px-4">{right.title}</h3>
-                {right.body}
-              </section>
+              {right !== undefined && (
+                <section aria-label={right.title} className="relative border-t p-4 @4xl:flex @4xl:min-h-0 @4xl:flex-col @4xl:border-t-0 @4xl:px-0 @4xl:pb-0">
+                  <h3 className="pb-3 font-semibold @4xl:px-4">{right.title}</h3>
+                  {right.body}
+                </section>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">

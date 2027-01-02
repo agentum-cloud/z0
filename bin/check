@@ -44,7 +44,7 @@
 #                              contrib/identity in front of the pages (TestTheSignInInABrowser of examples/identity) and in Chromium its passkeys at a new address
 #                              (TestThePasskeysAfterAMoveInABrowser of examples/identity), and the rules and the approvals of
 #                              a whole app (TestTheRulesInABrowser of examples/erp), and a page of an app's own (TestTheBoardInABrowser of
-#                              examples/ui-page), and the first rules of an app, chosen on a page, and their lines, changed there (TestARuleIsChosenInABrowser and TestALineIsChangedInABrowser of contrib/ui), and that what is offered there is saved (TestWhatIsOfferedForALineIsSaved of contrib/ui, examples/orders and examples/erp) and that a count is what its sentence says (TestWhatIsCountedIsWhatIsDrawn of contrib/ui), and in Chromium what z0 init makes (TestTheFirstMinutesInABrowser of cmd/z0). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
+#                              examples/ui-page), and the first rules of an app, chosen on a page, and their lines, changed there (TestARuleIsChosenInABrowser and TestALineIsChangedInABrowser of contrib/ui), and that what is offered there is saved (TestWhatIsOfferedForALineIsSaved of contrib/ui, examples/orders and examples/erp, and TestWhatIsOfferedForAFlowIsSaved of contrib/ui) and that a count is what its sentence says (TestWhatIsCountedIsWhatIsDrawn of contrib/ui), and in Chromium what z0 init makes (TestTheFirstMinutesInABrowser of cmd/z0). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
 #                              a failure. The full gate runs it too, after the tests; CI runs each browser on a machine of its own.
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
@@ -213,6 +213,7 @@ web_e2e() {
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of a line that is changed in $b" tests contrib/ui TestALineIsChangedInABrowser)
 			# with the packages of web and no browser, so once
 			[ "$b" != chromium ] || (export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "what is offered for a line of a rule, in a shop" tests contrib/ui TestWhatIsOfferedForALineIsSaved TestWhatIsCountedIsWhatIsDrawn)
+			[ "$b" != chromium ] || (export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "what is offered for a flow, in a shop" tests contrib/ui TestWhatIsOfferedForAFlowIsSaved)
 			[ "$b" != chromium ] || (export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "what is offered for a line of a rule, in the example of the README" tests examples/orders TestWhatIsOfferedForALineIsSaved)
 			[ "$b" != chromium ] || (export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "what is offered for a line of a rule, in the ERP" tests examples/erp TestWhatIsOfferedForALineIsSaved)
 			# over http://localhost, from which WebKit keeps no Secure cookie, so nobody signs in with it there

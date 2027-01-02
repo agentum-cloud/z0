@@ -212,6 +212,10 @@ Use the ordinary version controls and let the server validate the complete docum
   and its body, and in what undoes a step. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
   A name that is taken or not allowed, an unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, texts in a condition, JSON keys,
   extractor paths and the spelling of numbers are preserved. The local limit is 65,536 UTF-16 code units.
+- `readFlow(text)` is the same for a draft with faults: each of its `reads` that the save would refuse has the `code` of that, and `unread` is true where a part of it reads in a way that the package does not know.
+  `ranBefore(i, when)` names the steps that are done for certain where the step at `i` is done with that condition, so a form offers what is there.
+- `rewriteFlow(text, definition)` writes a changed definition over its text. What is the same keeps every byte, and steps are known by their `stepId`.
+  `jsonAt(text, pointer)` is the text of one place, and `putJsonAt(text, pointer, value)` the whole with that place replaced by other JSON, or undefined where there is no such place or `value` is no JSON.
 - `inspectCondition(when)` checks the numeric guard of a step of a flow. Its `trySample` takes
   numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples.
   A trial supplies hypothetical values and cannot verify a resource schema. A rule is tried by the service, with `evaluate`.
@@ -236,19 +240,6 @@ export function putFirst(steps: readonly FlowStep[], when: FlowStep, step: FlowS
 - A branch left with one case and no else becomes plain steps with that condition.
 - The service takes a condition of four levels. So one of a case nests at most two where another case follows, and three with an else alone, and `also` adds the level of its `all`.
   `writeBranches` does not count them: the save answers `too_deep`.
-
-### A wait followed by one action
-
-`timedCallDefinition(plan)` takes a `TimedCall` and returns the definition for a version.
-Choose the resource, its state field and the states that end the wait (`until`, one or more) from the app. Give the wait and the call distinct step IDs.
-Use a Go duration for `timeout` and an operation ID for an action on the same record that takes no other input.
-Set `refusal` to the empty string or to the key of a deny row that may end the run normally.
-
-The trigger is creation. The wait reads the new record by ID. Only a timeout makes the call.
-The helper builds data locally. Saving checks the definition and the rules in force at each request govern the run.
-
-`inspectTimedCall(text)` returns the plan only when the builder can reproduce the whole definition.
-Keep the original text if it returns `undefined`. Check the choices against the current catalogue before editing.
 
 ### A rule, tried as somebody else
 

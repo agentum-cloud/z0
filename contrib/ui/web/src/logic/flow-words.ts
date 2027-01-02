@@ -33,7 +33,7 @@ export interface Step {
   readonly body: readonly Step[] | undefined
 }
 
-const EVALUATE = 'evaluate_decision'
+export const EVALUATE = 'evaluate_decision'
 const object = (value: unknown): Json => (isObject(value) ? value : {})
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
@@ -88,12 +88,12 @@ function namesAt(definition: unknown, terms: FlowTerms, item?: string): NonNulla
   const input = startedBy(triggerOf(definition))
   const steps = new Map(flat(stepsOf(definition)).map((step) => [step.id, step]))
   const named = namedIn(alikeIn(definition))
-  const field = (resource: string, name: string): string => label(placeOf(definition, terms, resource), resource, name)
+  const field = (resource: string, name: string): string => label(flowPlace(definition, terms, resource), resource, name)
   const ofStep = (id: string, name: string): Given | undefined => {
     const step = steps.get(id)
     if (step === undefined) return undefined
     const resource = terms.operationOf(step.operation ?? '')?.resource ?? ''
-    const given = (key: string, of = '', more: Readonly<Record<string, string>> = {}): Given => ({ said: t(`flow.${key}`, { step: named(id), ...more }), resource, name: of })
+    const given = (key: string, of = '', more: Readonly<Record<string, string>> = {}): Given => ({ said: t(`flow.${key}`, { step: named(id), ...more }), resource, name: of, step: named(id) })
     if (step.body !== undefined && (name === 'count' || name === 'failed')) return given(name, '', { many: terms.many(resource) })
     if (terms.operationOf(step.operation ?? '')?.name === 'list' && (name === 'ids' || name === 'first')) return given(name, name === 'first' ? 'id' : '', { many: terms.many(resource) })
     const from = /^\$response\.body#\/(.+)$/.exec(text(step.outputs[name]) ?? '')?.[1]
@@ -122,7 +122,7 @@ function namesAt(definition: unknown, terms: FlowTerms, item?: string): NonNulla
 }
 
 /** Where a condition or a value of a flow stands: a bare name in it is a field of `resource`. */
-function placeOf(definition: unknown, terms: FlowTerms, resource: string, item?: string): Place {
+export function flowPlace(definition: unknown, terms: FlowTerms, resource: string, item?: string): Place {
   return { terms: { ...terms, one: resource === '' ? undefined : spaced(resource) }, resource, ruled: resource, counted: false, inputs: new Map(), ...(definition === undefined ? {} : { flow: namesAtOnce(definition, terms, item) }) }
 }
 /** (the names are looked up when one is asked for: a place is made for a label too) */
@@ -133,7 +133,7 @@ function namesAtOnce(definition: unknown, terms: FlowTerms, item?: string): NonN
 }
 
 /** A value as a step writes one (docs/flow.md, "Values"): a name of the flow, a value itself, a term of the grammar, or a `literal` as it is written. */
-function valueWords(place: Place, resource: string, name: string, value: unknown): Words {
+export function valueWords(place: Place, resource: string, name: string, value: unknown): Words {
   if (typeof value === 'string' && value.startsWith('$')) return reference(place, value)
   if (isObject(value) && 'literal' in value && Object.keys(value).length === 1) return typeof value['literal'] === 'object' ? raw(value) : [...(typeof value['literal'] === 'string' && value['literal'].startsWith('$') ? raw(value) : operand(place, value['literal']))]
   return Array.isArray(value) ? raw(value) : operand(place, value, besideOf(place, resource, name))
@@ -177,7 +177,7 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
   const item = within === undefined ? undefined : terms.operationOf(within.operation ?? '')?.resource
   const of = operation === '' ? undefined : terms.operationOf(operation)
   const resource = of?.resource ?? wait?.resource ?? ''
-  const place = placeOf(definition, terms, resource, item)
+  const place = flowPlace(definition, terms, resource, item)
   const note = (name: string, said: string, one: unknown, drawn: Words | Drawn) => noteOf(id, name, said, one, drawn)
   const isList = body !== undefined || of?.name === 'list'
   const more = Object.fromEntries(Object.entries(is).filter(([name]) => !REST.has(name)))
@@ -202,7 +202,7 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
   })
   const expects = list(is['expect']).map((one, i) => note(`expects ${String(i)}`, t('flow.goes-on'), one, isObject(one) && typeof one['row'] === 'string' && Object.keys(one).length === 1 ? [t('flow.expect-row', { row: quote(one['row']) })] : typeof one === 'string' && EXPECTED.has(one) ? [t(`flow.expect-${one}`)] : raw(one)))
   const undone = object(is['compensate'])
-  const undoPlace = placeOf(definition, terms, terms.operationOf(undo?.operation ?? '')?.resource ?? '', item)
+  const undoPlace = flowPlace(definition, terms, terms.operationOf(undo?.operation ?? '')?.resource ?? '', item)
   const undoes: Drawn = undo === undefined ? says(...raw(is['compensate'])) : { kind: 'list', of: [note('undo does', t('flow.step-does'), undo.operation, [calledStep(undo.operation, terms)]), ...given(undoPlace, undo.parameters, 'undo with'), ...given(undoPlace, object(undone['requestBody']), 'undo body')] }
   const far = delay === undefined ? undefined : duration(delay)
   return {
@@ -289,7 +289,7 @@ export function startOf(definition: unknown, terms: FlowTerms): Pick<FlowWords, 
   if (trigger === undefined) return { starts: calledStart(''), notes: [] }
   const { type, schedule, at, criteria, fields, ...more } = object(trigger)
   const resource = startedBy(triggerOf(definition))
-  const place = placeOf(definition, terms, resource)
+  const place = flowPlace(definition, terms, resource)
   const note = (name: string, said: string, is: unknown, of: Words | Drawn) => noteOf('', name, said, is, of)
   const known = (part: Json, names: readonly string[]) => Object.keys(part).every((name) => names.includes(name))
   const found = ((): readonly [starts: string, notes: readonly Note[]] => {

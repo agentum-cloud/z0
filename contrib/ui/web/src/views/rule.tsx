@@ -608,9 +608,9 @@ function VersionPage({ version: first, of, holder, title, again }: VersionProps)
         }
         buttons={
           <>
-            {isOut && typeof change === 'object' && holder.resource === 'decision' && of.mayWrite === true && (
+            {isOut && typeof change === 'object' && of.mayWrite === true && (
               <Button asChild variant="outline">
-                <Link to={editOfRule(textOf(of.rule, 'id'), id)}>
+                <Link to={newVersionOf(holder, textOf(of.rule, 'id'), id)}>
                   <Pencil aria-hidden="true" />
                   {t('edit.from-this')}
                 </Link>

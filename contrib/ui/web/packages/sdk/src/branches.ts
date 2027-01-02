@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { canonicalJson, isRecord } from './json.ts'
-import { conditionReads } from './references.ts'
+import { conditionReads, readsNow } from './references.ts'
 
 // "If, else if, else" is no part of a definition: it is plain steps, one after another, whose `when` are `c1`, `all[not c1, c2]` and `all[not c1, not c2]`.
 
@@ -42,8 +42,6 @@ function behind(when: unknown, head: readonly unknown[]): readonly unknown[] | u
   if (members.length < 2 || members.length < head.length || !head.every((c, i) => same(c, members[i]))) return
   return members.slice(head.length)
 }
-
-const readsNow = (x: unknown): boolean => Array.isArray(x) ? x.some(readsNow) : isRecord(x) && (Object.hasOwn(x, 'now') || Object.values(x).some(readsNow))
 
 /** Whether a condition can choose a case of these steps: it reads no `now`, which each step has of its own, and nothing that one of them leaves. */
 function chooses(when: unknown, steps: readonly BranchStep[]): boolean {

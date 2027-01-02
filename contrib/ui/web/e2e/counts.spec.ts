@@ -43,6 +43,7 @@ async function use(page: Page, number: string) {
 const putInTheLine = async (page: Page) => {
   await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
   await expect(box(page)).toHaveCount(0)
+  await expect(main(page).locator(':focus')).toHaveCount(1) // (the focus comes back a moment after the box is gone, and would take the next key)
 }
 const edit = async (page: Page, rule: string) => {
   await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)

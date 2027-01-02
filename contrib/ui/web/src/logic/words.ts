@@ -211,6 +211,8 @@ export interface Place {
   readonly places?: Places | undefined
   /** In a flow, what the names of its conditions and values are (flow-words.ts); a rule has none. */
   readonly flow?: FlowNames
+  /** It is asked at more than one moment, or at none that is known, so nothing in it is so long ago or from now: the condition of an arm of a flow, and what a flow waits for. */
+  readonly still?: true
 }
 
 /** A name of a flow as it is called, the field of a record it is, and when it speaks of that. */
@@ -219,6 +221,8 @@ export interface Given {
   readonly resource: string
   readonly name: string
   readonly when?: 'old' | 'new'
+  /** The step that gave it, as it is called. */
+  readonly step?: string
 }
 export interface FlowNames {
   /** `$input.amount`, `$item.id`, `$steps.pay.id`: the slot, and the name in it. Undefined for a name that is none of the flow. */

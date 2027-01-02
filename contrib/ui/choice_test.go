@@ -1041,6 +1041,25 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	}
 }
 
+// TestWhatIsOfferedForAFlowIsSaved: whatever the page on which a flow is built offers is taken by the save, for each resource of the shop: the comparisons of a step, of an arm, of a
+// wait and of the start, and the values of each action (web/e2e/offered-flow.test.ts, vitest). It is run as [TestWhatIsOfferedForALineIsSaved] is.
+//
+//testhygiene:serial newShop sets Z0_OWNER
+func TestWhatIsOfferedForAFlowIsSaved(t *testing.T) {
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("it needs the packages of web: it runs under bin/check --web-e2e")
+	}
+	srv := httptest.NewServer(newShop(t, "offered").app)
+	defer srv.Close()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/offered-flow.test.ts")
+	cmd.Dir = "web"
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN="+shopOwner)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestWhatIsCountedIsWhatIsDrawn: each choice of whose records a rule counts is saved with every list of the shop, and counts the records that are drawn of it
 // (web/e2e/counted.test.ts, vitest). It is run as [TestWhatIsOfferedForALineIsSaved] is.
 //
@@ -1066,7 +1085,7 @@ func TestWhatIsCountedIsWhatIsDrawn(t *testing.T) {
 
 // TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, makes new ones in the table and has a step wait for somebody's yes, and counts, and
 // those whom she lets in may then what the page said (web/e2e/lines.spec.ts, questions.spec.ts and counts.spec.ts, Playwright, each in a shop of its own). It is run as [TestARuleIsChosenInABrowser]
-// is. A separate shop tests the two steps of a flow (timed.spec.ts). Z0_WEB_E2E may be a part of the title of its tests, and with Z0_UI_PICTURES=<folder> it leaves a picture of what is open there on the way.
+// is. A separate shop has the flows that an owner builds (build.spec.ts). Z0_WEB_E2E may be a part of the title of its tests, and with Z0_UI_PICTURES=<folder> it leaves a picture of what is open there on the way.
 //
 //testhygiene:serial newShop sets Z0_OWNER
 func TestALineIsChangedInABrowser(t *testing.T) {
@@ -1074,7 +1093,7 @@ func TestALineIsChangedInABrowser(t *testing.T) {
 	if only == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	for _, project := range []string{"lines", "questions", "counts", "timed"} {
+	for _, project := range []string{"lines", "questions", "counts", "build"} {
 		t.Run(project, func(t *testing.T) {
 			if os.Getenv("Z0_WEB_BROWSER") == "webkit" {
 				project += "-webkit"

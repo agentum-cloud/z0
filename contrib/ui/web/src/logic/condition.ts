@@ -9,10 +9,10 @@ import type { Operation, Readable } from './catalogue'
 import { UUID, spaced, words } from './fields'
 import { refOptions } from './refs'
 import { NO_TIME, UNSAID, literalAt, partsOfLine, rowAt, sameTable } from './rule-edit'
-import { type Atom, type Kind, type Place, type Spot, type Terms, duration, inputsIn, inputsOf, isObject, label, nameWords, operand, plain, shape } from './words'
+import { type Atom, type Given, type Kind, type Place, type Spot, type Terms, duration, inputsIn, inputsOf, isObject, label, nameWords, operand, plain, shape } from './words'
 
-/** Where a name comes from: the record, as it is, before the change and after it; whoever asks; the way they ask; and what the rule works out. */
-export const FROM = ['record', 'old', 'new', 'who', 'how', 'counted'] as const
+/** Where a name comes from: the record, as it is, before the change and after it; whoever asks; the way they ask; what the rule works out; and in a flow the record that started it and what a step gave. */
+export const FROM = ['record', 'input', 'old', 'new', 'step', 'who', 'how', 'counted'] as const
 /** `judged`: of a count, the record that the rule is asked about, which stands on the other side alone. */
 type From = (typeof FROM)[number] | 'judged'
 export interface Name {
@@ -27,6 +27,8 @@ export interface Name {
   readonly cmps: readonly string[]
   /** The actions whose lines cannot read it. */
   readonly refused: readonly string[]
+  /** Of a name of a flow: the list of the records that its ids name. */
+  readonly list?: string | undefined
 }
 
 export const WROTE = /(^|\.)(created|updated)_by$/
@@ -102,6 +104,8 @@ export const namesRead = (node: unknown, names: readonly Name[]): readonly Name[
 export function calledName(place: Place, { field, from }: Name): string {
   const [slot = '', name = ''] = field.includes('.') ? field.split('.') : ['', field]
   if (from === 'counted') return words(name)
+  const given = from === 'input' || from === 'step' || place.flow !== undefined ? nameInFlow(place, field) : undefined
+  if (given !== undefined) return ENDED.test(field) ? t('read.ended', { step: given.step ?? '' }) : given.said
   if (from === 'who' || from === 'how') {
     const key = `read.${slot.slice(1)}-${name.replaceAll('_', '-')}`
     const said = t(key)
@@ -109,11 +113,19 @@ export function calledName(place: Place, { field, from }: Name): string {
   }
   return label(place, place.resource, name)
 }
+/** How a step of a flow ended: it is empty where it went through. */
+const ENDED = /^\$steps\.\w+\.code$/
+const nameInFlow = (place: Place, field: string): Given | undefined => { const [, slot = '', name = ''] = /^(\$steps\.\w+|\$\w+)\.(\w+)$/.exec(field) ?? []; return place.flow?.named(slot, name) }
+/** What a name of a flow is called under the heading of what gives it: "Amount". */
+export function calledUnder(place: Place, name: Name): string {
+  const given = nameInFlow(place, name.field)
+  return given === undefined || given.resource === '' || given.name === '' || given.name === 'id' ? calledName(place, name) : label(place, given.resource, given.name)
+}
 /** The same where no heading stands over it: "Amount, before the change". */
 export const calledAlone = (place: Place, name: Name): string => (name.from === 'old' || name.from === 'new' ? t(`read.in-${name.from}`, { name: calledName(place, name) }) : calledName(place, name))
 /** What it is called on the other side, where it is beside other things: "Amount", "The one who asks". */
 export function saidName(place: Place, { field }: Name): string {
-  const [, slot = '', name = ''] = /^(?:(\$\w+)\.)?(\w+)$/.exec(field) ?? []
+  const [, slot = '', name = ''] = /^(?:(\$steps\.\w+|\$\w+)\.)?(\w+)$/.exec(field) ?? []
   return plain(nameWords(place, slot, name))
 }
 
@@ -139,7 +151,7 @@ const SAID = ['eq', 'ne', 'lte', 'lt', 'gte', 'gt', 'in', 'not_in']
 function everyWay({ field, from, kind, empty, cmps }: Name): readonly Way[] {
   const own = OWN[field]
   if (own !== undefined) return own
-  if (/(^|\.)created_via$/.test(field)) return EMPTY
+  if (/(^|\.)created_via$/.test(field) || ENDED.test(field)) return EMPTY
   if (kind === 'bool') return [...YES, ...(empty && from !== 'who' ? EMPTY : [])]
   // (a set is held against one value, and an age has words for more and for less alone)
   const all = kind.startsWith('[]') ? ['has', 'lacks'] : field === '$request.auth_age' ? ['lte', 'lt', 'gte', 'gt'] : SAID
@@ -158,6 +170,7 @@ export function wayWords({ field, kind }: Name, { op, ...way }: Way): string {
   const isLater = (kind === 'time' || kind === 'date') && /^[gl]t/.test(op)
   if (!('whole' in way)) return t(`way.${isLater ? 'time-' : ''}${op.replace('_', '-')}`)
   const { whole } = way
+  if (ENDED.test(field)) return t(op === 'eq' ? 'way.went' : 'way.went-not')
   if (whole === null) return t(op === 'eq' ? 'way.empty' : 'way.filled')
   return typeof whole === 'boolean' ? t(whole ? 'value.yes' : 'value.no') : t(`way.${field === '$actor.via' ? '' : sameTable(whole, ME) ? 'wrote-' : 'wrote-both-'}${op}`)
 }
@@ -180,6 +193,8 @@ const isOneList = (a: Name, b: Name, place: Place): boolean => {
 export function otherNames(name: Name, op: string, names: readonly Name[], place: Place): readonly Name[] {
   if (isList(op)) return name.kind === 'ref' || WROTE.test(name.field) ? names.filter(({ from, kind }) => from === 'counted' && (kind === '[]ref' || kind === MAKERS)) : []
   if (name.kind.startsWith('[]')) return []
+  // (a flow compares two of the same kind, and ids of one list)
+  if (place.flow !== undefined) return names.filter((one) => one.from !== 'record' && one.field !== name.field && one.kind === name.kind && one.list === name.list && sameTable(one.among ?? null, name.among ?? null) && !ENDED.test(one.field))
   return names.filter((one) => {
     if (one.from === 'judged') return FROM_JUDGED.has(op) && one.kind === name.kind && (isOrdered(name.kind) || (name.kind === 'ref' ? isOneList(name, one, place) : bareOf(one.field) === name.field))
     if (one.from === 'record' || one.field === name.field || one.from === 'how') return false
@@ -196,10 +211,11 @@ export function valueOf(name: Name, place: Place): (Omit<Spot, 'at'> & { readonl
   if (bareOf(field) === 'created_kind') return { is: 'choice', among: ['person', 'agent', 'service'] }
   if (among !== undefined) return { is: 'choice', among }
   if (field === '$request.auth_age') return { is: 'seconds' }
-  const of = name.from === 'judged' ? place.ruled : place.resource
-  const doc = name.from === 'who' || name.from === 'how' || name.from === 'counted' ? undefined : place.terms.fieldsOf(of).find((one) => one.name === bareOf(field))
+  const given = nameInFlow(place, field)
+  const of = given?.resource ?? (name.from === 'judged' ? place.ruled : place.resource)
+  const doc = name.from === 'who' || name.from === 'how' || name.from === 'counted' ? undefined : place.terms.fieldsOf(of).find((one) => one.name === (given?.name ?? bareOf(field)))
   if (kind === 'ref') {
-    const list = bareOf(field) === 'id' ? place.terms.listOf(of) : doc === undefined ? undefined : refOptions(doc)?.href
+    const list = name.list ?? (bareOf(field) === 'id' ? place.terms.listOf(of) : doc === undefined ? undefined : refOptions(doc)?.href)
     return list === undefined ? undefined : { is: 'record', list }
   }
   if (NUMBERS.has(kind)) return { is: 'number', type: kind, scale: doc?.scale }
@@ -210,7 +226,7 @@ export function valueOf(name: Name, place: Place): (Omit<Spot, 'at'> & { readonl
 export function othersOf(name: Name, op: string, names: readonly Name[], place: Place): readonly Other[] {
   const named = otherNames(name, op, names, place).length > 0 ? (['name'] as const) : []
   const value = valueOf(name, place) === undefined ? [] : isList(op) ? (['values'] as const) : (['value'] as const)
-  return [...value, ...(name.kind === 'time' && !isList(op) ? (['ago', 'ahead'] as const) : []), ...named]
+  return [...value, ...(name.kind === 'time' && !isList(op) && place.still !== true ? (['ago', 'ahead'] as const) : []), ...named]
 }
 
 /** What stands on the other side by now; undefined for what the box has no place for. */
@@ -301,7 +317,7 @@ export function emptiesIn(node: unknown, names: readonly Name[]): readonly Name[
   const atom = shape(node)
   if (atom === undefined || !('slot' in atom) || atom.right === null) return []
   const [ref] = isObject(atom.right) ? Object.values(atom.right) : []
-  return names.filter((name) => name.empty && ['record', 'old', 'new', 'counted', 'judged'].includes(name.from) && (name.field === fieldOf(atom) || name.field === ref))
+  return names.filter((name) => name.empty && ['record', 'input', 'step', 'old', 'new', 'counted', 'judged'].includes(name.from) && !ENDED.test(name.field) && (name.field === fieldOf(atom) || name.field === ref))
 }
 
 // ---- What is never so

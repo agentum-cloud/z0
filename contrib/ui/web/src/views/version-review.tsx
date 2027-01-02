@@ -8,15 +8,16 @@ import { StackedTable } from '../components/stacked-table'
 import { Button } from '../components/ui/button'
 import { timeText } from '../components/waits'
 import { listText, t } from '../i18n'
-import { useFieldsOf } from '../logic/catalogue'
+import { useCatalogue, useFieldsOf } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { editOfRule, mayEdit, readVersion } from '../logic/rule-read'
 import { capital, member, spaced, textOf, words } from '../logic/fields'
+import { stepsOf } from '../logic/flow-words'
 import { useLoad } from '../logic/load'
 import { actionNames, fieldWord, isObject } from '../logic/words'
-import { type Doc, type Hypermedia, type TimedCall, inspectTimedCall } from '../sdk'
+import type { Doc, Hypermedia } from '../sdk'
 
 const runList = '/flow_runs'
 const dependencies = ['flows', 'handlers']
@@ -75,14 +76,16 @@ function EffectiveRule({ id }: { id: string }) {
 }
 
 const useReport = (href: string) => useLoad(href, read)
-// Only a recognized pair has exactly one wait and one action. Other phases can refer to several steps.
-function StepLink({ plan, phase }: { plan: TimedCall | undefined; phase: string }) {
-  const id = phase === 'wait' ? plan?.waitId : phase === 'step' ? plan?.callId : undefined
-  if (!id) return null
-  return <a className={linkStyle} href={`#flow-step-${id}`}>{t('timed.see', { number: phase === 'wait' ? 1 : 2, name: words(id) })}</a>
+/** The ways to the steps that a line of the report may be of: those that do this, or wait for such a record. It names the phase, the operation and the resource, and no step. */
+function StepLinks({ definition, row }: { definition: unknown; row: object }) {
+  const catalogue = useCatalogue()
+  const [phase, operation, resource] = [textOf(row, wire.phase), textOf(row, wire.operation), textOf(row, wire.resource)]
+  const does = (id: string | undefined) => { const of = catalogue === undefined || catalogue === 'failed' ? undefined : catalogue.operations.get(id ?? ''); return of?.resource === resource && (of.name === operation || operation === 'get') }
+  const some = stepsOf(definition).flatMap((step, i) => ((phase === 'wait' ? step.wait?.resource === resource : phase === 'step' ? step.body === undefined && does(step.operation) : phase === 'each' ? step.body !== undefined && does(step.operation) : phase === 'compensate' && does(step.undo?.operation)) ? [{ id: step.id, number: i + 1 }] : []))
+  return <p className="flex flex-wrap gap-x-4">{some.map(({ id, number }) => <a key={id} className={linkStyle} href={`#flow-step-${id}`}>{t('review.see', { number, name: words(id) })}</a>)}</p>
 }
 
-function Requirements({ report, plan }: { plan: TimedCall | undefined; report: ReturnType<typeof useReport> }) {
+function Requirements({ report, definition }: { definition: unknown; report: ReturnType<typeof useReport> }) {
   if (report.state === 'loading') return <output>{t('record.loading')}</output>
   if (report.state === 'failed') return <p>{t('review.unknown')}</p>
   const next = textOf(report.data, 'next')
@@ -100,7 +103,7 @@ function Requirements({ report, plan }: { plan: TimedCall | undefined; report: R
               <strong>{verdictOf(verdict)}</strong>
               <p>{[phaseOf(textOf(row, wire.phase)), actionNames([textOf(row, wire.operation)])[0] ?? '', spaced(textOf(row, wire.resource)), spaced(names(row, wire.fields))].filter(Boolean).join(' · ')}</p>
               <p>{reasonText(row)}</p>
-              <StepLink plan={plan} phase={textOf(row, wire.phase)} />
+              <StepLinks definition={definition} row={row} />
             </li>
           )
         })}
@@ -114,7 +117,7 @@ function Requirements({ report, plan }: { plan: TimedCall | undefined; report: R
 type Activation = (current?: () => Promise<boolean>) => ReactNode
 interface ReviewProps { version: Doc; active: { id: string; title: string } | undefined; again: () => void; activate: Activation }
 
-function Checked({ href, activate, again, plan }: { plan: TimedCall | undefined; href: string; activate: Activation; again: () => void }) {
+function Checked({ href, activate, again, definition }: { definition: unknown; href: string; activate: Activation; again: () => void }) {
   const report = useReport(href)
   const hm = useHypermedia()
   const current = async () => {
@@ -129,7 +132,7 @@ function Checked({ href, activate, again, plan }: { plan: TimedCall | undefined;
         again()
         if (report.state !== 'loading') report.again()
       }}>{t('review.refresh')}</Button>
-      <Requirements report={report} plan={plan} />
+      <Requirements report={report} definition={definition} />
       {report.state !== 'loading' && activate(report.state === 'ready' ? current : undefined)}
     </>
   )
@@ -148,7 +151,7 @@ export function FlowReview({ version, active, again, activate }: ReviewProps) {
       {active !== undefined && <Link className={linkStyle} to={`/flow_versions/${active.id}`}>{t('review.flow', { title: active.title })}</Link>}
       <p>{t('review.recover')}</p>
       {lists.has(runList) && <Link className={linkStyle} to="/flow_runs">{t('review.runs')}</Link>}
-      {control?.method === 'POST' ? <Checked plan={isObject(definition) ? inspectTimedCall(JSON.stringify(definition)) : undefined} href={control.href} activate={activate} again={again} /> : <><Button type="button" variant="outline" className="self-start" onClick={again}>{t('review.refresh')}</Button><p>{t('review.unknown')}</p>{activate()}</>}
+      {control?.method === 'POST' ? <Checked definition={definition} href={control.href} activate={activate} again={again} /> : <><Button type="button" variant="outline" className="self-start" onClick={again}>{t('review.refresh')}</Button><p>{t('review.unknown')}</p>{activate()}</>}
     </section>
   )
 }

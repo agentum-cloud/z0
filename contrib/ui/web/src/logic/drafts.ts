@@ -4,7 +4,7 @@
 // What was typed in a form, for the time the page is not there: the person is at the login because the session ended, or the page was loaded again. It is
 // written as the page goes, in the storage of this one tab, which ends with the tab (a browser that opens a closed tab again gives it back); it holds no
 // secret and no file, and it is for the person who typed it: it goes when they sign out, and before anything is drawn for somebody else. One tab has one
-// form, so there is one draft. A rule that is changed on its own page has one besides, for each rule: it is kept as it is changed, and stays while other pages are open.
+// form, so there is one draft. A rule or a flow that is changed on its own page has one besides, each its own: it is kept as it is changed, and stays while other pages are open.
 import { createContext } from 'react'
 import { type Slot, type Values, changedIn, isSame } from './form'
 import type { Sent } from './run'
@@ -143,8 +143,10 @@ export interface RuleDraft {
   /** The version it started from, and the one that was in force then, or that the person has been told of since. */
   readonly from: string
   readonly inForce: string
-  /** The table as its text, which keeps every digit. */
+  /** The table as its text, which keeps every digit; of a flow its definition. */
   readonly table: string
+  /** It is of a flow. */
+  readonly flow?: true
   readonly reason: string
   /** What stands in the box of a value that is open: its place, and what was typed. */
   readonly typing?: { readonly at: string; readonly held: string }
@@ -186,12 +188,12 @@ export function ruleDraftOf(person: string, rule: string): RuleDraft | undefined
   const typing = 'typing' in kept && typeof kept.typing === 'object' && kept.typing !== null ? { at: textIn(kept.typing, 'at'), held: textIn(kept.typing, 'held') } : undefined
   const box = 'box' in kept && typeof kept.box === 'object' && kept.box !== null ? { line: textIn(kept.box, 'line'), at: textIn(kept.box, 'at'), table: textIn(kept.box, 'table'), ...(textIn(kept.box, 'count') === '' ? {} : { count: textIn(kept.box, 'count') }) } : undefined
   const sent = 'sent' in kept ? sentIn(kept.sent) : undefined
-  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(textIn(kept, 'fresh') === '' ? {} : { fresh: textIn(kept, 'fresh') }), ...(textIn(kept, 'count') === '' ? {} : { count: textIn(kept, 'count') }), ...(textIn(kept, 'yeses') === '' ? {} : { yeses: textIn(kept, 'yeses') }), ...(textIn(kept, 'made') === '' ? {} : { made: textIn(kept, 'made') === 'new' ? ('new' as const) : ('beside' as const) }), ...(textIn(kept, 'line') === '' ? {} : { line: textIn(kept, 'line') }), ...(textIn(kept, 'ready') === '' ? {} : { ready: textIn(kept, 'ready') }), ...(textIn(kept, 'name') === '' ? {} : { name: textIn(kept, 'name') }), ...(sent === undefined ? {} : { sent }) }
+  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...('flow' in kept && kept.flow === true ? { flow: true as const } : {}), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(textIn(kept, 'fresh') === '' ? {} : { fresh: textIn(kept, 'fresh') }), ...(textIn(kept, 'count') === '' ? {} : { count: textIn(kept, 'count') }), ...(textIn(kept, 'yeses') === '' ? {} : { yeses: textIn(kept, 'yeses') }), ...(textIn(kept, 'made') === '' ? {} : { made: textIn(kept, 'made') === 'new' ? ('new' as const) : ('beside' as const) }), ...(textIn(kept, 'line') === '' ? {} : { line: textIn(kept, 'line') }), ...(textIn(kept, 'ready') === '' ? {} : { ready: textIn(kept, 'ready') }), ...(textIn(kept, 'name') === '' ? {} : { name: textIn(kept, 'name') }), ...(sent === undefined ? {} : { sent }) }
 }
 
-/** The rules that this person has changed in this tab and not saved, but this one, by what they are called. */
+/** The rules that this person has changed in this tab and not saved, but this one and the flows, by what they are called. */
 export const ruleDraftsBeside = (person: string, rule: string): readonly { readonly rule: string; readonly name: string; readonly line: string }[] =>
-  Object.keys(ruleDrafts(person)).filter((id) => id !== rule).map((id) => { const { name = '', line = '' } = ruleDraftOf(person, id) ?? {}; return { rule: id, name, line } })
+  Object.keys(ruleDrafts(person)).filter((id) => id !== rule && ruleDraftOf(person, id)?.flow !== true).map((id) => { const { name = '', line = '' } = ruleDraftOf(person, id) ?? {}; return { rule: id, name, line } })
 
 function writeRules(person: string, all: readonly (readonly [string, unknown])[]): boolean {
   return (

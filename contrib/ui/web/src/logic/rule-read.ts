@@ -109,8 +109,8 @@ export async function readRule(hm: Hypermedia, address: string, signal: AbortSig
 /** The page on which the values of a rule are changed, from the version in force, or from another one of it. */
 export const editOfRule = (rule: string, from?: string): string => `${RULE_VERSIONS}/new?${new URLSearchParams({ decision_id: rule, ...(from === undefined ? {} : { from }) }).toString()}`
 
-/** The form of a new version, with what it is of chosen in it. */
-export const newVersionOf = ({ versions, key }: Holder, id: string): string => `${versions}/new?${new URLSearchParams({ [key]: id }).toString()}`
+/** The page of a new version of a rule or of a flow, with what it is of chosen in it; from the one in force, or from another one of it. */
+export const newVersionOf = ({ versions, key }: Holder, id: string, from?: string): string => `${versions}/new?${new URLSearchParams({ [key]: id, ...(from === undefined ? {} : { from }) }).toString()}`
 
 /** Whether this person may change the values of a rule: they read the whole of what is in force, and may write a version. */
 export const mayEdit = (read: RuleRead): boolean => read.holder.resource === 'decision' && read.mayWrite === true && read.active !== undefined && unreadOf(read) === undefined
@@ -121,28 +121,28 @@ export interface EditRead {
   readonly from: ReadonlyMap<string, Doc>
 }
 
-/** The path is that of the rule, with the ids of the versions it is changed from behind a `#`. */
+/** The path is that of the rule, or of the flow, with the ids of the versions it is changed from behind a `#`. */
 export async function readEdit(hm: Hypermedia, address: string, signal: AbortSignal): Promise<Result<EditRead>> {
   const [path = '', ids = ''] = address.split('#')
   const read = await readRule(hm, path, signal)
   if (!read.ok) return read
-  const { versions = [], active } = read.data
+  const { versions = [], active, holder: { versions: list, key, holds } } = read.data
   const known = new Map([...versions, ...(active === undefined ? [] : [active])].map(({ id, doc }) => [id, doc]))
   const missing = ids.split(',').filter((id) => id !== '' && !known.has(id))
-  for (const [i, doc] of (await Promise.all(missing.map((id) => beside(hm, `${RULE_VERSIONS}/${encodeURIComponent(id)}`, signal)))).entries()) {
-    if (doc !== undefined && textOf(doc, 'decision_id') === textOf(read.data.rule, 'id')) known.set(missing[i] ?? '', doc)
+  for (const [i, doc] of (await Promise.all(missing.map((id) => beside(hm, `${list}/${encodeURIComponent(id)}`, signal)))).entries()) {
+    if (doc !== undefined && textOf(doc, key) === textOf(read.data.rule, 'id')) known.set(missing[i] ?? '', doc)
   }
-  // (one that does not tell its table is nothing to begin from)
-  return { ...read, data: { read: read.data, from: new Map([...known].filter(([, doc]) => isTold(doc, 'table'))) } }
+  // (one that does not tell what it holds is nothing to begin from)
+  return { ...read, data: { read: read.data, from: new Map([...known].filter(([, doc]) => isTold(doc, holds))) } }
 }
 
 /** What is in force of a rule by now, when it is another version than `was`: the rule and that version. Undefined when it is not, and when nobody can say. */
-export async function inForceNow(hm: Hypermedia, rule: string, was: string): Promise<{ readonly rule: Doc; readonly version: Doc } | undefined> {
+export async function inForceNow(hm: Hypermedia, { list, versions }: Holder, rule: string, was: string): Promise<{ readonly rule: Doc; readonly version: Doc } | undefined> {
   const signal = new AbortController().signal
-  const now = await beside(hm, `${RULES}/${rule}`, signal).catch(() => undefined)
+  const now = await beside(hm, `${list}/${rule}`, signal).catch(() => undefined)
   const id = now === undefined ? '' : textOf(now, 'active_version_id')
   if (now === undefined || id === '' || id === was) return undefined
-  const version = await beside(hm, `${RULE_VERSIONS}/${id}`, signal).catch(() => undefined)
+  const version = await beside(hm, `${versions}/${id}`, signal).catch(() => undefined)
   return version === undefined ? undefined : { rule: now, version }
 }
 

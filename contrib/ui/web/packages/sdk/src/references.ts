@@ -3,6 +3,7 @@
 
 import type { ReadSite } from './condition.ts'
 import { canonicalJson, isRecord, keepsNumbers, parseJson, pointer } from './json.ts'
+import { spansOf, spliced } from './rewrite.ts'
 
 const stepName = (id: string) => id !== 'undo' && /^[a-z][a-z0-9_]{0,39}$/.test(id)
 const stepOf = (name: string) => name.startsWith('$steps.') ? name.split('.')[1] : undefined
@@ -13,7 +14,7 @@ const stepKeys = [...bodyKeys, 'end', 'delay', 'wait', 'each', 'steps']
 type Visit = (site: ReadSite) => void
 
 function read(name: string, path: string, role: ReadSite['role'], visit: Visit) {
-  if (!/^\$(?:steps\.[a-z][a-z0-9_]*|input|item)\.[a-z][a-z0-9_]*$/.test(name)) throw new SyntaxError()
+  if (!/^\$(?:steps\.[a-z][a-z0-9_]*|input|item|old|new)\.[a-z][a-z0-9_]*$/.test(name)) throw new SyntaxError()
   visit({ pointer: path, name, role })
 }
 
@@ -78,94 +79,169 @@ function callReads(call: Readonly<Record<string, unknown>>, at: string, visit: V
   }
 }
 
-// Locate just the strings to edit in already parsed JSON. Keeping the original
-// text also keeps literal scale (1.00), whitespace and escapes outside the edits.
-function locations(text: string) {
-  const tokens = text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]]|[^\s,:"{}[\]]+/g)
-  const next = () => {
-    const token = tokens.next()
-    if (token.done) throw new SyntaxError()
-    return token.value
+/** Whether a condition asks the time, which each step has of its own. */
+export const readsNow = (x: unknown): boolean => Array.isArray(x) ? x.some(readsNow) : isRecord(x) && (Object.hasOwn(x, 'now') || Object.values(x).some(readsNow))
+
+const limit = 262144 // (what the service takes of a definition)
+
+/** What surely holds when a step runs: its `when` and every member of an `all` in it, by their JSON, and whether that is the same in another step. `parts` are those that are no `all`. */
+interface Guard {
+  readonly holds: ReadonlyMap<string, boolean>
+  readonly parts: readonly string[]
+}
+const always: Guard = { holds: new Map(), parts: [] }
+
+function withWhen({ holds: outer, parts: before }: Guard, when: unknown): Guard {
+  const holds = new Map(outer)
+  const parts = [...before]
+  const add = (node: unknown) => {
+    const key = canonicalJson(node)
+    holds.set(key, !readsNow(node))
+    if (isRecord(node) && Array.isArray(node.all)) node.all.forEach(add)
+    else parts.push(key)
   }
-  const strings = new Map<string, RegExpExecArray>()
-  function scan(token: RegExpExecArray, at: string, depth: number) {
-    if (depth > 48) throw new RangeError()
-    if (token[0] === '{') {
-      const keys = new Set<string>()
-      for (let key = next(); key[0] !== '}'; key = next()) {
-        const name: unknown = JSON.parse(key[0])
-        if (typeof name !== 'string' || keys.has(name)) throw new SyntaxError()
-        keys.add(name)
-        scan(next(), at + pointer(name), depth + 1)
-      }
-    } else if (token[0] === '[') {
-      let i = 0
-      for (let item = next(); item[0] !== ']'; item = next()) {
-        scan(item, at + '/' + String(i++), depth + 1)
-      }
-    } else if (token[0].startsWith('"')) strings.set(at, token)
-  }
-  scan(next(), '', 0)
-  return strings
+  if (when !== undefined) add(when)
+  return { holds, parts }
+}
+const denies = (g: Guard, h: Guard) => [...g.holds].some(([key, still]) => still && h.holds.get('{"not":' + key + '}') === true)
+const ranWith = (g: Guard, source: Guard) => source.parts.every(key => g.holds.get(key) === true)
+
+/** The places without which a condition is never true: those of each comparison that has to hold. One beside others in a list may be needed or not. */
+function needed(when: unknown, at: string, out: Set<string>) {
+  if (!isRecord(when)) return
+  if (Array.isArray(when.all)) when.all.forEach((one, i) => { needed(one, at + '/all/' + String(i), out) })
+  if (when.field === undefined) return
+  const isList = ['in', 'not_in', 'has', 'lacks'].some(op => Object.hasOwn(when, op))
+  conditionReads(when, at, site => { if (!isList || site.role === 'field') out.add(site.pointer) })
 }
 
-/** Review a local Flow draft: what each step reads of the steps before it, and a new name for one of them. Unknown shapes disable the whole rename.
- * The server still validates references, types and permissions at save. */
-export function inspectFlowDraft(text: string) {
-  if (!keepsNumbers || text.length > 65536) return
+/** A reference of a definition. */
+export interface FlowReference extends ReadSite {
+  /**
+   * What is wrong with it, by the code of the service: there is nothing of that name before it (`unknown_path`), the step it reads never ran when this one runs
+   * (`step_never_ran`), or that step may have been skipped (`step_may_be_skipped`), which a save takes with a warning.
+   */
+  readonly code?: 'unknown_path' | 'step_never_ran' | 'step_may_be_skipped'
+}
+
+/** The steps of a definition and what they read of each other. */
+export interface FlowDraft {
+  /** The names of the steps, those of the body of an each behind it. */
+  readonly steps: readonly string[]
+  readonly reads: readonly FlowReference[]
+  /** The places that hold what is not known here, whose references nobody can list. */
+  readonly unread: readonly string[]
+  /** The steps before the step `i` that have run wherever `when` holds there. */
+  readonly ranBefore: (i: number, when: unknown) => readonly string[]
+  /** The text with a step under another name, in every place that reads it. Undefined for a name that is taken or not allowed, and where a place that is not known here has the old one. */
+  readonly rename: (from: string, to: string) => { readonly edits: readonly { readonly pointer: string; readonly before: string; readonly after: string }[]; readonly text: string } | undefined
+}
+
+/**
+ * Reads the text of a definition as far as it is known: a part of it that is not known here, or is not finished, stands in `unread` and stops nothing else. Undefined
+ * for a text that is no JSON, that has a member twice, or that has no list of steps. What a field is and who may do what is the service's to say.
+ */
+export function readFlow(text: string): FlowDraft | undefined {
+  if (text.length > limit) return
   try {
-    const doc = objectOf(parseJson(text), ['steps', 'trigger'])
-    if (doc.trigger !== undefined) objectOf(doc.trigger, ['type', 'criteria', 'fields', 'schedule', 'at'])
-    const strings = locations(text)
+    const doc = objectOf(parseJson(text))
+    const spans = spansOf(text)
     const ids = new Map<string, string>()
-    const outputs = new Set<string>()
-    const reads: ReadSite[] = []
-    const walk = (steps: unknown, base: string, body: boolean) => {
-      const visit = (site: ReadSite) => {
-        const known = site.name.startsWith('$input.') ? doc.trigger !== undefined : site.name.startsWith('$item.') ? body : outputs.has(site.name)
-        if (!known) throw new SyntaxError()
-        reads.push(site)
+    const reads: FlowReference[] = []
+    const unread: string[] = []
+    const attempt = (at: string, run: () => void) => {
+      const before = reads.length
+      try {
+        run()
+      } catch {
+        reads.length = before
+        unread.push(at)
       }
-      if (items(steps).length === 0) throw new SyntaxError()
-      const kept: string[] = []
+    }
+    const { trigger } = doc
+    const starts = isRecord(trigger) ? trigger : {}
+    const event = typeof starts.type === 'string' ? starts.type.split('.')[1] : undefined
+    const hasRecord = event !== undefined || starts.at !== undefined
+    if (trigger !== undefined) attempt('/trigger', () => { objectOf(trigger, ['type', 'criteria', 'fields', 'schedule', 'at']) })
+    if (starts.criteria !== undefined) attempt('/trigger/criteria', () => {
+      const has: Readonly<Record<string, boolean>> = { $input: hasRecord, $old: event !== undefined && event !== 'create', $new: event !== undefined && event !== 'delete' }
+      conditionReads(starts.criteria, '/trigger/criteria', site => { reads.push(has[site.name.split('.')[0] ?? ''] === true ? site : { ...site, code: 'unknown_path' }) })
+    })
+
+    const given = new Map<string, { readonly names: ReadonlySet<string>; readonly guard: Guard }>()
+    const list: { readonly id: string; readonly guard: Guard }[] = []
+    const walk = (steps: unknown, base: string, outer: Guard, body: boolean) => {
+      const here: string[] = []
       items(steps).forEach((one, i) => {
-        const step = objectOf(one, body ? bodyKeys : stepKeys)
         const at = base + '/' + String(i)
-        const id = step.stepId
-        if (typeof id !== 'string' || !stepName(id) || ids.has(id)) throw new SyntaxError()
-        ids.set(id, at + '/stepId')
-        if (['operationId', 'delay', 'wait', 'each'].filter(key => step[key] !== undefined).length !== 1) throw new SyntaxError()
-        if (step.when !== undefined) conditionReads(step.when, at + '/when', visit)
-        callReads(step, at, visit)
+        if (!isRecord(one)) {
+          unread.push(at)
+          return
+        }
+        const step = one
+        const id = typeof step.stepId === 'string' ? step.stepId : ''
+        const guard = withWhen(outer, step.when)
+        const sure = new Set<string>()
+        attempt(at + '/when', () => { needed(step.when, at + '/when', sure) })
+        const visit = (site: ReadSite) => {
+          const source = stepOf(site.name)
+          const found = source === undefined ? undefined : given.get(source)
+          const isThere = site.name.startsWith('$input.') ? hasRecord : site.name.startsWith('$item.') ? body : found?.names.has(site.name) === true
+          const isValue = !site.pointer.startsWith(at + '/when') && !site.pointer.startsWith(at + '/end')
+          const code = !isThere ? 'unknown_path'
+            : found === undefined || source === id || ranWith(guard, found.guard) ? undefined
+              : (isValue || sure.has(site.pointer)) && (denies(found.guard, guard) || denies(guard, found.guard)) ? 'step_never_ran' : 'step_may_be_skipped'
+          reads.push(code === undefined ? site : { ...site, code })
+        }
+        const values = (call: Readonly<Record<string, unknown>>, from: string) => {
+          for (const part of ['parameters', 'requestBody']) {
+            if (call[part] === undefined) continue
+            if (!isRecord(call[part])) unread.push(from + pointer(part))
+            else for (const name of Object.keys(call[part])) attempt(from + pointer(part, name), () => { callReads({ operationId: call.operationId, [part]: { [name]: (call[part] as Readonly<Record<string, unknown>>)[name] } }, from, visit) })
+          }
+        }
+        if (Object.keys(step).some(key => !(body ? bodyKeys : stepKeys).includes(key)) || !stepName(id) || ids.has(id)) unread.push(at)
+        const isNew = id !== '' && !ids.has(id)
+        if (isNew) ids.set(id, at + '/stepId')
+        if (step.when !== undefined) attempt(at + '/when', () => { conditionReads(step.when, at + '/when', visit) })
+        values(step, at)
         if (step.wait !== undefined) {
-          const wait = objectOf(step.wait, ['record', 'until', 'timeout', 'deadline'])
-          valueReads(objectOf(wait.record, ['resource', 'id']).id, at + '/wait/record/id', visit)
-          conditionReads(wait.until, at + '/wait/until', visit)
-          if (wait.deadline !== undefined) valueReads(wait.deadline, at + '/wait/deadline', visit)
+          attempt(at + '/wait', () => { objectOf(step.wait, ['record', 'until', 'timeout', 'deadline']) })
+          const { record, until, deadline } = isRecord(step.wait) ? step.wait : {}
+          attempt(at + '/wait/record', () => { valueReads(objectOf(record, ['resource', 'id']).id, at + '/wait/record/id', visit) })
+          attempt(at + '/wait/until', () => { conditionReads(until, at + '/wait/until', visit) })
+          if (deadline !== undefined) attempt(at + '/wait/deadline', () => { valueReads(deadline, at + '/wait/deadline', visit) })
         }
         if (step.each !== undefined) {
-          callReads(objectOf(step.each, ['operationId', 'parameters']), at + '/each', visit)
-          walk(step.steps, at + '/steps', true)
+          attempt(at + '/each', () => { objectOf(step.each, ['operationId', 'parameters']) })
+          if (isRecord(step.each)) values(step.each, at + '/each')
+          attempt(at + '/steps', () => { walk(step.steps, at + '/steps', guard, true) })
         }
-        const names = Object.keys(objectOf(step.outputs ?? {}))
+        const names = Object.keys(isRecord(step.outputs) ? step.outputs : {})
         if (step.expect !== undefined) names.push('code', 'row')
         if (step.each !== undefined) names.push('count', 'failed')
         if (step.outputs === undefined && step.operationId !== undefined) names.push('ids', 'first') // (of a list: the text does not say which call is one)
-        for (const name of names) {
-          kept.push('$steps.' + id + '.' + name)
-          outputs.add('$steps.' + id + '.' + name)
+        if (isNew) {
+          given.set(id, { names: new Set(names.map(name => '$steps.' + id + '.' + name)), guard })
+          here.push(id)
+          if (!body) list[i] = { id, guard }
         }
-        if (step.end !== undefined) conditionReads(step.end, at + '/end', visit)
-        if (step.compensate !== undefined) callReads(objectOf(step.compensate, callKeys), at + '/compensate', visit)
+        if (step.end !== undefined) attempt(at + '/end', () => { conditionReads(step.end, at + '/end', visit) })
+        if (step.compensate !== undefined) {
+          attempt(at + '/compensate', () => { objectOf(step.compensate, callKeys) })
+          if (isRecord(step.compensate)) values(step.compensate, at + '/compensate')
+        }
       })
-      if (body) for (const name of kept) outputs.delete(name) // a body is read in the body alone
+      if (body) for (const id of here) given.delete(id) // a body is read in the body alone
     }
-    walk(doc.steps, '/steps', false)
+    walk(doc.steps, '/steps', always, false)
     return {
-      steps: [...ids.keys()], reads,
-      rename(from: string, to: string) {
+      steps: [...ids.keys()], reads, unread,
+      ranBefore: (i, when) => list.slice(0, i).flatMap(one => ranWith(withWhen(always, when), one.guard) ? [one.id] : []),
+      rename(from, to) {
         const declaration = ids.get(from)
-        if (!declaration || !stepName(to) || ids.has(to)) return
+        const written = (at: string) => { const span = spans.get(at); return span === undefined ? '' : text.slice(span.start, span.end) }
+        if (!declaration || !stepName(to) || ids.has(to) || unread.some(at => written(at).includes('$steps.' + from + '.'))) return
         const edits = [{ pointer: declaration, before: from, after: to }]
         for (const site of reads) {
           if (stepOf(site.name) !== from) continue
@@ -173,19 +249,11 @@ export function inspectFlowDraft(text: string) {
         }
         const patches = []
         for (const edit of edits) {
-          const token = strings.get(edit.pointer)
-          if (!token || JSON.parse(token[0]) !== edit.before) return
-          patches.push({ start: token.index, end: token.index + token[0].length, value: JSON.stringify(edit.after) })
+          const span = spans.get(edit.pointer)
+          if (!span || JSON.parse(written(edit.pointer)) !== edit.before) return
+          patches.push({ ...span, text: JSON.stringify(edit.after) })
         }
-        let result = ''
-        let pos = 0
-        for (const patch of patches.sort((a, b) => a.start - b.start)) {
-          result += text.slice(pos, patch.start) + patch.value
-          pos = patch.end
-        }
-        result += text.slice(pos)
-        if (result.length > 65536) return
-        return { edits, text: result }
+        return { edits, text: spliced(text, patches) }
       },
     }
   } catch {
@@ -193,54 +261,22 @@ export function inspectFlowDraft(text: string) {
   }
 }
 
-/** A wait on the record just made, followed by one call on timeout. */
-export interface TimedCall {
-  readonly resource: string
-  readonly field: string
-  /** The states that end the wait, one or more. */
-  readonly until: readonly string[]
-  readonly timeout: string
-  readonly operation: string
-  readonly refusal: string
-  readonly waitId: string
-  readonly callId: string
-}
-
-/** The wait has a code only on timeout. The action still needs permission at the time of the write. */
-export function timedCallDefinition({ resource, field, until, timeout, operation, refusal, waitId, callId }: TimedCall) {
+/** The same for a draft that is known in every part, and undefined for any other, or one that is longer than 65,536 characters. */
+export function inspectFlowDraft(text: string): Pick<FlowDraft, 'steps' | 'reads' | 'rename'> | undefined {
+  const most = 65536
+  const draft = keepsNumbers && text.length <= most ? readFlow(text) : undefined
+  // (the service is the one to say that a step may not have run)
+  if (draft === undefined || draft.steps.length === 0 || draft.unread.length > 0 || !hasOneAction(text) || draft.reads.some(({ code }) => code === 'unknown_path')) return
   return {
-    trigger: { type: resource + '.create' },
-    steps: [
-      { stepId: waitId, wait: { record: { resource, id: '$input.id' }, until: { field, ...(until.length === 1 ? { eq: until[0] } : { in: until }) }, timeout }, expect: ['wait_timeout'] },
-      { stepId: callId, when: { field: '$steps.' + waitId + '.code', ne: null }, operationId: operation, parameters: { id: '$input.id' }, ...(refusal === '' ? {} : { expect: [{ row: refusal }] }) },
-    ],
+    steps: draft.steps, reads: draft.reads.filter(({ pointer: at }) => at.startsWith('/steps/')),
+    rename(from, to) {
+      const renamed = draft.rename(from, to)
+      return renamed === undefined || renamed.text.length > most ? undefined : renamed
+    },
   }
 }
-
-/** Open only definitions the form can reproduce in full, including the identity of both steps. */
-export function inspectTimedCall(text: string): TimedCall | undefined {
-  if (text.length > 65536) return
-  try {
-    const doc = parseJson(text)
-    if (!isRecord(doc) || !Array.isArray(doc.steps) || doc.steps.length !== 2) return
-    const [first, last] = doc.steps as unknown[]
-    if (!isRecord(first) || !isRecord(last) || !isRecord(first.wait)) return
-    const { record, until, timeout } = first.wait
-    if (!isRecord(record) || !isRecord(until) || typeof record.resource !== 'string' ||
-      typeof until.field !== 'string' || typeof timeout !== 'string' ||
-      typeof first.stepId !== 'string' || typeof last.stepId !== 'string' || typeof last.operationId !== 'string' ||
-      !stepName(first.stepId) || !stepName(last.stepId) || first.stepId === last.stepId) return
-    const states = (Array.isArray(until.in) ? until.in : [until.eq]) as readonly unknown[]
-    if (!states.every((state) => typeof state === 'string')) return
-    const expected: unknown = Array.isArray(last.expect) ? last.expect[0] : undefined
-    const call = {
-      resource: record.resource, field: until.field, until: states, timeout,
-      operation: last.operationId, waitId: first.stepId, callId: last.stepId,
-      refusal: isRecord(expected) && typeof expected.row === 'string' ? expected.row : '',
-    }
-    locations(text) // reject duplicate members before comparing the parsed objects
-    return canonicalJson(timedCallDefinition(call)) === canonicalJson(doc) ? call : undefined
-  } catch {
-    return
-  }
+function hasOneAction(text: string): boolean {
+  const one = (steps: unknown): boolean => Array.isArray(steps) && steps.length > 0 && steps.every(step => isRecord(step) && ['operationId', 'delay', 'wait', 'each'].filter(key => step[key] !== undefined).length === 1 && (step.each === undefined || one(step.steps)))
+  const doc = parseJson(text)
+  return isRecord(doc) && Object.keys(doc).every(key => key === 'steps' || key === 'trigger') && one(doc.steps)
 }

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the documents say of what a flow speaks of: the operations it calls, and the labels of the fields of their resources.
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { FieldDoc } from '../sdk'
-import { manyOf, useCatalogue, useFieldsOf } from './catalogue'
+import { type ResourcePage, manyOf, useCatalogue, useFieldsOf, useReadablesOf, useResources } from './catalogue'
 import { spaced } from './fields'
+import type { FlowApp } from './flow-names'
 import { type FlowTerms, resourcesOf } from './flow-words'
 
 const NONE: readonly FieldDoc[] = []
@@ -32,4 +33,26 @@ export function useFlowTerms(definitions: readonly unknown[]): FlowTerms | undef
       operationOf,
     }
   }, [catalogue, fields, operationOf, wanted])
+}
+
+/** What a flow is changed with. */
+export interface FlowPages extends FlowApp {
+  readonly pages: ReadonlyMap<string, ResourcePage>
+}
+/**
+ * All that the page on which a flow is changed reads of the catalogue: `failed` where that cannot be read, and undefined until it is there. What was read stays while that of a
+ * resource which the flow speaks of since is on its way, and so does what is drawn by it.
+ */
+export function useFlowPages(definition: unknown): FlowPages | 'failed' | undefined {
+  const catalogue = useCatalogue()
+  const terms = useFlowTerms(useMemo(() => [definition], [definition]))
+  // (a list that is another object each time is the same question)
+  const named = catalogue === undefined || catalogue === 'failed' ? '' : resourcesOf(definition, (id) => catalogue.operations.get(id)).filter((name) => catalogue.resources.has(name)).join(' ')
+  const names = useMemo(() => (named === '' ? NOTHING : named.split(' ')), [named])
+  const pages = useResources(names)
+  const readables = useReadablesOf(names)
+  const now = useMemo(() => (catalogue === undefined || catalogue === 'failed' || terms === undefined || pages === undefined || readables === undefined ? undefined : { catalogue, terms, pages, readables }), [catalogue, terms, pages, readables])
+  const [last, setLast] = useState(now)
+  if (now !== undefined && now !== last) setLast(now)
+  return catalogue === 'failed' ? 'failed' : (now ?? last)
 }

@@ -17,7 +17,7 @@ const FORMS: Readonly<Record<string, string>> = { email: 'a@example.com', phone:
 /** An id that is nobody's. */
 export const ID = '1a2b3c4d-0000-4000-8000-000000000000'
 /** A value as the box of its kind gives it. */
-function given(name: Name, place: Place): unknown {
+export function given(name: Name, place: Place): unknown {
   const spot = valueOf(name, place) ?? expect.fail(`${name.field} has no value`)
   if (spot.is === 'choice') return spot.among?.at(-1)
   if (spot.is === 'who' || spot.is === 'record') return ID

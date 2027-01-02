@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, it } from 'vitest'
-import { inspectCondition, inspectFlowDraft, inspectTimedCall, timedCallDefinition, parseJson } from './index.ts'
+import { inspectCondition, inspectFlowDraft, parseJson, readFlow } from './index.ts'
 
 const price = '$steps.ask.price'
 const min = '$input.min'
@@ -117,22 +117,44 @@ it('keeps an incomplete or oversized rewrite out of the draft', () => {
   expect(inspectFlowDraft(flow({}).padEnd(65536))?.rename('ask', 'longer')).toBeUndefined()
 })
 
-it('round trips a wait and a conditional call, or leaves the whole definition to its author', () => {
-  const plan = { resource: 'booking', field: 'state', until: ['confirmed'], timeout: '72h', operation: 'release_booking', waitId: 'hold', callId: 'release', refusal: 'locked' }
-  const doc = timedCallDefinition(plan)
+it('reads a draft that is not finished as far as it is known, and renames all but what a part that it does not know reads', () => {
+  const doc = {
+    trigger: { type: 'order.create', criteria: { field: '$old.size', gt: 3 } },
+    steps: [
+      first,
+      { stepId: 'odd', operationId: 'create_note', sing: '$steps.ask.price', requestBody: { note: '$steps.ask.price' } },
+      { stepId: 'open', requestBody: { amount: {}, other: price }, when: {} },
+      { stepId: 'later', operationId: 'create_note', requestBody: { a: '$steps.last.n', b: '$steps.nobody.n', c: '$item.n' } },
+      { stepId: 'last', operationId: 'get_offer', outputs: { n: '$response.body#/unit' } },
+      { stepId: 'use', operationId: 'create_note', requestBody: { a: '$steps.last.n' } },
+    ],
+  }
   const text = JSON.stringify(doc)
-  expect(inspectTimedCall(text)).toEqual(plan)
-  expect(doc.steps[1]).toMatchObject({ when: { field: '$steps.hold.code', ne: null }, expect: [{ row: 'locked' }] })
-  expect(inspectTimedCall(text.replace('"72h"', '"6h","timeout":"72h"'))).toBeUndefined()
-  expect(inspectTimedCall(text.replace('hold.code', 'other.code'))).toBeUndefined()
-  expect(inspectTimedCall(text.replace('"ne":null', '"eq":null'))).toBeUndefined()
-  expect(inspectTimedCall(JSON.stringify({ ...doc, trigger: { ...doc.trigger, criteria: { field: '$input.size', gt: 3 } } }))).toBeUndefined()
-  expect(inspectTimedCall('[{')).toBeUndefined()
-  const several = { ...plan, until: ['confirmed', 'released'] }
-  expect(timedCallDefinition(several).steps[0]).toMatchObject({ wait: { until: { field: 'state', in: ['confirmed', 'released'] } } })
-  expect(inspectTimedCall(JSON.stringify(timedCallDefinition(several)))).toEqual(several)
-  expect(inspectTimedCall(text.replace('"eq":"confirmed"', '"in":["confirmed"]'))).toBeUndefined()
-  expect(inspectTimedCall(text.replace('"eq":"confirmed"', '"in":["confirmed",2]'))).toBeUndefined()
-  const plain = { ...plan, refusal: '' }
-  expect(inspectTimedCall(JSON.stringify(timedCallDefinition(plain)))).toEqual(plain)
+  const draft = readFlow(text)
+  expect(draft?.steps).toEqual(['ask', 'odd', 'open', 'later', 'last', 'use'])
+  expect(draft?.unread).toEqual(['/steps/1', '/steps/2/when', '/steps/2/requestBody/amount'])
+  expect(draft?.reads.map(({ pointer, code }) => [pointer, code])).toEqual([
+    ['/trigger/criteria/field', 'unknown_path'], ['/steps/1/requestBody/note', undefined], ['/steps/2/requestBody/other', undefined],
+    ['/steps/3/requestBody/a', 'unknown_path'], ['/steps/3/requestBody/b', 'unknown_path'], ['/steps/3/requestBody/c', 'unknown_path'], ['/steps/5/requestBody/a', undefined],
+  ])
+  // what is not known reads it, so nobody can say that every place would follow; the rest is renamed
+  expect(draft?.rename('ask', 'request')).toBeUndefined()
+  expect(draft?.rename('last', 'end')?.text).toBe(text.replaceAll('$steps.last.', '$steps.end.').replace('"stepId":"last"', '"stepId":"end"'))
+  expect(inspectFlowDraft(text)).toBeUndefined()
+  for (const broken of ['', '[]', '{"steps":{}}', text.replace('"sing"', '"stepId":"x","sing"'), text.slice(1)]) expect(readFlow(broken), broken).toBeUndefined()
+})
+
+it('says which steps have run before another one wherever its condition holds, and never one of another arm', () => {
+  const [big, web] = [{ field: '$input.amount', gt: 100 }, { field: '$input.channel', eq: 'web' }]
+  const now = { field: '$input.due', lt: { now: '1h' } }
+  const step = (stepId: string, when?: unknown) => ({ stepId, operationId: 'get_offer', ...(when === undefined ? {} : { when }), outputs: { n: '$response.body#/unit' } })
+  const draft = readFlow(JSON.stringify({ trigger: { type: 'order.create' }, steps: [step('a'), step('b', big), step('c', { all: [big, web] }), step('d', { not: big }), step('e', now), step('f')] }))
+  const before = (when: unknown) => draft?.ranBefore(5, when)
+  expect(before(undefined)).toEqual(['a'])
+  expect(before(big)).toEqual(['a', 'b'])
+  expect(before({ all: [web, big] })).toEqual(['a', 'b', 'c'])
+  expect(before({ not: big })).toEqual(['a', 'd'])
+  // (each step has a now of its own)
+  expect(before(now)).toEqual(['a'])
+  expect(draft?.ranBefore(1, { all: [web, big] })).toEqual(['a'])
 })

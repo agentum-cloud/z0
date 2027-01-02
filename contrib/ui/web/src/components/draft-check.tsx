@@ -7,7 +7,6 @@ import { MeContext } from '../logic/actors'
 import { read, type Slot } from '../logic/form'
 import { isObject } from '../logic/words'
 import { inspectCondition, inspectFlowDraft, keepsNumbers, parseJson } from '../sdk'
-import { TimedCallBox } from './timed-call'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { NativeSelect, NativeSelectOption } from './ui/native-select'
@@ -104,12 +103,6 @@ function Checks({ text, slot, change }: { text: string; slot: Slot; change: (tex
 
 interface DraftProps { collection: string; slot: Slot; text: string; change: (text: string) => void }
 const isOfFlow = ({ collection, slot }: DraftProps) => collection.endsWith('/flow_versions') && slot.field.name === 'definition'
-
-/** What builds the draft of a flow, before the box of its text. */
-export function DraftBuild(props: DraftProps) {
-  const me = use(MeContext)
-  return isOfFlow(props) ? <TimedCallBox key={me.id} text={props.text} change={props.change} /> : null
-}
 
 /** The draft of a flow, looked at where it is typed. (A rule is tried by the service, on its page.) */
 export function DraftCheck(props: DraftProps) {

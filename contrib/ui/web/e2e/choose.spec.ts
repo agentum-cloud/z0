@@ -500,15 +500,19 @@ test.describe('Invoices due', () => {
     await expect(page).toHaveURL(/\/flows\/[0-9a-f-]{36}$/)
     const flow = here(page)
     await main(page).getByRole('link', { name: 'New version' }).press('Enter')
-    await expect(main(page).getByRole('combobox')).toHaveText('Daily invoices')
-    await field(page, 'Definition').fill(JSON.stringify({
+    await expect(page.getByRole('heading', { level: 1, name: 'Edit “Daily invoices”' })).toBeVisible()
+    await main(page).getByRole('button', { name: 'Exactly as it is written' }).last().press('Enter')
+    await main(page).getByRole('textbox', { name: 'The whole flow, as it is written' }).fill(JSON.stringify({
       trigger: { schedule: { cron: '0 9 * * *', tz: 'Asia/Ho_Chi_Minh' } },
       steps: [{
         stepId: 'due', each: { operationId: 'list_invoices', parameters: { status: 'sent', due_at_lte: { now: '72h' } } },
         steps: [{ stepId: 'late', operationId: 'overdue_invoice', parameters: { id: '$item.id' } }],
       }],
     }))
-    await send(page, 'Create')
+    await main(page).getByRole('button', { name: 'Change', exact: true }).last().press('Enter')
+    const save = main(page).getByRole('button', { name: 'Save as a new version' })
+    await expect(save).toHaveAttribute('aria-disabled', 'false')
+    await save.press('Enter')
     await expect(page).toHaveURL(/\/flow_versions\/[0-9a-f-]{36}$/)
     const draft = here(page)
     await expect(main(page)).toContainText('Denied by the current rule')

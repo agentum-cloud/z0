@@ -21,7 +21,7 @@ import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from './ui/nat
 type Value = Exclude<ReturnType<typeof valueOf>, undefined>
 
 /** A value that is typed or picked by its kind. `onTake` has it as it is read, and nothing (`UNSAID`) while it is none. */
-function TypedValue({ spot, value, label, onTake }: { spot: Value; value: unknown; label: string; onTake: (value: unknown) => void }) {
+export function TypedValue({ spot, value, label, onTake }: { spot: Value; value: unknown; label: string; onTake: (value: unknown) => void }) {
   const id = useId()
   const at = { at: '', ...spot }
   const [first] = useState(() => (isObject(value) ? undefined : value))

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The flows of an app, and one of them: the page of a rule (views/rule.tsx) with its steps, its versions and its runs.
-import { use, useMemo } from 'react'
+import { use } from 'react'
 import { Link } from '../components/link'
 import { Button } from '../components/ui/button'
 import { createOf } from '../logic/approvals'
@@ -16,6 +16,7 @@ import { calledStart } from '../logic/flow-words'
 import { useLoad } from '../logic/load'
 import type { Doc, Hypermedia } from '../sdk'
 import { useLocation } from '../router'
+import { FlowEdit } from './flow-edit'
 import { RunsOf } from './flow-run'
 import { New, type NewProps } from './record-form'
 import { Loading, Page, RuleView, type ViewProps } from './rule'
@@ -46,11 +47,11 @@ export function FlowsView({ plural, title }: { plural: string; title: string }) 
 const LATER = ['active_version_id']
 export const NewFlow = (of: NewProps) => <New {...of} without={LATER} />
 
-/** A new version of the flow that the address names, which is chosen in the form. */
+/** A new version of the flow that the address names, which is built on its page; with none, the form of a version. */
 export function NewFlowVersion(of: NewProps) {
-  const flow = new URLSearchParams(useLocation().split('?')[1]).get('flow_id') ?? ''
-  const begins = useMemo(() => (/^[\w-]+$/.test(flow) ? { flow_id: flow } : undefined), [flow])
-  return <New key={flow} {...of} one={t('flow.a-version')} {...(begins === undefined ? {} : { begins })} />
+  const query = new URLSearchParams(useLocation().split('?')[1])
+  const [flow, from] = [query.get('flow_id') ?? '', query.get('from') ?? '']
+  return /^[\w-]+$/.test(flow) ? <FlowEdit key={`${flow} ${from}`} flow={flow} from={from} /> : <New {...of} one={t('flow.a-version')} />
 }
 
 export function FlowView(props: ViewProps) {

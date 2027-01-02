@@ -3,7 +3,7 @@
 
 import { readFileSync, readdirSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { type Branch, type BranchStep, type FlowPart, type FlowStep, canonicalJson, createHypermedia, createTransport, inspectFlowDraft, newDraft, parseJson, readBranches, writeBranches } from './index.ts'
+import { type Branch, type BranchStep, type FlowPart, type FlowStep, canonicalJson, createHypermedia, createTransport, inspectFlowDraft, jsonAt, newDraft, parseJson, readBranches, putJsonAt, readFlow, rewriteFlow, writeBranches } from './index.ts'
 
 const c1 = { field: '$input.amount', gt: 100 }
 const c2 = { all: [{ field: '$input.state', eq: 'new' }, { field: '$input.size', ne: null }] }
@@ -172,6 +172,7 @@ it('changes nothing of a flow of this repository by reading it, and renames each
     const text = JSON.stringify({ trigger: { type: 'order.create' }, ...definition }) // (the examples leave it out)
     const review = inspectFlowDraft(text)
     expect(review, text).toBeDefined()
+    expect(rewriteFlow(text, parseJson(text))).toBe(text)
     for (const id of review?.steps ?? []) {
       const renamed = review?.rename(id, 'renamed')?.text ?? ''
       expect(renamed).not.toContain('"$steps.' + id + '.')
@@ -190,9 +191,37 @@ it('gives each refusal of a reference at its place in the definition', async () 
     const saved = await createHypermedia(createTransport({ baseUrl: 'https://z0.test', fetch })).run({ method: 'POST', href: '/flow_versions' }, { definition }, newDraft())
     if (saved.ok) throw new Error('want a refusal')
     expect([...saved.fields].map(([field, [fault]]) => ({ code: fault?.code, field })), name).toEqual(errors)
+    // and the draft alone says the same
+    expect(readFlow(JSON.stringify(definition))?.reads.filter(({ code }) => code !== undefined && code !== 'step_may_be_skipped').map(({ code, pointer }) => ({ code, field: '/definition' + pointer })), name).toEqual(errors)
     for (const at of saved.fields.keys()) {
       const named = at.split('/').slice(1).reduce<unknown>((x, key) => (x as Record<string, unknown>)[key.replaceAll('~1', '/').replaceAll('~0', '~')], { definition })
       expect(JSON.stringify(named), name).toMatch(/\$(?:input|steps\.[a-z]+)\./)
     }
   }
+})
+
+it('writes a change into the text and leaves every other byte', () => {
+  const text = `{ "trigger" : {"type":"order.create"},
+  "steps": [
+    {"stepId": "a", "operationId": "create_note", "requestBody": {"n": 1.00, "big": 9007199254740993, "t": "\\u0041"}},
+    { "delay":"1h" , "stepId":"b" },
+    {"stepId": "c", "operationId": "create_note", "when": {"field": "$input.amount", "gt": 1.50}}
+  ] }`
+  const doc = parseJson(text) as { trigger: unknown; steps: FlowStep[] }
+  const [a, b, c] = doc.steps as [FlowStep, FlowStep, FlowStep]
+  expect(rewriteFlow(text, parseJson(text))).toBe(text)
+  expect(rewriteFlow(text, { ...doc, steps: [a, { ...b, delay: '2h' }, c] })).toBe(text.replace('1h', '2h'))
+  const bytes = (i: number) => jsonAt(text, '/steps/' + String(i)) ?? ''
+  for (const steps of [[c, a, b], [a, c], [a, call('new'), b, c], [{ ...a, when: c1 }, b, c]]) {
+    const next = rewriteFlow(text, { ...doc, steps })
+    expect(canonicalJson(parseJson(next))).toBe(canonicalJson({ ...doc, steps }))
+    for (const [i, one] of [a, b, c].entries()) if (steps.includes(one)) expect(next).toContain(bytes(i))
+    expect(next).toContain('"n": 1.00, "big": 9007199254740993, "t": "\\u0041"')
+  }
+  // a member that is undefined is none, and one that is taken away is gone
+  expect(parseJson(rewriteFlow(text, { ...doc, trigger: undefined }))).toEqual({ steps: doc.steps })
+  expect(rewriteFlow('{"steps":[]}', { steps: [b] })).toBe('{"steps":[{"delay":"1h","stepId":"b"}]}')
+  expect(putJsonAt(text, '/steps/1', '{"stepId":"b","delay":"3h"}')).toBe(text.replace(bytes(1), '{"stepId":"b","delay":"3h"}'))
+  expect([putJsonAt(text, '/steps/9', '1'), jsonAt('{', '')]).toEqual([undefined, undefined])
+  expect(() => rewriteFlow('{"steps":[],"steps":[]}', {})).toThrow()
 })

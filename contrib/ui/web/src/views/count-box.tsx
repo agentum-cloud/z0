@@ -24,7 +24,7 @@ import { ANYBODY, type Between, type Countable, type Counting, NO_COUNT, type Wh
 import { FactsContext, allOf } from '../logic/facts'
 import { numberText } from '../logic/fields'
 import { idsIn } from '../logic/rule'
-import { ACTION, addCondition, isBlank, isUnsaid, literalAt, partsOfLine, piecesIn, putAt, sameTable } from '../logic/rule-edit'
+import { ACTION, addCondition, isBlank, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, sameTable } from '../logic/rule-edit'
 import { wouldSave } from '../logic/rule-save'
 import { isWhole } from '../logic/trial'
 import { MADE, type Place, inputsIn, label as labelIn, placeIn, placesOf } from '../logic/words'
@@ -316,7 +316,7 @@ function OnlyThose({ list: { names, place }, counting: { only, at }, turn, onCha
     onChange({ only: table, at: to === undefined ? at : to.at }, typed)
     if (to !== undefined) setAim({ at: to.at })
   }
-  const whole: Whole = { table: only, i: 0, place: here, names, effect: undefined, open: at, so: undefined, mayRead: always, operations: NO_OPERATIONS, actions: NO_ACTIONS, turn, onOpen: (next) => { onChange({ at: next }, 'open'); if (next !== undefined) setAim({ at: next }) }, onTable }
+  const whole: Whole = { table: only, i: 0, place: here, names, effect: undefined, open: at, so: undefined, mayRead: always, operations: NO_OPERATIONS, actions: NO_ACTIONS, turn, nests: (next) => mayNest(only, next, 0), onOpen: (next) => { onChange({ at: next }, 'open'); if (next !== undefined) setAim({ at: next }) }, onTable }
   const changing: Changing = { typing, onType: setTyping, onClaim: () => undefined, literal: (spot) => literalAt(only, spot), onTake: (spot, value) => { onTable(putAt(only, spot, value)) }, lines: () => [] }
   return (
     <Part name="only" title={t('count.only')}>

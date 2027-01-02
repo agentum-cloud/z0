@@ -485,13 +485,37 @@ The page says that an action waits only where the service does ([policy-referenc
 
 ## Flows and their runs
 
-Use New flow to name a flow. On its page choose New version to enter the definition. Check the parent, timing and steps.
+Use New flow to name a flow, and **New version** on its page to [build it](#building-a-flow).
 Use Check again after a rule changes. Review and activate one version at a time. If activation fails, reopen both parents and check which versions are active. Review an older version to roll back.
 
 **A flow is read step by step.** "Flows", in the group "System", says of each what starts it. Its page has the steps in their order, each with what it does, when, with which values, what it keeps and what undoes it. A member that has no words stands as it is written.
 
 - **A new version is judged by its difference**, step by step, with the exact list under each: a step is known by its `stepId`, one that goes into the list of another or out of it is a change, and so is the order. It is put in force, asked for and approved as a rule is.
 - Give a flow a `title`: without one it is called by its name in words. Two steps whose ids read alike have the id beside the name.
+
+### Building a flow
+
+**New version** on the page of a flow opens the version in force with its steps one under the other, and the form of the chosen one beside them, or under it where the window is narrow.
+**Go on from this one** on the page of an older version does the same with that one.
+
+| You want | Do this |
+|---|---|
+| say what starts it | the first card: something that happens to a record, and only which ones; the clock, on some days at an hour in a time zone; or somebody by hand |
+| add a step | a plus, between two steps or in a way of an "if": **Call an action**, **Wait for a state**, **Wait a while**, or **If, else** |
+| say what an action is given | type a value, or **Take it from…** a field of the record that started the flow, or what an earlier step gave. Only what is there by then, and fits the field, is in the list |
+| take another way sometimes | **If, else**, then **Add an "else if"** or **Add an "else"**. A way is moved or taken away with its steps |
+| call a step something else | **What the step is called**. Every place that reads the step follows |
+| take something back | **Undo**, one change at a time |
+
+- A field of the record that started the flow is what it was then. A step that looks at the record reads it as it is by now.
+- Where nobody can tell whether the condition of a way is so, the run stops at that step. It does not take the else.
+- An "if" does not stand in an "if", and conditions nest four levels deep. The page says so where it would be more, and changes nothing.
+- A step that the page has no form for, such as one that is done for each record of a list, is drawn and kept as it is. **Exactly as it is written** has the text of a step, of the start and of the whole flow, and takes a changed one.
+- What is wrong or still to be said stands at its step and field, and counts at the top. The flow is saved once nothing is left. What the service refuses leads to its place too.
+- **May the flow do it?** says where the rule in force refuses an action to the flow on every record. It grants nothing. The report of the saved version says the rest.
+- What you changed is kept in this tab until you save it or drop it.
+
+### Runs of a flow
 
 **A stopped run says why first.** "Flow runs" begins with those that stopped: the flow, the record, why, and since.
 The page of a run says it in a sentence, with the name of the record: which line of which rule refused what, with the way to that line, or what did not come in time. Then there is one thing to do next:

@@ -4,7 +4,7 @@
 // The lines of a rule where it is changed: of a permission the table of them, in which one line is open at a time (rule-line.tsx), and of a table of values its cards. What the
 // check says of them stands above, and leads to its line and its value. The line that is open is the one that the address names.
 import { CircleAlert, CircleCheck, Undo2 } from 'lucide-react'
-import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from 'react'
+import { type MouseEvent, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from 'react'
 import { type Drawn, LinesTable, inOrder } from '../components/cells'
 import { ProblemPanel } from '../components/problem'
 import { Draw, Notes, calledLine, hashNow, onHash, rowId } from '../components/drawn'
@@ -131,7 +131,7 @@ export function Lines({ words, table, base, changed, checked, onTitle, aim, onAi
   }
   return (
     <div ref={box} className="flex min-w-0 flex-col gap-4" onClickCapture={onPress} onChangeCapture={onPress}>
-      {checked !== undefined && <Answer of={checked} words={words} onAim={lead} />}
+      {checked !== undefined && <Answer of={checked} lineOf={linesOf(words)} onAim={lead} />}
       {all.length === 0 && gone === undefined ? <p className="text-sm">{t('line.none-left')}</p> : (
         <LinesTable
           label={t('edit.lines')}
@@ -182,7 +182,7 @@ export function Values({ words, table, base, changed, checked, onTitle, aim, onA
   const link = (to: string, line: string | undefined) => ({ href: `#${encodeURIComponent(to)}`, onClick: () => { onAim({ line, to: 'line' }) } })
   return (
     <div ref={box} className="@container flex min-w-0 flex-col gap-4" onClickCapture={onPress}>
-      {checked !== undefined && <Answer of={checked} words={words} onAim={({ line, spot }) => { onAim({ line, to: spot === undefined ? 'line' : 'place', at: spot }) }} />}
+      {checked !== undefined && <Answer of={checked} lineOf={linesOf(words)} onAim={({ line, spot }) => { onAim({ line, to: spot === undefined ? 'line' : 'place', at: spot }) }} />}
       <div className="grid min-w-0 items-start gap-4 @3xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <nav aria-label={t('edit.lines')} className="flex min-w-0 flex-col gap-4 text-sm">
           {words.pick !== undefined && <div className="text-muted-foreground"><Draw of={words.pick} /></div>}
@@ -221,8 +221,8 @@ export function Values({ words, table, base, changed, checked, onTitle, aim, onA
     </div>
   )
 }
-/** What the service said of the table when it was asked, with nothing kept. It says that it can be saved, and never that it is right. */
-function Answer({ of, words, onAim }: { of: Checked; words: TableWords; /** A fault leads to its line and its value in it, or to its condition. */ onAim: (found: Found) => void }) {
+/** What the service said of a table, or of a flow, when it was asked, with nothing kept. It says that it can be saved, and never that it is right. */
+export function Answer({ of, lineOf, onAim }: { of: Checked; /** What a line or a step is called, and its address; undefined for one that is not there. */ lineOf: (line: string | undefined) => { readonly name: string; readonly href: string } | undefined; /** A fault leads to its line and its value in it, or to its condition. */ onAim: (found: Found, event: MouseEvent) => void }) {
   if (of.state === 'busy') return <output className="text-sm text-muted-foreground">{t('edit.checking')}</output>
   if (of.state === 'good') {
     return (
@@ -254,12 +254,12 @@ function Answer({ of, words, onAim }: { of: Checked; words: TableWords; /** A fa
         <ul className="flex flex-col gap-1">
           {of.found.map((found) => {
             const { detail, line, spot, piece } = found
-            const row = words.rows.find(({ key }) => key === line)
+            const is = lineOf(line)
             return (
               <li key={`${spot ?? piece ?? line ?? ''} ${detail}`}>
-                {row !== undefined && (
-                  <a href={`#${encodeURIComponent(rowId(row.key))}`} className="mr-2 inline-block py-0.5 font-medium underline underline-offset-4" onClick={() => { onAim(found) }}>
-                    <bdi>{row.title ?? row.name}</bdi>
+                {is !== undefined && (
+                  <a href={is.href} className="mr-2 inline-block min-w-6 py-1 font-medium underline underline-offset-4" onClick={(event) => { onAim(found, event) }}>
+                    <bdi>{is.name}</bdi>
                   </a>
                 )}
                 <bdi>{detail}</bdi>
@@ -274,3 +274,5 @@ function Answer({ of, words, onAim }: { of: Checked; words: TableWords; /** A fa
     </Alert>
   )
 }
+/** The lines of a table by their keys. */
+const linesOf = ({ rows }: TableWords) => (line: string | undefined) => { const row = rows.find(({ key }) => key === line); return row === undefined ? undefined : { name: calledLine(row), href: `#${encodeURIComponent(rowId(row.key))}` } }

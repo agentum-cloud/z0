@@ -14,22 +14,27 @@ person; a run can be paused, resumed, retried, terminated and compensated, and a
 
 ## Set up a wait on the page
 
-In **Flows**, make a flow and start a new version. Choose **Build a flow with a wait**.
-For the [invoice with a cancel action](by-hand.md#4-let-a-workflow-do-the-waiting), choose Invoice, wait for Approved for 3 days, then choose Cancel.
+In **Flows**, make a flow and press **New version**. What starts the flow is the first card, and the steps stand under it. Press one to change it, and a plus to add a step there.
+The whole page is in [z0 UI](ui.md#building-a-flow). For the [invoice with a cancel action](by-hand.md#4-let-a-workflow-do-the-waiting):
+
+1. **Started by**: Invoice. What happens to it is "It is made".
+2. The plus under it, **Wait for a state**: until Approved, at most 3 days. **When the time is over** the flow goes on.
+3. The plus under that, **Call an action**: Cancel invoice. Under **Only when**, press that the time of the wait ran out.
+
 Somebody may cancel an invoice by hand, and nothing can be cancelled twice: the page says so, and **End the wait at Cancelled too** has the wait end there as well.
 The state is looked at when the flow checks, so one that came and went in between does not count.
-**Try with a record** reads a sample you can see. It sends no action. The flow will read with its own permissions.
 
-**Use these steps** fills the definition. Create the version: its permission report says what the rules in force let the flow do, and leads to each step and to **Edit the rule**. There:
+**Check** asks the service whether it would save this, and saves nothing. **Save as a new version** puts nothing in force.
+The permission report of the saved version says what the rules in force let the flow do, and leads to each step and to **Edit the rule**. There:
 
 - **Add a line**, press **A flow** and choose it, then **Cancel** and **See**, for it has to see the invoice.
 - To keep invoices above 1,000 open, add a second line for the flow: **Refused**, **Cancel**, and an **Amount** above 1,000. The amount is checked at the write, even if it changed during the wait.
-  A new version can name that line as the refusal that ends a run normally.
+  A new version can name that line under **A refusal that is expected**, which ends a run normally.
 
 The ready-made rules have a line **A person decides**, which refuses the steps of a record to every flow. To except one flow from it, press the line, then **Except a flow**, and choose it.
 The flow may then take each step that another line gives to everybody, so its own lines should say what it may not.
 
-**Put in force** is a separate choice. A version with other steps keeps its original definition.
+**Put in force** is a separate choice.
 
 ## The seven resources
 

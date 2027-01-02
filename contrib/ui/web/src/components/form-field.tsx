@@ -12,7 +12,7 @@ import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
-import { DraftBuild, DraftCheck } from './draft-check'
+import { DraftCheck } from './draft-check'
 import { Choices } from './choices'
 import { DurationInput } from './duration-input'
 import { Fault } from './fault'
@@ -300,7 +300,6 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
       <FieldLabel htmlFor={id}>
         <Label slot={slot} />
       </FieldLabel>
-      {isDraft && <DraftBuild collection={collection} slot={slot} text={text} change={change} />}
       <div className="flex min-w-0 items-start gap-1 *:first:min-w-0 *:first:flex-1">
         {drawn()}
         {secret && (

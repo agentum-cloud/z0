@@ -143,12 +143,12 @@ export const TakeIt = ({ said, onPress }: { said: string; onPress: () => void })
   </Button>
 )
 
-/** What is said of a value that may be empty, where a comparison reads one. A line that refuses counts what it cannot tell; one that allows does not, and neither does a group that says none. */
+/** What is said of a value that may be empty, where a comparison reads one. A line that refuses counts what it cannot tell; one that allows does not, and neither does a group that says none; and a flow stops there (`stops`). */
 export function Empties({ node, names, place, effect, isInNone = false }: { node: unknown; names: readonly Name[]; place: Place; effect: unknown; isInNone?: boolean }) {
   const empty = effect === undefined ? [] : emptiesIn(node, names)
   if (empty.length === 0) return null
   const said = listText(empty.map((name) => saidName(place, name)), 'or')
-  return <p className="text-xs text-muted-foreground">{t(effect === 'deny' ? 'box.empty-deny' : isInNone ? 'box.empty-none' : 'box.empty', { name: said })}</p>
+  return <p className="text-xs text-muted-foreground">{t(effect === 'stops' ? 'box.empty-stops' : effect === 'deny' ? 'box.empty-deny' : isInNone ? 'box.empty-none' : 'box.empty', { name: said })}</p>
 }
 
 /** What may be missing beside this line, and the presses that put it there. */

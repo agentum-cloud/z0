@@ -18,7 +18,7 @@ import { cn } from '../lib/cn'
 import type { ResourcePage } from '../logic/catalogue'
 import { type Name, calledName, neverIn, openedOf, sectionsOf } from '../logic/condition'
 import type { So } from '../logic/is-it-so'
-import { BLANK, type Together, copyCondition, groupIn, insertAt, isBlank, isUnsaid, literalAt, mayNest, putAt, regroupAt, takeAt, wrapAt } from '../logic/rule-edit'
+import { BLANK, type Together, copyCondition, groupIn, insertAt, isBlank, isUnsaid, literalAt, putAt, regroupAt, takeAt, wrapAt } from '../logic/rule-edit'
 import { type Place, actionNames, calledDrawn, notesOf, treeOf } from '../logic/words'
 import { Empties } from './rule-parts'
 import { NeverSo, isOfChange } from './rule-when'
@@ -39,6 +39,8 @@ export interface Whole {
   /** What writes a field that a condition compares. */
   readonly operations: ResourcePage['operations']
   readonly actions: readonly string[]
+  /** Whether the save takes the conditions as deep as they stand in each other in this table. */
+  readonly nests: (table: unknown) => boolean
   /** How often something was taken back: a box that is open then begins anew with what is there. */
   readonly turn: number
   /** Another table, and which condition is open then; the one that is open now, without it. `typed`: the place where it was typed, which is one change however many letters it has. */
@@ -75,19 +77,19 @@ const Icon = ({ called, of, icon: Picture, onPress }: { called: string; of: stri
 
 /** The buttons of a condition or of a group, whose names say of what they are. */
 function Buttons({ at, said, children }: { at: string; said: string; children?: ReactNode }) {
-  const { table, i, onTable } = useWhole()
+  const { table, i, nests, onTable } = useWhole()
   const copy = copyCondition(table, i, at)
   return (
     <div className="flex shrink-0 items-center gap-1">
       {children}
-      {mayNest(table, copy, i) && <Icon called={t('box.copy')} of={said} icon={Copy} onPress={() => { onTable(copy, { at: undefined }) }} />}
+      {nests(copy) && <Icon called={t('box.copy')} of={said} icon={Copy} onPress={() => { onTable(copy, { at: undefined }) }} />}
       <Icon called={t('box.take')} of={said} icon={Trash2} onPress={() => { onTable(takeAt(table, at), { at: undefined }) }} />
     </div>
   )
 }
 
 function Condition({ at, node, isInNone }: { at: string; node: unknown; isInNone: boolean }) {
-  const { table, i, place, names, effect, open, so, mayRead, operations, actions, turn, onOpen, onTable } = useWhole()
+  const { table, i, place, names, effect, open, so, mayRead, operations, actions, turn, nests, onOpen, onTable } = useWhole()
   const called = useNamed()
   const changing = use(ChangingContext)
   const isOpen = open === at
@@ -113,7 +115,7 @@ function Condition({ at, node, isInNone }: { at: string; node: unknown; isInNone
               {t(isOpen ? 'box.close' : 'line.change')}
             </Button>
           )}
-          {!isBlank(node) && mayNest(table, wrapped, i) && (
+          {!isBlank(node) && nests(wrapped) && (
             <Button type="button" variant="ghost" size="sm" aria-label={`${t('box.group')}: ${said}`} onClick={() => { onTable(wrapped, { at: `${at}/any/1` }) }}>
               <FolderPlus aria-hidden="true" />
               {t('box.group')}
@@ -138,7 +140,7 @@ const HOWS: readonly Together[] = ['all', 'any', 'none']
 
 /** Another condition, and another group, at the end of a list of them. */
 export function Adds({ add }: { /** The table with one more at the end of this list, and the place of it. */ add: (node: unknown) => readonly [table: unknown, at: string] }) {
-  const { table, i, onTable } = useWhole()
+  const { nests, onTable } = useWhole()
   const [more, at] = add(BLANK)
   const [group, groupAt] = add({ any: [BLANK] })
   return (
@@ -147,7 +149,7 @@ export function Adds({ add }: { /** The table with one more at the end of this l
         <Plus aria-hidden="true" />
         {t('line.add-condition')}
       </Button>
-      {mayNest(table, group, i) && (
+      {nests(group) && (
         <Button type="button" variant="ghost" size="sm" onClick={() => { onTable(group, { at: `${groupAt}/any/0` }) }}>
           <FolderPlus aria-hidden="true" />
           {t('box.add-group')}
@@ -158,7 +160,7 @@ export function Adds({ add }: { /** The table with one more at the end of this l
 }
 
 function GroupOf({ at, isInNone }: { at: string; isInNone: boolean }) {
-  const { table, i, onTable } = useWhole()
+  const { table, nests, onTable } = useWhole()
   const id = useId()
   const group = groupIn(literalAt(table, at))
   if (group === undefined) return null
@@ -171,7 +173,7 @@ function GroupOf({ at, isInNone }: { at: string; isInNone: boolean }) {
           <span id={id} className="sr-only">{said}</span>
           <NativeSelect aria-label={t('box.how')} value={group.how} onChange={(event) => { const how = HOWS.find((one) => one === event.target.value); if (how !== undefined) onTable(regroupAt(table, at, how), { at: undefined }) }}>
             {HOWS.map((how) => {
-              const fits = mayNest(table, regroupAt(table, at, how), i)
+              const fits = nests(regroupAt(table, at, how))
               return <NativeSelectOption key={how} value={how} disabled={!fits}>{fits ? t(`box.${how}`) : t('box.too-deep', { how: t(`box.${how}`) })}</NativeSelectOption>
             })}
           </NativeSelect>
