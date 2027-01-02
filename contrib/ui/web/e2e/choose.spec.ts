@@ -5,7 +5,7 @@
 // stand on each other, so this is one way through one shop, in the window that the Go test names.
 import type { Page } from '@playwright/test'
 import { addMember, choice, chooseFor, go, heading, looksRight, main, openTo, putInForce, readIt, tick } from './choose'
-import { call, expect, field, send, tellsOfTyping, test, typeAndKeep } from './page'
+import { call, expect, field, send, test } from './page'
 
 const [width = 1440, height = 900] = (process.env['Z0_E2E_WINDOW'] ?? '').split('x').map(Number)
 test.use({ viewport: { width, height } })
@@ -477,7 +477,6 @@ test.describe('Invoices due', () => {
   if (url !== undefined) test.use({ baseURL: url })
 
   test('one owner sets up the daily check by hand, goes back after a refusal and retries a lost answer', async ({ page, watch }) => {
-    await tellsOfTyping(page)
     test.setTimeout(180_000)
     watch.forgive(/412|connection|network|lost|failed to load/i)
     await chooseFor(page, 'invoice', 'invoices')
@@ -521,14 +520,15 @@ test.describe('Invoices due', () => {
     await page.goto('/app/decision_versions/new') // (a line is new, so the whole table is given)
     await main(page).getByRole('combobox').click()
     await page.getByRole('option', { name: /invoices/i }).click()
-    await expect(main(page).getByRole('combobox')).toHaveText(/invoices/i) // (the form takes the choice in, and what is typed before that goes with it)
+    await expect(main(page).getByRole('combobox')).toHaveText(/invoices/i)
+    await expect(main(page).getByRole('combobox')).toBeFocused() // (the focus comes back to it when its box has faded, and takes what is typed until then)
     const table = parent['table'] as { rows: { key: string; when: object }[] }
     // Keep the limits on payment and on finished records. The daily check
     // alone may mark an invoice overdue without a person at the keyboard.
     const rows = table.rows.map((row) => row.key === 'a-person-decides'
       ? { ...row, when: { all: [row.when, { field: '$actor.id', ne: last(flow) }] } }
       : row)
-    await typeAndKeep(field(page, 'Table'), JSON.stringify({ ...table, rows: [...rows, {
+    await field(page, 'Table').fill(JSON.stringify({ ...table, rows: [...rows, {
       key: 'daily', when: { all: [{ field: '$actor.id', eq: last(flow) }, { field: '$request.action', in: ['list', 'get', 'overdue'] }] }, then: { effect: 'allow' },
     }] }))
     await send(page, 'Create')

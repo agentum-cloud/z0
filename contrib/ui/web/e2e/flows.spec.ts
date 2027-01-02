@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test'
 import { ask, askAndApprove, button, call, change, newVersion, open, phoneOf, settled, title, toast, vote, yes } from './erp'
 import { FLOW_SCREENS, giveAddress, largerCompanies, loseTheAnswer, runOn, stoppedOrder, stoppedQuote } from './flows'
 import { lookAtAll } from './looks'
-import { call as sessionCall, choose, expect, onPhone, pressEveryControl, tellsOfTyping, test, typeAndKeep } from './page'
+import { call as sessionCall, choose, expect, onPhone, pressEveryControl, test } from './page'
 
 const id = (path: string) => path.replace(/^.*\//, '')
 const main = (page: Page) => page.getByRole('main')
@@ -249,7 +249,6 @@ for (const screen of FLOW_SCREENS) {
 }
 
 test('the table of a rule is typed in the form of a version, saved and read back', async ({ page }) => {
-  await tellsOfTyping(page)
   const name = 'sample-' + String(Date.now())
   const parent = await call(page, 'owner', 'POST', '/decisions', { name, title: name })
   const table = {
@@ -272,9 +271,11 @@ test('the table of a rule is typed in the form of a version, saved and read back
   await expect(option).toBeVisible()
   await option.click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: 'Decision' })).toHaveText(name)
+  const picked = page.getByRole('combobox', { name: 'Decision' })
+  await expect(picked).toHaveText(name)
+  await expect(picked).toBeFocused() // (the focus comes back to it when its box has faded, some 200 ms after the choice, and takes what is typed until then)
   const typed = main(page).locator('textarea').first()
-  await typeAndKeep(typed, JSON.stringify(table))
+  await typed.fill(JSON.stringify(table))
   const sent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/decision_versions'), { timeout: 8000 })
   await page.getByRole('button', { name: 'Create', exact: true }).click()
   const response = await sent

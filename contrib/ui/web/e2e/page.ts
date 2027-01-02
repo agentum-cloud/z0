@@ -4,7 +4,7 @@
 // What every browser test shares: a page that is watched (a violation of the policy, an error of the console or of a script fails the test,
 // wherever it came from), the people who sign in, the screens, and the measures of a screen.
 import { randomUUID } from 'node:crypto'
-import { type Locator, type Page, test as base, expect } from '@playwright/test'
+import { type Page, test as base, expect } from '@playwright/test'
 
 /**
  * The testers of examples/orders/webui_test.go: alice wrote every record the app begins with, carol reads two fields of an order and has no customer, dave may
@@ -1020,37 +1020,3 @@ export function geometry(page: Page): Promise<string[]> {
     return faults
   }, PANEL)
 }
-
-/**
- * Types a text in a box and sees that it stays there. Twice, on a slow machine alone, a box was empty a moment after it was filled, and why is not known: so what
- * happened to it is told where that comes again. Call `tellsOfTyping` before the page is opened.
- */
-export async function typeAndKeep(box: Locator, text: string) {
-  await box.fill(text)
-  await box.page().waitForTimeout(300) // (a wait for the text would be content with a text that goes again)
-  const held = await box.inputValue()
-  if (held !== text) throw new Error(`the box lost what was typed in it, and holds ${String(held.length)} letters: ${JSON.stringify(await box.page().evaluate(() => (window as unknown as { told?: unknown[] }).told?.slice(-40)))}`)
-}
-/** Keeps what happens to the boxes of a page: what has the focus, what is typed, what a script sets, and which come and go. */
-export const tellsOfTyping = (page: Page) =>
-  page.addInitScript(() => {
-    const told: unknown[] = []
-    ;(window as unknown as { told: unknown[] }).told = told
-    const numbers = new WeakMap<Element, number>()
-    let last = 0
-    const say = (what: string, of: EventTarget | null) => {
-      if (!(of instanceof Element)) return
-      if (!numbers.has(of)) numbers.set(of, ++last)
-      told.push([Math.round(performance.now()), what, `${of.tagName}${String(numbers.get(of))}`])
-    }
-    for (const kind of ['focusin', 'focusout', 'beforeinput', 'input']) addEventListener(kind, (event) => { say(kind, event.target) }, true)
-    const value = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
-    if (value !== undefined) Object.defineProperty(HTMLTextAreaElement.prototype, 'value', { ...value, set(text: string) { say(`set to ${String(text.length)}`, this as Element); value.set?.call(this, text) } })
-    new MutationObserver((all) => {
-      for (const { addedNodes, removedNodes } of all) {
-        for (const [what, nodes] of [['came', addedNodes], ['went', removedNodes]] as const) {
-          for (const node of nodes) if (node instanceof Element) for (const box of [node, ...node.querySelectorAll('textarea')]) if (box.matches('textarea')) say(what, box)
-        }
-      }
-    }).observe(document, { childList: true, subtree: true })
-  })
