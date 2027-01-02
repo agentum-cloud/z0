@@ -37,7 +37,7 @@ async function appOf(): Promise<FlowPages> {
   const readables = new Map(await Promise.all(names.map(async (name) => [name, readablesOf(await got(`/catalogue.json?view=rule&resource=${name}`))] as const)))
   const listOf = (name: string) => catalogue.resources.get(name)?.path
   const terms = { one: undefined, oneOf: spaced, fieldsOf: (name: string) => pages.get(name)?.fields ?? [], many: (name: string) => manyOf(catalogue, name), listOf, at: (path: string) => [...catalogue.resources].find(([, one]) => one.path === path)?.[0], acts: (name: string) => catalogue.resources.get(name)?.actor === true, operationOf: (id: string) => catalogue.operations.get(id) }
-  return { catalogue, pages, readables, terms }
+  return { catalogue, pages, readables, terms, isShort: false }
 }
 const readingOf = (app: FlowPages, definition: unknown): Pick<Build, 'app' | 'definition' | 'draft' | 'items'> => ({ app, definition, draft: readFlow(JSON.stringify(definition)) ?? expect.fail('no flow'), items: itemsIn(definition) ?? [] })
 
@@ -109,7 +109,7 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
       if (field.type === 'bool') return true
       if (field.type === 'ref') return ID
       const name: FlowName = { field: 'x', from: 'record', kind: field.type, empty: false, cmps: [], refused: [] }
-      return field.type === 'json' ? undefined : typedValue(field.type === 'string' ? '$5' : given(name, NOWHERE))
+      return field.type === 'json' ? { literal: { any: ['$5', 1, null] } } : typedValue(field.type === 'string' ? '$5' : given(name, NOWHERE))
     }
     const steps: object[] = []
     const isOffered = (one: Operation) => isCallable(one) && !(one.resource === resource && one.name === 'create') && app.terms.listOf(one.resource) !== undefined
@@ -152,12 +152,26 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
       [{ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', operationId: 'sing' }] }, '/steps/0/operationId'],
       [{ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', when: { not: { all: [{ any: [{ not: { any: [big] } }] }] } }, delay: '1h' }] }, '/steps/0/when'],
       [{ steps: [] }, '/steps'],
+      // a wait for another record than the one that starts the flow by now, and a field of any JSON with what is none
+      [{ trigger: { type: 'estate.create' }, steps: [{ stepId: 'a', wait: { record: { resource: 'invoice', id: '$input.id' }, until: { field: 'status', eq: 'approved' } } }] }, '/steps/0/wait/record/id'],
+      [{ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', operationId: 'create_approval_request', requestBody: { operation: 'approve_invoice', record_id: ID, input: '{"id":1}', expires_at: { now: '24h' } } }] }, '/steps/0/requestBody/input'],
+      // a step that is read and does not say any more how it ended
+      [{ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', wait: { record: { resource: 'invoice', id: '$input.id' }, until: { field: 'status', eq: 'approved' } } }, { stepId: 'b', when: { field: '$steps.a.code', ne: null }, delay: '1h' }] }, '/steps/1/when/field'],
     ] as const) {
       const { draft } = readingOf(app, definition)
       const [mine] = faultsIn(definition, draft, app, app.pages)
       expect(mine?.at, JSON.stringify(definition)).toBe(at)
       const said = await faultsOf(definition)
       expect(said.some((one) => one.startsWith(`/definition${at}`)), `${at}: ${said.join()}`).toBe(true)
+    }
+    // what a step gives that may be refused, as it expects, is there once it is asked that it went through: until then the save takes it, and the page has a word for it
+    const made_ = product('a', 'x', { expect: ['unique_conflict'], ...keeps })
+    for (const [when, isThere] of [[undefined, false], [{ field: '$steps.a.code', ne: null }, false], [{ any: [{ field: '$steps.a.code', eq: null }, big] }, false], [{ field: '$steps.a.code', eq: null }, true], [{ all: [big, { field: '$steps.a.code', eq: null }] }, true], [{ not: { field: '$steps.a.code', ne: null } }, true]] as const) {
+      const definition = { trigger: { type: 'invoice.create' }, steps: [made_, product('b', '$steps.a.called', when === undefined ? {} : { when })] }
+      const { draft } = readingOf(app, definition)
+      expect(namesBefore(app, definition, draft, 1, when).some(({ field }) => field === '$steps.a.called'), JSON.stringify(when)).toBe(isThere)
+      expect(faultsIn(definition, draft, app, app.pages).map(({ at, is }) => [at, is])).toEqual(isThere ? [] : [['/steps/1/requestBody/name', 'note']])
+      expect(await faultsOf(definition)).toEqual([])
     }
     // and a condition of a step alone, as deep as the page takes it
     const edit = setWhen({ trigger: { type: 'invoice.create' }, steps: [{ stepId: 'a', delay: '1h' }] }, 0, { not: { all: [{ any: [{ not: big }] }] } })

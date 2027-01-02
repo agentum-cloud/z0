@@ -501,18 +501,20 @@ Use Check again after a rule changes. Review and activate one version at a time.
 | You want | Do this |
 |---|---|
 | say what starts it | the first card: something that happens to a record, and only which ones; the clock, on some days at an hour in a time zone; or somebody by hand |
-| add a step | a plus, between two steps or in a way of an "if": **Call an action**, **Wait for a state**, **Wait a while**, or **If, else** |
-| say what an action is given | type a value, or **Take it from…** a field of the record that started the flow, or what an earlier step gave. Only what is there by then, and fits the field, is in the list |
+| add a step | on an empty flow one of the buttons, then a plus, between two steps or in a way of an "if": **Call an action**, **Wait for a state**, **Wait a while**, or **If, else** |
+| say what an action is given | type a value, or **Take it from…** a field of the record that started the flow, or what an earlier step gave. Only what is there by then, and fits the field, is in the list. A field of any JSON takes what you write |
 | take another way sometimes | **If, else**, then **Add an "else if"** or **Add an "else"**. A way is moved or taken away with its steps |
 | call a step something else | **What the step is called**. Every place that reads the step follows |
 | take something back | **Undo**, one change at a time |
 
 - A field of the record that started the flow is what it was then. A step that looks at the record reads it as it is by now.
+- A step whose refusal is expected gives something only where it went through. Ask that of the step that reads it, and its fields are in the list.
 - Where nobody can tell whether the condition of a way is so, the run stops at that step. It does not take the else.
 - An "if" does not stand in an "if", and conditions nest four levels deep. The page says so where it would be more, and changes nothing.
 - A step that the page has no form for, such as one that is done for each record of a list, is drawn and kept as it is. **Exactly as it is written** has the text of a step, of the start and of the whole flow, and takes a changed one.
-- What is wrong or still to be said stands at its step and field, and counts at the top. The flow is saved once nothing is left. What the service refuses leads to its place too.
-- **May the flow do it?** says where the rule in force refuses an action to the flow on every record. It grants nothing. The report of the saved version says the rest.
+- What is wrong or still to be said stands at its step and field, and counts at the top from the first change on. The flow is saved once nothing is left. What the service refuses leads to its place too.
+- **May the flow do it?** says where the rule in force refuses an action to the flow on every record, and of a wait whether it may see the record. It grants nothing. The report of the saved version says the rest.
+- A flow cannot be tried before it is in force.
 - What you changed is kept in this tab until you save it or drop it.
 
 ### Runs of a flow

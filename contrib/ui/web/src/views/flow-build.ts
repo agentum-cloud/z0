@@ -2,21 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the parts of the page on which a flow is changed are given (flow-edit.tsx): the definition as it is now, what is read of it, and the ways to change it.
-import { createContext, use } from 'react'
+import { createContext, use, useState } from 'react'
 import { t } from '../i18n'
-import { type Edit, type Here, type Item, type Target, freeName, isGiven } from '../logic/flow-edit'
+import { type Edit, type Here, type Item, type Target, armsIn, freeName, heresIn, isGiven, itemsIn } from '../logic/flow-edit'
 import type { FlowFault } from '../logic/flow-faults'
 import { type FlowName, keeping, namesAtStart, namesBefore, namesWaited } from '../logic/flow-names'
 import type { FlowPages } from '../logic/flow-read'
 import { type FlowTerms, calledStep, flowPlace, startedBy, triggerOf } from '../logic/flow-words'
 import { spaced, textOf, words } from '../logic/fields'
 import { type Place, isObject } from '../logic/words'
-import type { FlowDraft } from '../sdk'
+import { type FlowDraft, canonicalJson } from '../sdk'
 
 /** What starts the flow is chosen as a step is; no step has this key. */
 export const START = 'start:'
-/** Where the keyboard goes on: at the card of what is chosen, in its form, or at a place of the definition in it. */
-export type Aim = { readonly to: 'card' | 'form' } | { readonly to: 'place'; readonly at: string }
+/** Where the keyboard goes on: at the card of what is chosen, at the button that moved it, in its form, or at a place of the definition in it. */
+export type Aim = { readonly to: 'card' | 'form' } | { readonly to: 'move'; readonly by: 1 | -1 } | { readonly to: 'place'; readonly at: string }
 export interface Then {
   /** What is chosen then. */
   readonly chosen?: string
@@ -41,8 +41,6 @@ export interface Build {
   readonly items: readonly Item[]
   readonly faults: readonly FlowFault[]
   readonly chosen: string
-  /** How often something was taken back: what was typed in a box goes with it. */
-  readonly turn: number
   readonly onChoose: (key: string, aim?: Aim) => void
   /** Another definition, or why there is none. */
   readonly onEdit: (edit: Edit, then?: Then) => void
@@ -60,6 +58,23 @@ export function useBuild(): Build {
   const build = use(BuildContext)
   if (build === undefined) throw new Error('a part of a flow stands on its page')
   return build
+}
+
+/**
+ * The number of a box that holds a text of its own while somebody types in it, and what it gave last: where the definition has another value there, whoever changed it, the box
+ * begins anew with that (as its `key`).
+ */
+export function useOwn(value: unknown): readonly [turn: number, gives: (value: unknown) => void] {
+  const now = canonicalJson(value ?? null)
+  const [own, setOwn] = useState({ gave: now, turn: 0 })
+  if (own.gave !== now) setOwn({ gave: now, turn: own.turn + 1 })
+  return [own.turn, (next) => { setOwn({ ...own, gave: canonicalJson(next ?? null) }) }]
+}
+/** What is chosen after an edit that makes an arm: its first step, which is still to be said. */
+export function firstNew(items: readonly Item[], edit: Edit): Then {
+  const was = new Set(heresIn(items).map(({ key }) => key))
+  const first = 'why' in edit ? undefined : heresIn(itemsIn(edit.definition) ?? []).find(({ key }) => !was.has(key))
+  return { aim: { to: 'form' }, ...(first === undefined ? {} : { chosen: first.key }) }
 }
 
 /** What is wrong at a place of the definition, and in it. */
@@ -89,13 +104,13 @@ export function made(definition: unknown, kind: Makes): Here['step'] {
 export type Reading = Pick<Build, 'app' | 'definition' | 'draft' | 'items'>
 /** What a condition of the flow may read where it stands, and what its names are called there. */
 export function readsAt({ app, definition, draft, items }: Reading, { to, key, part }: Target): { readonly names: readonly FlowName[]; readonly place: Place } {
-  const heres = items.flatMap((item) => ('here' in item ? [item.here] : item.arms.flatMap(({ steps }) => steps)))
+  const heres = heresIn(items)
   const here = heres.find((one) => one.key === key)
-  const arms = items.flatMap((item) => ('here' in item ? [] : item.arms.map(({ arm }) => arm)))
+  const arms = armsIn(items)
   const startOf = (of: number | undefined): number => { const item = items.find((one) => one.part === of); return item === undefined ? heres.length : 'here' in item ? item.here.index : (item.arms[0]?.arm.index ?? 0) }
   const waited = to === 'until' && isObject(here?.step['wait']) && isObject(here.step['wait']['record']) ? String(here.step['wait']['record']['resource']) : undefined
   // (what an arm asks is asked by the arms behind it too, and by steps of which each has a moment of its own)
-  const names = waited !== undefined ? namesWaited(app, waited) : to === 'criteria' ? namesAtStart(app, definition) : to === 'when' ? namesBefore(app, definition, draft, here?.index ?? 0, here?.arm?.holds) : namesBefore(app, definition, draft, startOf(to === 'case' ? arms.find((one) => one.key === key)?.part : part), undefined)
+  const names = waited !== undefined ? namesWaited(app, waited) : to === 'criteria' ? namesAtStart(app, definition) : to === 'when' ? namesBefore(app, definition, draft, here?.index ?? 0, here?.arm?.holds, here?.step['when']) : namesBefore(app, definition, draft, startOf(to === 'case' ? arms.find((one) => one.key === key)?.part : part), undefined)
   const place = flowPlace(keeping(definition, names, () => true), app.terms, waited ?? startedBy(triggerOf(definition)))
   return { names, place: to === 'when' || to === 'criteria' ? place : { ...place, still: true } }
 }

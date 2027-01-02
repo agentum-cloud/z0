@@ -19,14 +19,15 @@ import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
 import { calledName, calledUnder } from '../logic/condition'
 import { fieldLabel, spaced, words } from '../logic/fields'
-import { type FlowFault, givenOf, typedValue } from '../logic/flow-faults'
+import { type FlowFault, givenOf, isLiteral, typedValue } from '../logic/flow-faults'
 import { type FlowName, fits } from '../logic/flow-names'
 import { startedBy, triggerOf, valueWords } from '../logic/flow-words'
 import { refOptions } from '../logic/refs'
 import { UNSAID } from '../logic/rule-edit'
 import { type Place, says } from '../logic/words'
-import type { FieldDoc } from '../sdk'
-import { calledKey, faultsAt, useBuild } from './flow-build'
+import { type FieldDoc, parseJson } from '../sdk'
+import { calledKey, faultsAt, useBuild, useOwn } from './flow-build'
+import { Written } from './flow-written'
 
 /** What is wrong there, or is still to be said, or to be known: the red is of the first alone. */
 export function FaultsOf({ of }: { of: readonly FlowFault[] }) {
@@ -107,9 +108,11 @@ interface ValueProps {
   children?: ReactNode
 }
 export function ValueField({ field, at, value, names, place, isName = false, onTake, onRemove, children }: ValueProps) {
-  const { faults, turn, definition } = useBuild()
+  const { faults, definition } = useBuild()
+  const [turn, gives] = useOwn(value)
   const id = useId()
   const given = givenOf(value)
+  const isJson = field.type === 'json' && (given.is === 'open' || isLiteral(value))
   const some = names.filter((name) => fits(field, name))
   const chosen = given.is === 'name' ? names.find((name) => name.field === given.name) : undefined
   const label = fieldLabel(field)
@@ -119,14 +122,16 @@ export function ValueField({ field, at, value, names, place, isName = false, onT
         <span id={id} className="font-medium wrap-anywhere"><bdi>{label}</bdi></span>
         {onRemove !== undefined && <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t('build.leave-out', { field: label })} onClick={onRemove}><X aria-hidden="true" /></Button>}
       </div>
-      {given.is === 'other' ? (
+      {isJson ? (
+        <Written now={isLiteral(value) ? JSON.stringify(value.literal, null, 2) : ''} label={label} isOpen onTake={(text) => { onTake({ literal: parseJson(text) }) }} />
+      ) : given.is === 'other' || field.type === 'json' ? (
         <>
           <div className="min-w-0 leading-7 wrap-anywhere"><ChangingContext value={undefined}><Draw of={says(...valueWords(place, '', field.name, value))} /></ChangingContext></div>
           <p className="text-xs text-muted-foreground">{t('build.as-written')}</p>
         </>
       ) : (
         <div className="flex min-w-0 flex-wrap items-start gap-2 *:max-w-full">
-          {given.is !== 'name' && !isName && <div className="min-w-40 flex-1"><Input key={turn} field={field} value={given.is === 'typed' ? given.value : UNSAID} label={label} onTake={(next, isTyped) => { onTake(typedValue(next), isTyped) }} /></div>}
+          {given.is !== 'name' && !isName && <div className="min-w-40 flex-1"><Input key={turn} field={field} value={given.is === 'typed' ? given.value : UNSAID} label={label} onTake={(next, isTyped) => { gives(typedValue(next)); onTake(typedValue(next), isTyped) }} /></div>}
           <Picker label={label} chosen={chosen} names={some} place={place} onPick={(name) => { onTake(name.field) }} onType={isName || given.is !== 'name' ? undefined : () => { onTake(UNSAID) }} />
         </div>
       )}

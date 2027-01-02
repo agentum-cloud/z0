@@ -3,7 +3,7 @@
 
 // The form of what is chosen of a flow: what starts it, a step, or an arm of an "if". What is changed is in the definition at once, at its place; nothing is kept here. What the
 // page has no form for is drawn, and changed as it is written.
-import { Check, ChevronRight, Plus, Trash2 } from 'lucide-react'
+import { Check, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, type RefObject, use, useId, useMemo, useState } from 'react'
 import { Several } from '../components/choices'
 import { Notes } from '../components/drawn'
@@ -12,30 +12,27 @@ import { Fault } from '../components/fault'
 import { Link } from '../components/link'
 import { ChangingContext } from '../components/rule-value'
 import { Button } from '../components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { Input } from '../components/ui/input'
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from '../components/ui/native-select'
-import { Textarea } from '../components/ui/textarea'
 import { listText, t } from '../i18n'
 import { calledAction } from '../logic/approvals'
 import type { Operation } from '../logic/catalogue'
 import { FactsContext, allOf, oneOf, titleOf } from '../logic/facts'
 import { fieldLabel, member, textOf, words } from '../logic/fields'
-import { type Arm, type Edit, type Here, addElse, armsIn, heresIn, nameOfWords, readersOf, removeStep, setStep, setTrigger, setWhen, without } from '../logic/flow-edit'
+import { type Arm, type Edit, type Here, armsIn, heresIn, nameOfWords, readersOf, removeStep, setStep, setTrigger, setWhen, without } from '../logic/flow-edit'
 import { LONGEST, bodyOf, givenOf, isCallable, isOfOne, kindOf, neverGiven } from '../logic/flow-faults'
 import { type FlowName, idField, keeping, namesBefore, statesIn, statesOf, untilOf } from '../logic/flow-names'
 import { isRefusedToFlow } from '../logic/flow-rights'
 import { type Step, calledStep, flowPlace, startOf, startedBy, stepWords, stepsOf, triggerOf } from '../logic/flow-words'
-import { read, slotOf } from '../logic/form'
 import { useLoad } from '../logic/load'
 import { heldOf, taken } from '../logic/rule-edit'
 import { RULES, editOfRule, readChoice, unreadOf } from '../logic/rule-read'
 import { calledDrawn, calledIn, isObject, rowsIn, treeOf } from '../logic/words'
-import { jsonAt, putJsonAt } from '../sdk'
-import { type Makes, START, calledKey, doesOf, faultsAt, made, nameFor, useBuild } from './flow-build'
+import { type Makes, START, type Then, calledKey, doesOf, faultsAt, made, nameFor, useBuild, useOwn } from './flow-build'
 import { ConditionOf } from './flow-conditions'
 import { KIND_NAMES } from './flow-steps'
 import { FaultsOf, ValueField } from './flow-value'
+import { AsWritten } from './flow-written'
 import { Small } from './rule-parts'
 
 type Json = Readonly<Record<string, unknown>>
@@ -48,50 +45,6 @@ function Part({ title, at, children }: { title: string; at?: string; children: R
       <h3 id={id} className="font-medium">{title}</h3>
       {children}
     </section>
-  )
-}
-
-/** What of a definition is changed as its text. What is no JSON, or has a member twice, is not taken. */
-export function AsWritten({ at, label, isOpen = false }: { at: string; label: string; isOpen?: boolean }) {
-  const { text, onText } = useBuild()
-  const now = jsonAt(text, at) ?? ''
-  return <Written now={now} label={label} isOpen={isOpen} onTake={(next) => { const whole = at === '' ? next : putJsonAt(text, at, next); if (whole !== undefined) onText(whole) }} />
-}
-const WRITTEN = slotOf({ name: 'definition', type: 'json', required: true })
-export function Written({ now, label, isOpen, onTake }: { now: string; label: string; isOpen: boolean; onTake: (text: string) => void }) {
-  const id = useId()
-  const [held, setHeld] = useState(now)
-  const [was, setWas] = useState(now)
-  const [fault, setFault] = useState<string>()
-  const [open, setOpen] = useState(isOpen)
-  // (it was changed elsewhere, or is taken: it stays open, with what is there now)
-  if (was !== now) {
-    setWas(now)
-    setHeld(now)
-    setFault(undefined)
-  }
-  return (
-    <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col items-start gap-2 border-t pt-4">
-      <CollapsibleTrigger asChild>
-        <Button type="button" variant="link" size="sm" className="group/written px-0 has-[>svg]:px-0">
-          {t('edit.exactly')}
-          <ChevronRight aria-hidden="true" className="transition-transform group-data-[state=open]/written:rotate-90" />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="flex w-full min-w-0 flex-col gap-2">
-        <Textarea aria-label={label} aria-invalid={fault !== undefined} aria-describedby={fault === undefined ? undefined : id} spellCheck={false} className="max-h-96 min-h-32 font-mono text-xs" value={held} onChange={(event) => { setHeld(event.currentTarget.value); setFault(undefined) }} />
-        {fault !== undefined && <Fault id={id}>{fault}</Fault>}
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" aria-disabled={held === now} className="aria-disabled:opacity-50" onClick={() => {
-            if (held === now) return
-            const found = read(WRITTEN, held)
-            if (found.fault !== undefined) setFault(found.fault)
-            else onTake(held)
-          }}>{t('edit.take')}</Button>
-          {held !== now && <Button type="button" variant="ghost" size="sm" onClick={() => { setHeld(now); setFault(undefined) }}>{t('edit.leave-it')}</Button>}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
   )
 }
 
@@ -121,7 +74,7 @@ function StartForm() {
   const resources = [...new Set(starting.map((one) => one.resource))].toSorted((a, b) => Number(facts.called.has(b)) - Number(facts.called.has(a)) || words(a).localeCompare(words(b)))
   const own = resources.filter((name) => allOf(facts).some((one) => one.resource === name))
   const is = trigger === undefined ? BY_HAND : isClock(trigger) ? CLOCK : isEvent(trigger) ? (resource ?? '') : AS_WRITTEN
-  const put = (next: unknown) => { onEdit({ definition: setTrigger(definition, next) }) }
+  const put = (next: unknown, then?: Then) => { onEdit({ definition: setTrigger(definition, next) }, then) }
   const eventsOf = (name: string) => starting.filter((one) => one.resource === name).toSorted((a, b) => Number(b.name === 'create') - Number(a.name === 'create'))
   const group = (label: string, some: readonly string[]) => some.length > 0 && <NativeSelectOptGroup label={label}>{some.map((name) => <NativeSelectOption key={name} value={name}>{words(name)}</NativeSelectOption>)}</NativeSelectOptGroup>
   const id = useId()
@@ -160,7 +113,7 @@ function StartForm() {
           <Small>{t('build.input-what', { one: oneOf(facts, is) })}</Small>
           {(trigger as Json)['fields'] !== undefined && <Kept notes={startOf(definition, app.terms).notes.filter(({ name }) => name.trim() === 'fields')} />}
           <Part title={t('flow.only-when')}>
-            <ConditionOf target={CRITERIA} at="/trigger/criteria" none={t('build.always-starts')} taken={() => { put(without(trigger as Json, 'criteria')) }} />
+            <ConditionOf target={CRITERIA} at="/trigger/criteria" none={t('build.always-starts')} taken={() => { put(without(trigger as Json, 'criteria'), { aim: { to: 'place', at: '/trigger/criteria' } }) }} />
           </Part>
         </>
       )}
@@ -204,6 +157,11 @@ function NameOf({ id }: { id: string }) {
   const { onRename, draft } = useBuild()
   const box = useId()
   const [held, setHeld] = useState(words(id))
+  const [was, setWas] = useState(id)
+  if (was !== id) {
+    setWas(id)
+    setHeld(words(id))
+  }
   const name = nameOfWords(held)
   const isOther = name !== id
   const fault = name === '' ? t('build.name-none') : isOther && draft.steps.includes(name) ? t('build.name-taken') : isOther && draft.rename(id, name) === undefined ? t('build.name-not') : undefined
@@ -225,7 +183,7 @@ interface StepProps {
   /** The definition as it would be were all of them kept, by which each is called what it is. */
   named: unknown
   /** Puts another step in its place. */
-  onPut: (step: Json, typed?: string) => void
+  onPut: (step: Json, then?: Then) => void
 }
 
 /** What is chosen of a step: what it does, when, and under what name. */
@@ -235,11 +193,12 @@ function StepForm({ here }: { here: Here }) {
   const at = `/steps/${String(index)}`
   const kind = kindOf(step, app)
   const names = useMemo(() => namesBefore(app, definition, draft, index, step['when']), [app, definition, draft, index, step])
-  const onPut = (next: Json, typed?: string) => { onEdit({ definition: setStep(definition, index, next) }, { names, ...(typed === undefined ? {} : { typed }) }) }
+  const onPut = (next: Json, then: Then = {}) => { onEdit({ definition: setStep(definition, index, next) }, { names, ...then }) }
   const isNamed = !here.key.startsWith('#')
   const isFirst = arm?.index === index
   const said = useMemo(() => stepWords(definition, stepsOf(definition)[index] as Step, app.terms), [definition, index, app.terms])
-  const notes = kind === undefined ? said.notes : said.notes.filter(({ name }) => / (undo|end|more|compensate more)$/.test(name))
+  // (the lines of a rule that are expected are pressed below; any other refusal that is normal is kept)
+  const notes = kind === undefined ? said.notes : said.notes.filter(({ name, is }) => / (undo|end|more|compensate more)$/.test(name) || (kind === 'call' && / expects \d+$/.test(name) && !isRow(is)))
   const named = useMemo(() => keeping(definition, names, () => true), [definition, names])
   const props = { here, at, names, named, onPut }
   return (
@@ -250,12 +209,12 @@ function StepForm({ here }: { here: Here }) {
       {kind === 'open' && <Becomes here={here} />}
       {kind === 'call' && <CallForm {...props} />}
       {kind === 'wait' && <WaitForm {...props} />}
-      {kind === 'delay' && <Span label={t('build.how-long')} at={`${at}/delay`} value={String(step['delay'])} onTake={(delay) => { onPut({ ...step, delay }, `${at}/delay`) }} />}
+      {kind === 'delay' && <Span label={t('build.how-long')} at={`${at}/delay`} value={String(step['delay'])} onTake={(delay) => { onPut({ ...step, delay }, { typed: `${at}/delay` }) }} />}
       {kind !== undefined && (
         <Part title={t(arm === undefined ? 'flow.only-when' : 'build.only-beside')}>
           {isFirst ? <Small>{t('build.first-of-arm')}</Small> : (
             <>
-              <ConditionOf target={{ to: 'when', key: here.key }} at={`${at}/when`} none={t(arm === undefined ? 'build.always' : 'build.always-in-arm')} taken={() => { onEdit(setWhen(definition, index, undefined)) }} />
+              <ConditionOf target={{ to: 'when', key: here.key }} at={`${at}/when`} none={t(arm === undefined ? 'build.always' : 'build.always-in-arm')} taken={() => { onEdit(setWhen(definition, index, undefined), { aim: { to: 'place', at: `${at}/when` } }) }} />
               {here.when === undefined && <Ends here={here} />}
             </>
           )}
@@ -283,7 +242,7 @@ function Ends({ here }: { here: Here }) {
   return (
     <div className="flex flex-wrap gap-2">
       {names.flatMap(({ field }) => [{ field, ne: null }, { field, eq: null }]).map((when) => (
-        <Button key={JSON.stringify(when)} type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full text-left whitespace-normal" onClick={() => { onEdit(setWhen(definition, here.index, when)) }}>
+        <Button key={JSON.stringify(when)} type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full text-left whitespace-normal" onClick={() => { onEdit(setWhen(definition, here.index, when), { aim: { to: 'place', at: `/steps/${String(here.index)}/when` } }) }}>
           <Plus aria-hidden="true" />
           {calledDrawn(treeOf(place, when))}
         </Button>
@@ -310,12 +269,13 @@ function Becomes({ here: { index, step } }: { here: Here }) {
 const SPAN = { at: '', is: 'span' } as const
 /** A length of time of the definition. */
 function Span({ label, at, value, most, onTake }: { label: string; at: string; value: string; most?: number; onTake: (value: string) => void }) {
-  const { faults, turn } = useBuild()
+  const { faults } = useBuild()
+  const [turn, gives] = useOwn(value)
   const mine = faultsAt(faults, at)
   return (
     <fieldset data-field={at} className="flex min-w-0 flex-col gap-2">
       <legend className="pb-2 font-medium">{label}</legend>
-      <DurationInput key={turn} field={{ name: 'span', type: 'duration', minimum: 1000, maximum: most ?? LONGEST }} held={heldOf(SPAN, value)} onChange={(next) => { const got = taken(SPAN, next, '24h'); onTake('fault' in got ? '' : String(got.value)) }} onBlur={() => undefined} inputRef={null} invalid={mine.length > 0} needed />
+      <DurationInput key={turn} field={{ name: 'span', type: 'duration', minimum: 1000, maximum: most ?? LONGEST }} held={heldOf(SPAN, value)} onChange={(next) => { const got = taken(SPAN, next, '24h'); const text = 'fault' in got ? '' : String(got.value); gives(text); onTake(text) }} onBlur={() => undefined} inputRef={null} invalid={mine.length > 0} needed />
       <FaultsOf of={mine} />
     </fieldset>
   )
@@ -329,9 +289,11 @@ function WaitForm({ here, at, names, named, onPut }: StepProps) {
   const wait = step['wait'] as Json
   const record = isObject(wait['record']) ? wait['record'] : {}
   const resource = typeof record['resource'] === 'string' ? record['resource'] : ''
-  const put = (next: Json, typed?: string) => { onPut({ ...step, wait: { ...wait, ...next } }, typed) }
+  const put = (next: Json, then?: Then) => { onPut({ ...step, wait: { ...wait, ...next } }, then) }
   const ids = names.filter(({ kind, list, field }) => kind === 'ref' && list !== undefined && app.terms.at(list) !== undefined && !/\.(created|updated)_by$/.test(field)).toSorted((a, b) => Number(b.field.endsWith('.id')) - Number(a.field.endsWith('.id')))
   const given = givenOf(record['id'])
+  const about = given.is === 'name' ? ids.find(({ field }) => field === given.name) : undefined
+  const isAbout = about !== undefined && app.terms.at(about.list ?? '') === resource
   const page = app.pages.get(resource)
   const fields = page === undefined ? [] : statesIn(page)
   const waited = statesOf(wait['until'])
@@ -343,12 +305,12 @@ function WaitForm({ here, at, names, named, onPut }: StepProps) {
     <>
       <div data-field={`${at}/wait/record`} className="flex min-w-0 flex-col gap-2">
         <label htmlFor={id} className="font-medium">{t('build.which-record')}</label>
-        <NativeSelect id={id} value={given.is === 'name' ? given.name : ''} onChange={({ target: { value } }) => {
+        <NativeSelect id={id} value={isAbout ? about.field : ''} onChange={({ target: { value } }) => {
           const name = ids.find((one) => one.field === value)
           const next = app.terms.at(name?.list ?? '')
           if (next !== undefined) put({ record: { resource: next, id: value }, ...(next === resource ? {} : { until: undefined }) })
         }}>
-          {(given.is !== 'name' || !ids.some(({ field }) => field === given.name)) && <NativeSelectOption value={given.is === 'name' ? given.name : ''}>{given.is === 'name' ? given.name : t('form.choose')}</NativeSelectOption>}
+          {!isAbout && <NativeSelectOption value="">{given.is === 'name' && about === undefined ? given.name : t('form.choose')}</NativeSelectOption>}
           {ids.map((name) => <NativeSelectOption key={name.field} value={name.field}>{place.flow?.named(name.field.slice(0, name.field.lastIndexOf('.')), name.field.slice(name.field.lastIndexOf('.') + 1))?.said ?? name.field}</NativeSelectOption>)}
         </NativeSelect>
         {ids.length === 0 && <Small>{t('build.no-records')}</Small>}
@@ -368,16 +330,19 @@ function WaitForm({ here, at, names, named, onPut }: StepProps) {
         </Part>
       )}
       {wait['deadline'] === undefined ? (
-        <Span label={t('flow.at-most')} at={`${at}/wait/timeout`} value={typeof wait['timeout'] === 'string' ? wait['timeout'] : ''} most={LONGEST} onTake={(timeout) => { put({ timeout }, `${at}/wait/timeout`) }} />
+        <Span label={t('flow.at-most')} at={`${at}/wait/timeout`} value={typeof wait['timeout'] === 'string' ? wait['timeout'] : ''} most={LONGEST} onTake={(timeout) => { put({ timeout }, { typed: `${at}/wait/timeout` }) }} />
       ) : <Kept notes={stepWords(definition, stepsOf(definition)[here.index] as Step, app.terms).notes.filter(({ name }) => name.endsWith(' at-most'))} />}
       {wait['deadline'] === undefined && wait['timeout'] === undefined && <Small>{t('flow.as-set')}</Small>}
       <Part title={t('build.when-over')} at={`${at}/expect`}>
         <Several label={t('build.when-over')} chosen={[isOn ? 'on' : 'stop']} choices={[{ value: 'on', label: t('build.goes-on') }, { value: 'stop', label: t('build.stops') }]} onPick={(value) => { if ((value === 'on') !== isOn) onPut(value === 'on' ? { ...step, expect: ['wait_timeout'] } : { ...step, expect: undefined }) }} />
         <Small>{t(isOn ? 'build.goes-on-what' : 'build.stops-what')}</Small>
       </Part>
+      {resource !== '' && <OfTheRule key={resource} resource={resource} needed={ONLY_SEEN} />}
     </>
   )
 }
+
+const ONLY_SEEN = ['get']
 
 // ---- A call
 
@@ -404,10 +369,13 @@ function CallForm({ here, at, names, named, onPut }: StepProps) {
     const { stepId, when, end } = step
     const onRecord = isOfOne(operationOf) ? { parameters: { id: operationOf.resource === startedBy(trigger) ? '$input.id' : operationOf.resource === known?.resource && isObject(step['parameters']) ? step['parameters']['id'] : {} } } : {}
     const outputs = operationOf.resource === known?.resource && step['outputs'] !== undefined && !['delete', 'erase'].includes(operationOf.name) ? { outputs: step['outputs'] } : {}
-    const next = { stepId, ...(when === undefined ? {} : { when }), operationId: picked, ...onRecord, ...outputs, ...(end === undefined ? {} : { end }) }
+    // (a refusal by a line is one of the rule that this action had)
+    const expect = Array.isArray(step['expect']) ? (step['expect'] as unknown[]).filter((one) => !isRow(one)) : []
+    const next = { stepId, ...(when === undefined ? {} : { when }), operationId: picked, ...onRecord, ...outputs, ...(expect.length === 0 ? {} : { expect }), ...(end === undefined ? {} : { end }) }
     const name = nameFor(definition, step, next, app.terms)
     onEdit({ definition: setStep(definition, here.index, next) }, { ...(name === stepId ? {} : { renamed: [String(stepId), name] }), chosen: name, aim: { to: 'place', at: `${at}/operationId` } })
   }
+  const isNever = (one: Operation): boolean => { const whole = app.pages.get(one.resource)?.operations.get(one.id); return whole !== undefined && neverGiven(whole).length > 0 }
   return (
     <>
       <div data-field={`${at}/operationId`} className="flex min-w-0 flex-col gap-2">
@@ -416,7 +384,7 @@ function CallForm({ here, at, names, named, onPut }: StepProps) {
           {!all.some((one) => one.id === id) && <NativeSelectOption value={id}>{id === '' ? t('form.choose') : calledStep(id, app.terms)}</NativeSelectOption>}
           {resources.map((resource) => (
             <NativeSelectOptGroup key={resource} label={titleOf(facts, resource)}>
-              {all.filter((one) => one.resource === resource).toSorted((a, b) => order(a) - order(b)).map((one) => <NativeSelectOption key={one.id} value={one.id}>{calledStep(one.id, app.terms)}</NativeSelectOption>)}
+              {all.filter((one) => one.resource === resource).toSorted((a, b) => order(a) - order(b)).map((one) => <NativeSelectOption key={one.id} value={one.id} disabled={isNever(one)}>{calledStep(one.id, app.terms)}</NativeSelectOption>)}
             </NativeSelectOptGroup>
           ))}
         </NativeSelect>
@@ -425,7 +393,7 @@ function CallForm({ here, at, names, named, onPut }: StepProps) {
       </div>
       {operation !== undefined && <Sends here={here} at={at} names={names} named={named} onPut={onPut} operation={operation} place={place} />}
       {operation !== undefined && <StateLeft here={here} operation={operation} />}
-      {operation !== undefined && <OfTheRule key={`${operation.resource} ${operation.name}`} step={step} at={at} operation={operation} onPut={onPut} />}
+      {operation !== undefined && <OfTheRule key={`${operation.resource} ${operation.name}`} resource={operation.resource} needed={operation.name !== 'get' && isOfOne(operation) ? ['get', operation.name] : [operation.name]} refusals={{ step, at, onPut }} />}
     </>
   )
 }
@@ -436,35 +404,35 @@ function Sends({ here: { step }, at, names, onPut, operation, place }: StepProps
   const body = isObject(step['requestBody']) ? step['requestBody'] : {}
   const list = app.terms.listOf(operation.resource)
   const fields = bodyOf(operation)
-  const shown = fields.filter(({ name, required }) => required === true || body[name] !== undefined)
-  const more = fields.filter((field) => !shown.includes(field) && field.type !== 'json')
+  const shown = fields.filter(({ name, required }) => required === true || Object.hasOwn(body, name))
+  const more = fields.filter((field) => !shown.includes(field))
   const never = neverGiven(operation)
-  const send = (name: string, value: unknown, typed?: string) => {
+  const send = (name: string, value: unknown, then?: Then) => {
     const next = Object.fromEntries(Object.entries({ ...body, [name]: value }).filter(([, one]) => one !== undefined))
-    onPut({ ...step, requestBody: Object.keys(next).length === 0 ? undefined : next }, typed)
+    onPut({ ...step, requestBody: Object.keys(next).length === 0 ? undefined : next }, then)
   }
   const placeAt = (name: string) => `${at}/requestBody/${name}`
   const unknown = Object.keys(body).filter((name) => !fields.some((field) => field.name === name))
   return (
     <>
       {isOfOne(operation) && list !== undefined && (
-        <ValueField field={idField(list, t('build.which-record'))} at={`${at}/parameters/id`} value={isObject(step['parameters']) ? step['parameters']['id'] : undefined} names={names} place={place} onTake={(value, isTyped) => { onPut({ ...step, parameters: { id: value } }, isTyped === true ? `${at}/parameters/id` : undefined) }} />
+        <ValueField field={idField(list, t('build.which-record'))} at={`${at}/parameters/id`} value={isObject(step['parameters']) ? step['parameters']['id'] : undefined} names={names} place={place} onTake={(value, isTyped) => { onPut({ ...step, parameters: { id: value } }, isTyped === true ? { typed: `${at}/parameters/id` } : {}) }} />
       )}
       {shown.length > 0 && (
         <Part title={t('build.sends')}>
           <div className="flex min-w-0 flex-col gap-4">
             {shown.map((field) => (
-              <ValueField key={field.name} field={field} at={placeAt(field.name)} value={body[field.name]} names={names} place={place} onTake={(value, isTyped) => { send(field.name, value, isTyped === true ? placeAt(field.name) : undefined) }} onRemove={field.required === true ? undefined : () => { send(field.name, undefined) }} />
+              <ValueField key={field.name} field={field} at={placeAt(field.name)} value={body[field.name]} names={names} place={place} onTake={(value, isTyped) => { send(field.name, value, isTyped === true ? { typed: placeAt(field.name) } : {}) }} onRemove={field.required === true ? undefined : () => { send(field.name, undefined, { aim: { to: 'place', at: `${at}/requestBody` } }) }} />
             ))}
           </div>
         </Part>
       )}
       {unknown.length > 0 && <FaultsOf of={unknown.map((name) => ({ at: placeAt(name), detail: t('build.not-taken', { action: calledAction(operation.name), field: words(name) }), is: 'wrong' as const }))} />}
       {more.length > 0 && (
-        <NativeSelect aria-label={t('build.add-field')} value="" onChange={(event) => { if (event.target.value !== '') send(event.target.value, {}) }}>
+ <div data-field={`${at}/requestBody`}><NativeSelect aria-label={t('build.add-field')} value="" onChange={(event) => { if (event.target.value !== '') send(event.target.value, {}) }}>
           <NativeSelectOption value="">{t('build.add-field')}</NativeSelectOption>
           {more.map((field) => <NativeSelectOption key={field.name} value={field.name}>{fieldLabel(field)}</NativeSelectOption>)}
-        </NativeSelect>
+        </NativeSelect></div>
       )}
       {never.length === 0 && operation.fields.some(({ writeOnly }) => writeOnly === true) && <Small>{t('build.no-secrets')}</Small>}
     </>
@@ -493,24 +461,23 @@ function StateLeft({ here, operation }: { here: Here; operation: Operation }) {
   )
 }
 
-/** What the rule in force says of the call: that the flow may not, and the lines by which a refusal is one that the flow goes on after. */
-function OfTheRule({ step, at, operation: { resource, name, ...operation }, onPut }: Pick<StepProps, 'at' | 'onPut'> & { step: Json; operation: Operation }) {
+const isRow = (one: unknown): boolean => isObject(one) && typeof one['row'] === 'string'
+interface RefusalsProps {
+  step: Json
+  at: string
+  onPut: StepProps['onPut']
+}
+/** What the rule in force says of it: that the flow may not, and of a call the lines by which a refusal is one that the flow goes on after. */
+function OfTheRule({ resource, needed, refusals }: { resource: string; needed: readonly string[]; refusals?: RefusalsProps }) {
   const { flow, onAway } = useBuild()
   const facts = use(FactsContext)
   const loaded = useLoad(`${RULES}?${new URLSearchParams({ resource, limit: '1' }).toString()}`, readChoice)
-  const expect = Array.isArray(step['expect']) ? (step['expect'] as unknown[]) : []
-  const expected = expect.flatMap((one) => (isObject(one) && typeof one['row'] === 'string' ? [one['row']] : []))
   if (loaded.state === 'loading') return <output className="text-muted-foreground">{t('record.loading')}</output>
   const rule = loaded.state === 'ready' ? loaded.data.rule : undefined
   const isHidden = loaded.state === 'failed' ? [401, 403, 404].includes(loaded.problem.status) : rule !== undefined && unreadOf(rule) !== undefined
   if (loaded.state === 'failed' && !isHidden) return <div className="flex flex-col items-start gap-2"><p role="alert">{t('build.rule-unread')}</p><Button type="button" variant="outline" size="sm" onClick={loaded.again}>{t('problem.again')}</Button></div>
   const table = isHidden || rule?.active === undefined ? undefined : member(rule.active.doc, 'table')
-  const needed = [...(name !== 'get' && isOfOne({ ...operation, resource, name }) ? ['get'] : []), name]
   const refused = isHidden ? [] : needed.filter((action) => table === undefined || isRefusedToFlow(table, flow, action))
-  const called = calledIn(table)
-  const lines = rowsIn(table).filter((row) => isObject(row['then']) && row['then']['effect'] === 'deny' && textOf(row, 'key') !== '').map((row) => textOf(row, 'key'))
-  const all = [...lines, ...expected.filter((key) => !lines.includes(key))]
-  const nameOf = (key: string): string => (!lines.includes(key) ? (isHidden ? key : t('build.line-gone', { key })) : all.some((other) => other !== key && lines.includes(other) && called(other) === called(key)) ? `${called(key)} (${key})` : called(key))
   const title = titleOf(facts, resource)
   const to = rule === undefined || rule.active === undefined ? undefined : editOfRule(textOf(rule.rule, 'id'))
   return (
@@ -523,31 +490,37 @@ function OfTheRule({ step, at, operation: { resource, name, ...operation }, onPu
           </div>
         )}
       </Part>
-      {all.length > 0 && (
-        <Part title={t('build.refusals')} at={`${at}/expect`}>
-          <Small>{t('build.refusals-what')}</Small>
-          <Several label={t('build.refusals')} chosen={expected} choices={all.map((key) => ({ value: key, label: nameOf(key) }))} onPick={(key, on) => { const next = on ? [...expect, { row: key }] : expect.filter((one) => !(isObject(one) && one['row'] === key)); onPut({ ...step, expect: next.length === 0 ? undefined : next }) }} />
-          {!isHidden && expected.some((key) => !lines.includes(key)) && <p role="alert">{t('build.lines-gone')}</p>}
-        </Part>
-      )}
+      {refusals !== undefined && <Refusals {...refusals} table={table} isHidden={isHidden} />}
     </>
+  )
+}
+function Refusals({ step, at, onPut, table, isHidden }: RefusalsProps & { table: unknown; isHidden: boolean }) {
+  const expect = Array.isArray(step['expect']) ? (step['expect'] as unknown[]) : []
+  const expected = expect.flatMap((one) => (isObject(one) && typeof one['row'] === 'string' ? [one['row']] : []))
+  const called = calledIn(table)
+  const lines = rowsIn(table).filter((row) => isObject(row['then']) && row['then']['effect'] === 'deny' && textOf(row, 'key') !== '').map((row) => textOf(row, 'key'))
+  const all = [...lines, ...expected.filter((key) => !lines.includes(key))]
+  const nameOf = (key: string): string => (!lines.includes(key) ? (isHidden ? key : t('build.line-gone', { key })) : all.some((other) => other !== key && lines.includes(other) && called(other) === called(key)) ? `${called(key)} (${key})` : called(key))
+  if (all.length === 0) return null
+  return (
+    <Part title={t('build.refusals')} at={`${at}/expect`}>
+      <Small>{t('build.refusals-what')}</Small>
+      <Several label={t('build.refusals')} chosen={expected} choices={all.map((key) => ({ value: key, label: nameOf(key) }))} onPick={(key, on) => { const next = on ? [...expect, { row: key }] : expect.filter((one) => !(isObject(one) && one['row'] === key)); onPut({ ...step, expect: next.length === 0 ? undefined : next }) }} />
+      {!isHidden && expected.some((key) => !lines.includes(key)) && <p role="alert">{t('build.lines-gone')}</p>}
+    </Part>
   )
 }
 
 // ---- An arm
 
 function ArmForm({ arm }: { arm: Arm }) {
-  const { definition, onEdit, onBox, faults } = useBuild()
+  const { faults } = useBuild()
   return (
     <>
       <p className="text-muted-foreground">{t(`build.arm-${arm.is}-what`)}</p>
       {arm.is !== 'else' && <ConditionOf target={{ to: 'case', key: arm.key }} at={`/steps/${String(arm.index)}/when`} none={t('box.unsaid')} />}
       <FaultsOf of={faultsAt(faults, `/steps/${String(arm.index)}/when`)} />
       {arm.is !== 'else' && <Small>{t('build.arm-unknown')}</Small>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => { onBox({ to: 'else-if', part: arm.part }) }}><Plus aria-hidden="true" />{t('build.add-else-if')}</Button>
-        {!arm.hasElse && <Button type="button" variant="outline" size="sm" onClick={() => { onEdit(addElse(definition, arm.part)) }}><Plus aria-hidden="true" />{t('build.add-else')}</Button>}
-      </div>
     </>
   )
 }
@@ -576,7 +549,7 @@ export function Form({ box }: { box: RefObject<HTMLElement | null> }) {
           {here !== undefined && doesOf(here.step, build.app.terms) !== title && <p className="text-muted-foreground wrap-anywhere">{doesOf(here.step, build.app.terms)}</p>}
         </div>
       </div>
-      {here !== undefined ? <StepForm key={here.key} here={here} /> : arm !== undefined ? <ArmForm arm={arm} /> : <StartForm />}
+      {here !== undefined ? <StepForm key={here.index} here={here} /> : arm !== undefined ? <ArmForm arm={arm} /> : <StartForm />}
       <div className="flex flex-wrap gap-2 border-t pt-4">
         <Button type="button" size="sm" onClick={() => { onChoose(chosen, { to: 'card' }) }}><Check aria-hidden="true" />{t('box.close')}</Button>
         {here !== undefined && !isOnly && <Button type="button" variant="outline" size="sm" onClick={(event) => { if (event.detail < 2) askToTake() }}><Trash2 aria-hidden="true" />{t('build.take-step-away')}</Button>}

@@ -62,6 +62,6 @@ export { type Conflict, type Failure, type Rejected, type Result, type StepUp, t
 export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'
 export { type ScopeDescription, scopeDescriptions } from './scopes.ts'
 export { inspectCondition, type ReadSite } from './condition.ts'
-export { type FlowDraft, type FlowReference, inspectFlowDraft, readFlow } from './references.ts'
+export { type FlowDraft, type FlowReference, readFlow } from './references.ts'
 export { jsonAt, putJsonAt, rewriteFlow } from './rewrite.ts'
 export { type Branch, type BranchStep, type FlowPart, type FlowStep, readBranches, writeBranches } from './branches.ts'

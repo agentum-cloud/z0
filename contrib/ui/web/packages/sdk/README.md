@@ -205,17 +205,17 @@ keep the original text, and use `parseJson`. If the runtime cannot retain the di
 
 ### Checking a local draft
 
-The create-version form offers local checks on a supported draft. They make no request and confer no permission to save, activate or run.
-Use the ordinary version controls and let the server validate the complete document.
+These read a draft in the runtime. They make no request and confer no permission to save, activate or run. Let the server validate the complete document.
 
-- `inspectFlowDraft(text)` lists what each step of a draft reads of the others, with JSON pointers: in `when` and `end`, in the values a call sends, in a wait, in an `each`
-  and its body, and in what undoes a step. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
-  A name that is taken or not allowed, an unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, texts in a condition, JSON keys,
-  extractor paths and the spelling of numbers are preserved. The local limit is 65,536 UTF-16 code units.
-- `readFlow(text)` is the same for a draft with faults: each of its `reads` that the save would refuse has the `code` of that, and `unread` is true where a part of it reads in a way that the package does not know.
-  `ranBefore(i, when)` names the steps that are done for certain where the step at `i` is done with that condition, so a form offers what is there.
+- `readFlow(text)` lists what each step of a draft reads of the others, with JSON pointers: in `when` and `end`, in the values a call sends, in a wait, in an `each`
+  and its body, and in what undoes a step. A draft with faults is read too: each of its `reads` that the save would refuse has the `code` of that, and `unread` lists the places that read in a way
+  the package does not know. A text that is no JSON, or has a member or a `stepId` twice, gives undefined.
+- Try `rename("ask", "quote")` on the result. Review the returned `edits` before replacing the draft with its `text`.
+  A name that is taken or not allowed, or a place in `unread` that may read the step, leaves the rename unavailable. Literals, texts in a condition, JSON keys,
+  extractor paths and the spelling of numbers are preserved.
+- `ranBefore(i, when)` of the result names the steps that are done for certain where the step at `i` is done with that condition, so a form offers what is there.
 - `rewriteFlow(text, definition)` writes a changed definition over its text. What is the same keeps every byte, and steps are known by their `stepId`.
-  `jsonAt(text, pointer)` is the text of one place, and `putJsonAt(text, pointer, value)` the whole with that place replaced by other JSON, or undefined where there is no such place or `value` is no JSON.
+  `jsonAt(text, pointer)` is the text of one place, and `putJsonAt(text, pointer, value)` the whole with that place replaced by `value`, or undefined where there is no such place. It does not look at `value`: check first that it is JSON.
 - `inspectCondition(when)` checks the numeric guard of a step of a flow. Its `trySample` takes
   numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples.
   A trial supplies hypothetical values and cannot verify a resource schema. A rule is tried by the service, with `evaluate`.

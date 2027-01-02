@@ -248,118 +248,43 @@ for (const screen of FLOW_SCREENS) {
   }
 }
 
-test('numeric draft checks read both operands and rename only step references', async ({ page }) => {
-  await open(page, 'owner', '/flow_versions/new')
-  const editor = main(page).locator('textarea').first()
-  const price = '$steps.ask.price'
-  const body = { tag: { literal: price }, description: 'text ' + price + ' here', data: { literal: { [price]: 'kept' } }, amount: { ref: price } }
-  const definition = JSON.stringify({
-    trigger: { type: 'order.create' },
-    steps: [
-      { stepId: 'ask', operationId: 'get_offer', outputs: { price: '$response.body#/unit' } },
-      { stepId: 'use', operationId: 'create_note', when: { field: price, gte: { ref: '$input.min' } }, requestBody: body },
-    ],
-  })
-  await editor.fill(definition)
-  await page.getByText('Check draft expressions', { exact: true }).click({ timeout: 5000 })
-  for (const read of ['when/field → ' + price, 'when/gte/ref → $input.min', 'requestBody/amount/ref → ' + price]) {
-    await expect(main(page)).toContainText('/steps/1/' + read)
-  }
-  await page.getByText('/steps/1/when', { exact: true }).click()
-  await page.getByLabel(price, { exact: true }).fill('5')
-  await page.getByLabel('$input.min', { exact: true }).fill('null')
-  await page.getByRole('button', { name: 'Try condition' }).click()
-  await expect(main(page)).toContainText('Unknown.')
-  await page.getByLabel('New step ID').fill('use')
-  await expect(page.getByRole('button', { name: 'Rename in draft' })).toHaveCount(0)
-  await page.getByLabel('New step ID').fill('lookup')
-  await page.getByRole('button', { name: 'Rename in draft' }).click()
-  await expect(editor).toHaveValue(definition.replace('"ask"', '"lookup"').replace('"field":"$steps.ask.', '"field":"$steps.lookup.').replace('"ref":"$steps.ask.', '"ref":"$steps.lookup.'))
-  await expect(main(page)).not.toContainText('Unknown.')
-  await page.getByRole('button', { name: 'Undo step rename' }).click()
-  await expect(editor).toHaveValue(definition)
-})
-
-test('numeric draft checks agree on null operands, negation and the nine pairs in each group', async ({ page }) => {
-  test.setTimeout(100_000)
-  const n = '$input.n'
-  const b = '$input.b'
-  const self = { field: b, eq: { ref: b } }
-  const terms = [{ field: n, ne: null }, { field: n, eq: null }, { field: n, ne: { ref: b } }]
-  const checks: unknown[] = [terms[0], terms[2], self, { not: self }]
-  for (const key of ['all', 'any']) for (const x of terms) for (const y of terms) checks.push({ [key]: [x, y] })
-  for (const not of terms) checks.push({ not })
-  await open(page, 'owner', '/flow_versions/new')
-  const doc = { trigger: { type: 'order.create' }, steps: checks.map((when, i) => ({ stepId: 'test' + String(i), delay: '1m', when })) }
-  const editor = main(page).locator('textarea').first()
-  await editor.fill(JSON.stringify(doc))
-  await page.getByText('Check draft expressions', { exact: true }).click({ timeout: 5000 })
-  const outcomes = 'TUUUTFUFFFUFUTTTTFUTUUFTU'
-  for (let i = 0; i < outcomes.length; i++) {
-    const want = outcomes[i]
-    const heading = page.getByText('/steps/' + String(i) + '/when', { exact: true })
-    await heading.click()
-    const panel = heading.locator('..')
-    for (const key of [n, b]) {
-      const input = panel.getByLabel(key, { exact: true })
-      if (await input.count()) await input.fill(key === b ? 'null' : '5')
-    }
-    await panel.getByRole('button', { name: 'Try condition' }).click()
-    await expect(panel.getByRole('status')).toContainText(want === 'U' ? 'Unknown.' : want === 'T' ? 'True on' : 'False on')
-  }
-})
-
-test('numeric draft can be saved and read back from both version forms', async ({ page }) => {
+test('the table of a rule is typed in the form of a version, saved and read back', async ({ page }) => {
   await tellsOfTyping(page)
-  for (const flow of [false, true]) {
-    const base = flow ? '/flow_versions' : '/decision_versions'
-    const name = 'sample-' + String(Date.now())
-    const parent = await call(page, 'owner', 'POST', flow ? '/flows' : '/decisions', { name, title: name })
-    const when = { field: '$input.discount_pct', ne: null }
-    const doc = flow ? {
-      trigger: { type: 'quote.create' },
-      steps: [{ stepId: 'pause', delay: '1m', when }],
-    } : {
-      hit: 'FIRST', inputs: [{ name: 'discount_pct', type: 'int' }],
-      outputs: [{ name: 'score', type: 'int' }], default: { score: 0 },
-      rows: [{ key: 'present', when, then: { score: 1 } }],
-    }
-    await open(page, 'owner', base + '/new')
-    await page.getByRole('combobox', { name: flow ? 'Flow' : 'Decision' }).click()
-    const option = page.getByRole('option', { name, exact: true })
-    const more = page.getByRole('option', { name: 'Load more' })
-    await option.or(more).first().waitFor()
-    while (!(await option.count())) {
-      await more.click()
-      await option.or(more).first().waitFor()
-    }
-    const search = page.getByRole('dialog').getByRole('combobox')
-    await search.fill(name)
-    await expect(page.getByRole('option').filter({ hasNotText: 'Load more' })).toHaveCount(1)
-    await expect(option).toBeVisible()
-    await option.click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.getByRole('combobox', { name: flow ? 'Flow' : 'Decision' })).toHaveText(name)
-    const typed = main(page).locator('textarea').first()
-    await typeAndKeep(typed, JSON.stringify(doc))
-    if (flow) {
-      await page.getByText('Check draft expressions', { exact: true }).click()
-      await page.getByText('/steps/0/when', { exact: true }).click()
-      await page.getByLabel('$input.discount_pct', { exact: true }).fill('5')
-      await page.getByRole('button', { name: 'Try condition' }).click()
-      await expect(main(page)).toContainText('True on this sample.')
-    }
-    const sent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(base), { timeout: 8000 })
-    await page.getByRole('button', { name: 'Create', exact: true }).click()
-    const response = await sent
-    expect(response.status(), await response.text()).toBe(201)
-    const { id: version } = await response.json() as { id: string }
-    const path = base + '/' + version
-    await expect(page).toHaveURL(new RegExp(path + '$'))
-    await page.reload()
-    await settled(page)
-    const stored = await call(page, 'owner', 'GET', path)
-    expect(stored[flow ? 'flow_id' : 'decision_id']).toBe(parent['id'])
-    expect(stored[flow ? 'definition' : 'table']).toMatchObject(doc)
+  const name = 'sample-' + String(Date.now())
+  const parent = await call(page, 'owner', 'POST', '/decisions', { name, title: name })
+  const table = {
+    hit: 'FIRST', inputs: [{ name: 'discount_pct', type: 'int' }],
+    outputs: [{ name: 'score', type: 'int' }], default: { score: 0 },
+    rows: [{ key: 'present', when: { field: '$input.discount_pct', ne: null }, then: { score: 1 } }],
   }
+  await open(page, 'owner', '/decision_versions/new')
+  await page.getByRole('combobox', { name: 'Decision' }).click()
+  const option = page.getByRole('option', { name, exact: true })
+  const more = page.getByRole('option', { name: 'Load more' })
+  await option.or(more).first().waitFor()
+  while (!(await option.count())) {
+    await more.click()
+    await option.or(more).first().waitFor()
+  }
+  const search = page.getByRole('dialog').getByRole('combobox')
+  await search.fill(name)
+  await expect(page.getByRole('option').filter({ hasNotText: 'Load more' })).toHaveCount(1)
+  await expect(option).toBeVisible()
+  await option.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Decision' })).toHaveText(name)
+  const typed = main(page).locator('textarea').first()
+  await typeAndKeep(typed, JSON.stringify(table))
+  const sent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/decision_versions'), { timeout: 8000 })
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  const response = await sent
+  expect(response.status(), await response.text()).toBe(201)
+  const { id: version } = await response.json() as { id: string }
+  const path = '/decision_versions/' + version
+  await expect(page).toHaveURL(new RegExp(path + '$'))
+  await page.reload()
+  await settled(page)
+  const stored = await call(page, 'owner', 'GET', path)
+  expect(stored['decision_id']).toBe(parent['id'])
+  expect(stored['table']).toMatchObject(table)
 })

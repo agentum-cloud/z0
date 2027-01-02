@@ -10,7 +10,7 @@ import { type Operation, type ResourcePage } from './catalogue'
 import { durationText } from './duration'
 import { fieldLabel, spaced, words } from './fields'
 import { DEEPEST, depthOf, stepsIn } from './flow-edit'
-import { type FlowApp, type FlowName, fits, idField, namesBefore } from './flow-names'
+import { type FlowApp, type FlowName, fits, idField, mayBeRefused, namesRan } from './flow-names'
 import { EVALUATE, startedBy, triggerOf } from './flow-words'
 import { slotsOf } from './form'
 import { heldOf, isUnsaid } from './rule-edit'
@@ -71,14 +71,20 @@ export function givenOf(value: unknown): Given {
   if (more === undefined && name === 'ref' && typeof of === 'string') return { is: 'name', name: of }
   return more === undefined && name === 'literal' && (typeof of === 'string' || typeof of === 'boolean' || (of !== null && !isObject(of) && !Array.isArray(of))) ? { is: 'typed', value: of as string } : { is: 'other' }
 }
+/** A value of a field that is any JSON: the save takes it as a `literal` alone. */
+export const isLiteral = (value: unknown): value is { readonly literal: unknown } => isObject(value) && Object.keys(value).length === 1 && 'literal' in value
 /** What was typed as a step writes it: a text that begins as a name does is no name. */
 export const typedValue = (value: unknown): unknown => (typeof value === 'string' && value.startsWith('$') ? { literal: value } : value)
 
 /** Why a name cannot be read where it stands. */
-function unreadable({ name }: FlowReference, draft: FlowDraft, definition: unknown): string {
+function unreadable({ name, pointer }: FlowReference, draft: FlowDraft, definition: unknown): string {
   const [slot, step = '', field = ''] = name.split('.')
   if (slot !== '$steps') return t(triggerOf(definition) === '' ? 'build.no-record' : slot === '$old' ? 'build.no-before' : 'build.no-name', { name })
-  return !draft.steps.includes(step) ? t('build.no-step', { name: words(step) }) : stepsIn(definition).some((one) => isObject(one) && one['stepId'] === step && one['outputs'] !== undefined && isObject(one['outputs']) && one['outputs'][field] === undefined) ? t('build.no-output', { name: words(step), field: words(field) }) : t('build.later', { name: words(step) })
+  if (!draft.steps.includes(step)) return t('build.no-step', { name: words(step) })
+  const at = stepsIn(definition).findIndex((one) => isObject(one) && one['stepId'] === step)
+  if (at < 0 || at >= Number(/^\/steps\/(\d+)/.exec(pointer)?.[1] ?? 0)) return t('build.later', { name: words(step) })
+  const read = stepsIn(definition)[at]
+  return field === 'code' && isObject(read) && read['wait'] !== undefined ? t('build.no-code', { name: words(step) }) : t('build.no-output', { name: words(step), field: words(field) })
 }
 
 /** The pages of the resources whose operations the steps call. */
@@ -103,24 +109,35 @@ export function faultsIn(definition: unknown, draft: FlowDraft, app: FlowApp, pa
     else if (read.code !== undefined) say(read.pointer, unreadable(read, draft, definition), 'wrong')
     else if (isGone(read.name)) say(read.pointer, t('build.no-field', { one: spaced(startedBy(trigger)), field: words(read.name.replace(/^\$\w+\./, '')) }), 'wrong')
   }
+  for (const { name, pointer, code } of draft.reads) {
+    const [slot, id, field] = name.split('.')
+    const step = steps[Number(/^\/steps\/(\d+)/.exec(pointer)?.[1] ?? NaN)]
+    const read = slot === '$steps' && field !== 'code' && field !== 'row' ? steps.find((one) => isObject(one) && one['stepId'] === id) : undefined
+    // (a later step that undoes it, or asks when the flow ends, asks nothing of its own)
+    if (code === undefined && read !== undefined && read !== step && isObject(step) && mayBeRefused(read, step['when'])) say(pointer, t('build.may-be-refused', { name: words(id ?? '') }), 'note')
+  }
   steps.forEach((step, i) => {
     const at = `/steps/${String(i)}`
     const kind = kindOf(step, app)
     if (!isObject(step) || kind === undefined) return
+    const names = () => namesRan(app, definition, draft, i, step['when'])
     condition(`${at}/when`, step['when'])
     deep(`${at}/end`, step['end'])
     if (kind === 'open') say(at, t('build.choose-what'))
     if (kind === 'delay') { const fault = spanFault(step['delay']); if (fault !== undefined) say(`${at}/delay`, fault) }
-    if (kind === 'wait') waitFaults(`${at}/wait`, step['wait'] as Json, say, condition)
-    if (kind === 'call') callFaults(at, step, trigger, app, pages, say, () => namesBefore(app, definition, draft, i, step['when']))
+    if (kind === 'wait') waitFaults(`${at}/wait`, step['wait'] as Json, app, say, condition, names)
+    if (kind === 'call') callFaults(at, step, trigger, app, pages, say, names)
   })
   return out
 }
 
 type Say = (at: string, detail: string, is?: FlowFault['is']) => void
-function waitFaults(at: string, wait: Json, say: Say, condition: (at: string, when: unknown) => void): void {
+function waitFaults(at: string, wait: Json, app: FlowApp, say: Say, condition: (at: string, when: unknown) => void, names: () => readonly FlowName[]): void {
   const record = isObject(wait['record']) ? wait['record'] : {}
-  if (givenOf(record['id']).is !== 'name') say(`${at}/record/id`, t('build.choose-record'))
+  const [id, list] = [givenOf(record['id']), app.terms.listOf(String(record['resource']))]
+  const name = id.is === 'name' ? names().find(({ field }) => field === id.name) : undefined
+  if (id.is !== 'name') say(`${at}/record/id`, t('build.choose-record'))
+  else if (name !== undefined && list !== undefined && !fits(idField(list, ''), name)) say(`${at}/record/id`, t('build.other-record', { one: spaced(String(record['resource'])) }), 'wrong')
   if (wait['until'] === undefined) say(`${at}/until`, t('build.choose-until'))
   condition(`${at}/until`, wait['until'])
   if (wait['timeout'] === undefined) return
@@ -139,7 +156,10 @@ function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages
   const called = calledAction(known.name)
   if (`${known.resource}.${known.name}` === trigger) say(`${at}/operationId`, t('build.starts-itself', { action: called }), 'wrong')
   const operation = pages.get(known.resource)?.operations.get(id)
-  if (operation === undefined) return
+  if (operation === undefined) {
+    if (app.catalogue.resources.has(known.resource)) say(`${at}/operationId`, t('build.page-unread', { action: called }))
+    return
+  }
   const never = neverGiven(operation)
   if (never.length > 0) say(`${at}/operationId`, t('build.never-given', { action: called, fields: never.map(fieldLabel).join(', ') }), 'wrong')
   const [parameters, body] = [step['parameters'], step['requestBody']].map((one) => (isObject(one) ? one : {})) as [Json, Json]
@@ -147,7 +167,9 @@ function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages
   const list = app.terms.listOf(known.resource)
   const value = (place: string, field: FieldDoc, is: unknown) => {
     const given = givenOf(is)
-    if (given.is === 'open') {
+    if (field.type === 'json' && given.is !== 'open') {
+      if (!isLiteral(is)) say(place, t('build.only-written', { field: fieldLabel(field) }), 'wrong')
+    } else if (given.is === 'open') {
       if (field.required === true || is !== undefined) say(place, t('build.choose-value', { field: fieldLabel(field) }))
     } else if (given.is === 'name') {
       const name = names().find((one) => one.field === given.name)
@@ -155,7 +177,7 @@ function callFaults(at: string, step: Json, trigger: string, app: FlowApp, pages
     }
   }
   if (isOfOne(operation) && list !== undefined) value(`${at}/parameters/id`, idField(list, words(known.resource)), parameters['id'])
-  for (const field of fields) value(`${at}/requestBody/${field.name}`, field, body[field.name])
+  for (const field of fields) value(`${at}/requestBody/${field.name}`, field, Object.hasOwn(body, field.name) ? body[field.name] : undefined)
   for (const name of Object.keys(body)) if (!fields.some((one) => one.name === name)) say(`${at}/requestBody/${name}`, t('build.not-taken', { action: called, field: words(name) }), 'wrong')
   if (operation.name === 'patch' && Object.keys(body).length === 0) say(at, t('build.choose-field'))
 }

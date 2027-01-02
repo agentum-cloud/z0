@@ -124,7 +124,7 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   await title(page, 'What starts it')
   await looksAt(page, 'empty')
   await select(page, 'Started by', 'Invoice')
-  await add(page, 'Add a step at the beginning', /^Wait for a state/)
+  await hit(steps(page).getByRole('button', { name: 'Wait for a state', exact: true }))
   await title(page, 'Wait for the invoice')
   await expect(form(page)).toBeFocused()
   await expect(form(page).getByLabel('Days')).toHaveValue('3')
@@ -133,6 +133,7 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   await select(page, 'What it does', 'Cancel invoice')
   await title(page, 'Cancel invoice')
   await hitForm(page, 'The time of “Wait for the invoice” ran out')
+  await expect(form(page).getByRole('button', { name: 'Change the condition' })).toBeFocused()
   // somebody may cancel one by hand, and then there is nothing to cancel
   await expect(form(page).getByRole('note')).toContainText('“Cancel” does not start from Cancelled.')
   await hitForm(page, 'End the wait at Cancelled too')
@@ -149,7 +150,7 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   })
   expect(await written(page)).toEqual(wants('72h'))
   await saveFlow(page)
-  expect(presses).toBe(11) // (10 in the box that this page took the place of, which made this one flow)
+  expect(presses).toBe(10)
 
   // the report says what is refused, leads to each step, and to the page on which the rule is changed
   await expect(main(page)).toContainText('Denied by the current rule')
@@ -274,6 +275,7 @@ test('an “if” of four ways is built, opened again as it was, and the driver 
   // the order is changed by a press and back, and nothing else with it
   await hit(steps(page).getByRole('button', { name: 'Move down: If', exact: true }))
   await expect(steps(page).getByRole('region', { name: 'If, way 1' })).toContainText('Rooms > 5')
+  await expect(steps(page).getByRole('button', { name: 'Move down: Else if', exact: true }).first()).toBeFocused()
   await hit(page.getByRole('button', { name: 'Undo', exact: true }))
   await expect(steps(page).getByRole('region', { name: 'If, way 1' })).toContainText('Asking price > 1000')
   expect(await written(page)).toEqual(definition)

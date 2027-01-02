@@ -29,15 +29,16 @@ function aboutOf(flow: Doc): string {
   return [clip(textOf(flow, 'description')), `${starts.replace(/\.$/, '')}.`].filter((part) => part !== '').join(' ')
 }
 
-export function FlowsView({ plural, title }: { plural: string; title: string }) {
+/** `about` and `toOf`: what is said over them and where each leads, where that is not to the page of the flow. */
+export function FlowsView({ plural, title, about = t('flow.about-all'), toOf = (id) => `/flows/${id}` }: { plural: string; title: string; about?: string; toOf?: (id: string) => string }) {
   const loaded = useLoad(`/${plural}`, readFlows)
   const items = loaded.state === 'ready' ? loaded.data.items : []
   return (
-    <Page name={title} about={t('flow.about-all')} buttons={loaded.state === 'ready' && createOf(loaded.data.controls) !== undefined && <Button asChild><Link to={`/${plural}/new`}>{t('review.new-flow')}</Link></Button>}>
+    <Page name={title} about={about} buttons={loaded.state === 'ready' && createOf(loaded.data.controls) !== undefined && <Button asChild><Link to={`/${plural}/new`}>{t('review.new-flow')}</Link></Button>}>
       {loaded.state === 'loading' && <Loading />}
       {loaded.state === 'failed' && <ProblemPanel problem={loaded.problem} />}
       {loaded.state === 'ready' && items.length === 0 && <p className="text-sm text-muted-foreground">{t('flow.no-flows')}</p>}
-      {items.length > 0 && <Rows label={title} rows={items.map((flow) => ({ id: textOf(flow, 'id'), to: `/flows/${textOf(flow, 'id')}`, title: titleOfRule(flow), about: <bdi>{aboutOf(flow)}</bdi> })).toSorted((a, b) => a.title.localeCompare(b.title))} />}
+      {items.length > 0 && <Rows label={title} rows={items.map((flow) => ({ id: textOf(flow, 'id'), to: toOf(textOf(flow, 'id')), title: titleOfRule(flow), about: <bdi>{aboutOf(flow)}</bdi> })).toSorted((a, b) => a.title.localeCompare(b.title))} />}
       {loaded.state === 'ready' && loaded.data.more !== undefined && <p className="text-sm text-muted-foreground">{t('approval.more')}</p>}
     </Page>
   )
@@ -47,11 +48,11 @@ export function FlowsView({ plural, title }: { plural: string; title: string }) 
 const LATER = ['active_version_id']
 export const NewFlow = (of: NewProps) => <New {...of} without={LATER} />
 
-/** A new version of the flow that the address names, which is built on its page; with none, the form of a version. */
-export function NewFlowVersion(of: NewProps) {
+/** A new version of the flow that the address names, which is built on its page; with none, the flows are there to choose from. */
+export function NewFlowVersion() {
   const query = new URLSearchParams(useLocation().split('?')[1])
   const [flow, from] = [query.get('flow_id') ?? '', query.get('from') ?? '']
-  return /^[\w-]+$/.test(flow) ? <FlowEdit key={`${flow} ${from}`} flow={flow} from={from} /> : <New {...of} one={t('flow.a-version')} />
+  return /^[\w-]+$/.test(flow) ? <FlowEdit key={`${flow} ${from}`} flow={flow} from={from} /> : <FlowsView plural="flows" title={t('build.which-flow')} about={t('build.which-flow-what')} toOf={(id) => `/flow_versions/new?flow_id=${id}`} />
 }
 
 export function FlowView(props: ViewProps) {

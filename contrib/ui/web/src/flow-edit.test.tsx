@@ -15,6 +15,7 @@ import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fix
 import { App } from './app'
 import type { UIConfig } from './config'
 import { dropDraftOfOthers, ruleDraftOf } from './logic/drafts'
+import { words } from './logic/fields'
 import { canonicalJson, parseJson } from './sdk'
 
 type Json = Readonly<Record<string, unknown>>
@@ -49,6 +50,7 @@ const OPERATIONS = [
   move('write_off', 'lost', ['shop'], { input: ['note'], fields: [{ name: 'note', type: 'text', required: true }] }),
   { id: 'list_vans', name: 'list', resource: 'van', path: '/vans', flow: ['step'] },
   { id: 'get_van', name: 'get', resource: 'van', path: '/vans/{id}', flow: ['step'] },
+  { id: 'pack_van', name: 'pack', resource: 'van', path: '/vans/{id}/pack', fields: [{ name: 'plan', type: 'json', required: true }], flow: ['step'] },
   { id: 'create_van', name: 'create', resource: 'van', path: '/vans', fields: [{ name: 'plate', type: 'string', title: true, required: true }, { name: 'key', type: 'string', writeOnly: true, required: true }, { name: 'seats', type: 'int' }], flow: ['start', 'step'] },
   // (the engine's own, which no flow starts from and none calls)
   { id: 'list_errands', name: 'list', resource: 'errand', path: '/errands' },
@@ -157,10 +159,15 @@ const LATE = { trigger: { type: 'parcel.create' }, steps: [
 describe('a flow of several steps', () => {
   it('is built from nothing by the screens alone, and saved as what they show', async () => {
     const of = await open()
-    expect(about()).toContain('The first version · Nothing changed yet · 1 thing is still to be said')
+    // (nobody did anything yet, so nothing is missed before it is asked for)
+    expect(about()).toBe('The first version · Nothing changed yet')
+    fireEvent.click(save())
+    expect(about()).toContain('1 thing is still to be said')
+    expect(screen.getByText('It cannot be saved as it is.')).toBeTruthy()
     choose('Started by', 'Parcel')
     expect(optionsOf('What happens to it')).toEqual(['It is made', 'It is changed', 'It is deleted', 'After “Send”', 'After “Deliver”', 'After “Give up”', 'After “Write off”'])
-    await add('Add a step at the beginning', 'Wait for a state')
+    press('Wait for a state', steps())
+    await waitFor(() => { expect(document.activeElement).toBe(form()) })
     expect(within(form()).getByRole('heading', { level: 2 }).textContent).toBe('Wait for the parcel')
     expect(optionsOf('Which record')).toEqual(['Parcel', 'Parcel · Van'])
     // (a new parcel is in the shop: a wait for that would be over at once)
@@ -168,7 +175,7 @@ describe('a flow of several steps', () => {
     press('Home')
     await add('Add a step after “Wait for the parcel”', 'Call an action')
     const offered = optionsOf('What it does')
-    expect(offered).toEqual(['Choose…', 'Send parcel', 'Deliver parcel', 'Give up parcel', 'Write off parcel', 'Look at parcel', 'Change parcel', 'Delete parcel', 'Look at van', 'Create van'])
+    expect(offered).toEqual(['Choose…', 'Send parcel', 'Deliver parcel', 'Give up parcel', 'Write off parcel', 'Look at parcel', 'Change parcel', 'Delete parcel', 'Pack van', 'Look at van', 'Create van'])
     choose('What it does', 'Give up parcel')
     await waitFor(() => { expect(within(form()).getByRole('heading', { level: 2 }).textContent).toBe('Give up parcel') })
     press('The time of “Wait for the parcel” ran out')
@@ -355,6 +362,161 @@ describe('a flow of several steps', () => {
     expect(optionsOf('What it does')).not.toContain('Send parcel')
   })
 
+  const noteBox = (name: string) => within(form()).getByRole<HTMLTextAreaElement>('textbox', { name })
+  /** Each box of the form that is open holds what the definition has there, and nothing where it has nothing. */
+  function boxesAreTheFlow(said: string) {
+    const definition = now()
+    const at = (place: string): unknown => place.split('/').slice(1).reduce<unknown>((one, key) => (one as Json | undefined)?.[key], definition)
+    const boxes = form().querySelectorAll<HTMLElement>('fieldset[data-field*="/requestBody/"]')
+    expect(boxes.length, said).toBeGreaterThan(0)
+    for (const one of boxes) {
+      const value = at(one.dataset['field'] ?? '')
+      expect(one.querySelector<HTMLTextAreaElement>('textarea, input')?.value, `${said}: ${one.dataset['field'] ?? ''}`).toBe(typeof value === 'string' || typeof value === 'number' ? String(value) : '')
+    }
+    const id = at(`${/^\/steps\/\d+/.exec(boxes[0]?.dataset['field'] ?? '')?.[0] ?? ''}/stepId`)
+    expect(within(form()).getByRole<HTMLInputElement>('textbox', { name: 'What the step is called' }).value, said).toBe(words(String(id)))
+  }
+
+  it('has in each box what the flow holds, through every sequence of four changes and each of them taken back', async () => {
+    const start = { trigger: { type: 'parcel.send' }, steps: [note('first'), { ...note('mine'), requestBody: { name: 'old', weight: 3, note: 'n' } }] }
+    await open(world({ definition: start }))
+    go(/^2 · Mine/)
+    now() // (the whole text stays open)
+    press('Exactly as it is written')
+    const whole = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'The whole flow, as it is written' })
+    const write = (box: HTMLTextAreaElement, text: string) => {
+      fireEvent.change(box, { target: { value: text } })
+      fireEvent.click(within(box.closest<HTMLElement>('[data-slot="collapsible"]') ?? expect.fail('no box')).getByRole('button', { name: 'Change' }))
+    }
+    let tried = 0
+    const mine = () => (now()['steps'] as Json[])[1] ?? {}
+    const moves: readonly (readonly [string, (n: string) => void])[] = [
+      ['typed', (n) => { fireEvent.change(noteBox('Name'), { target: { value: `typed ${n}` } }) }],
+      ['another action', () => { choose('What it does', mine()['operationId'] === 'patch_parcel' ? 'Create parcel' : 'Change parcel'); if (mine()['operationId'] === 'patch_parcel') choose('Add a field…', 'Name') }],
+      ['the text of the step', (n) => { write(within(form()).getByRole<HTMLTextAreaElement>('textbox', { name: /as it is written$/ }), JSON.stringify({ ...mine(), requestBody: { name: `step ${n}`, weight: tried } })) }],
+      ['the whole text', (n) => { const { trigger, steps: all } = now() as { trigger: unknown; steps: Json[] }; write(whole(), JSON.stringify({ trigger, steps: [all[0], { ...all[1], requestBody: { name: `whole ${n}`, weight: tried } }] })) }],
+      ['another name', (n) => { const box = within(form()).getByRole('textbox', { name: 'What the step is called' }); fireEvent.change(box, { target: { value: `named ${n}` } }); fireEvent.blur(box) }],
+    ]
+    const walk = (way: readonly string[]) => {
+      const before = whole().value
+      for (const [name, run] of moves) {
+        if (name === 'typed' && way.at(-1) === name) continue // (what is typed on in a box is one change)
+        const said = [...way, name].join(', then ')
+        run(`${String(way.length)} ${String(tried++)}`)
+        boxesAreTheFlow(said)
+        if (way.length < 3) walk([...way, name])
+        for (let n = 0; n < 2 && whole().value !== before; n++) fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+        expect(whole().value, `${said}, and back`).toBe(before)
+        boxesAreTheFlow(`${said}, and back`)
+      }
+    }
+    walk([])
+    expect(tried).toBe(5 + 24 + 116 + 560)
+  }, 120_000)
+
+  it('keeps the box in which somebody types, and a length of time that is changed as text is shown', async () => {
+    await open(world({ definition: { trigger: { type: 'parcel.create' }, steps: [{ stepId: 'rest', delay: '24h' }, note('dear')] } }))
+    go(/^1 · Rest/)
+    const days = () => within(form()).getByRole<HTMLInputElement>('textbox', { name: 'Days' })
+    const box = days()
+    box.focus()
+    for (const value of ['', '3', '30']) fireEvent.change(box, { target: { value } })
+    expect([document.activeElement, days().value]).toEqual([box, '30'])
+    const whole = (now(), screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'The whole flow, as it is written' }))
+    fireEvent.change(whole, { target: { value: whole.value.replace('720h', '48h') } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    expect(days().value).toBe('2')
+    // the name follows while the keyboard is in the next box already
+    const name = within(form()).getByRole('textbox', { name: 'What the step is called' })
+    name.focus()
+    fireEvent.change(name, { target: { value: 'Pause' } })
+    days().focus()
+    await waitFor(() => { expect(ids()).toEqual(['pause', 'dear']) })
+    expect(document.activeElement).toBe(days())
+  })
+
+  const refusable = { stepId: 'made', operationId: 'create_parcel', requestBody: { name: 'x' }, outputs: { weight: '$response.body#/weight' }, expect: [{ row: 'dear' }, 'action_refused'] }
+  it('offers nothing of a step that may have been refused, notes what reads it all the same, and says what is normal', async () => {
+    const reads = { ...note('next'), requestBody: { weight: '$steps.made.weight' } }
+    await open(world({ definition: { trigger: { type: 'parcel.send' }, steps: [refusable, reads] } }))
+    expect(within(steps()).getAllByText(/Goes on|refused/).length).toBeGreaterThan(0)
+    go(/^2 · Next/)
+    expect(form().textContent).toContain('“Made” may have been refused by then, as it expects.')
+    fireEvent.click(within(form()).getByRole('button', { name: /^Take it from…: Weight|^Weight: / }))
+    const values = await screen.findByRole('dialog')
+    expect([...values.querySelectorAll('[cmdk-group-heading]')].map((one) => one.textContent)).toEqual(['The parcel that started it, as it was then'])
+    fireEvent.keyDown(values, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    press('“Made” went through')
+    await waitFor(() => { expect(now()).toMatchObject({ steps: [{}, { when: { field: '$steps.made.code', eq: null } }] }) })
+    expect(form().textContent).not.toContain('may have been refused')
+    expect(document.activeElement?.textContent).toBe('Change the condition')
+    // another action: a refusal that is normal stays so, and a line of the rule goes
+    go(/^1 · Made/)
+    expect(form().textContent).toContain('It cannot be done in that state any more')
+    choose('What it does', 'Give up parcel')
+    expect((now()['steps'] as Json[])[0]?.['expect']).toEqual(['action_refused'])
+  })
+
+  it('finds a wait for a record of another kind once something else starts the flow, and lets it be chosen again', async () => {
+    await open(world({ definition: LATE }))
+    go(/What starts it/)
+    choose('Started by', 'Van')
+    expect(await within(steps()).findByText('This is no parcel. Choose the record again.')).toBeTruthy()
+    expect(save().getAttribute('aria-disabled')).toBe('true')
+    go(/^1 · Wait for the parcel/)
+    choose('Which record', 'Van')
+    expect(now()).toMatchObject({ steps: [{ wait: { record: { resource: 'van', id: '$input.id' } } }, {}] })
+    expect(form().textContent).not.toContain('This is no parcel')
+  })
+
+  it('says of a wait that it keeps no end any more, and that the flow may not see the record', async () => {
+    await open(world({ definition: LATE, answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], []) : undefined) }))
+    go(/^1 · Wait for the parcel/)
+    expect((await within(form()).findByRole('alert')).textContent).toContain('the flow may not do this to any record: See')
+    press('Stop, for somebody to look')
+    expect(within(steps()).getByText('This asks how “Wait for the parcel” ended, which no longer goes on when its time is over.')).toBeTruthy()
+    expect(steps().textContent).not.toContain('$steps.')
+  })
+
+  it('takes a field of any JSON as it is written, and sends it as a literal', async () => {
+    await open(world({ definition: { trigger: { type: 'parcel.create' }, steps: [{ stepId: 'pack', operationId: 'pack_van', parameters: { id: '$input.van_id' }, requestBody: { plan: 'x' } }] } }))
+    go(/^1 · Pack/)
+    expect(form().textContent).toContain('“Plan” takes what is written for it')
+    choose('What it does', 'Look at van')
+    choose('What it does', 'Pack van')
+    expect(within(form()).queryByRole('button', { name: 'Take it from…: Plan' })).toBeNull()
+    const field = within(form()).getByRole('group', { name: 'Plan' })
+    fireEvent.change(within(field).getByRole('textbox', { name: 'Plan' }), { target: { value: '{"ref": ["$5", 1.50]}' } })
+    press('Change', field)
+    expect(now()).toMatchObject({ steps: [{ requestBody: { plan: { literal: { ref: ['$5', 1.5] } } } }] })
+    expect(save().getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('has the keyboard go on where something was taken away, added or moved', async () => {
+    const light = { field: '$input.weight', lt: 2 }
+    await open(world({ definition: { ...WAYS, steps: [note('a', { when: heavy }), note('b', { when: { all: [{ not: heavy }, light] } }), note('c', { when: { all: [{ not: heavy }, { not: light }] } })] } }))
+    const focused = () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent
+    go('Move down: If')
+    expect(focused()).toBe('Move up: Else if')
+    go('Move up: Else if')
+    expect(focused()).toBe('Move down: If')
+  })
+  it('chooses the step that is still to be said of an “else”, and the next box after a field or a condition went', async () => {
+    await open(world({ definition: { ...WAYS, steps: [WAYS.steps[0], note('dear', { when: { all: [heavy] } }), note('b', { when: { all: [{ not: { all: [heavy] } }, { field: '$input.name', eq: 'x' }] } })] } }))
+    press('Add an “else”', within(steps()).getByRole('group', { name: 'If, else' }))
+    expect(document.activeElement).toBe(form())
+    expect(within(form()).getByRole('heading', { level: 2 }).textContent).toBe('Step')
+  })
+  it('keeps the keyboard in the form after a field is left out and a condition is taken away', async () => {
+    await open(world({ definition: { trigger: { type: 'parcel.create' }, steps: [{ ...note('dear', { when: heavy }), requestBody: { note: 'x', weight: 1 } }] } }))
+    go(/^1 · Dear/)
+    press('Leave out Weight')
+    expect(document.activeElement).toBe(within(form()).getByRole('combobox', { name: 'Add a field…' }))
+    press('Take it away')
+    expect(document.activeElement?.textContent).toBe('Add a condition')
+  })
+
   const unread = problemOf(500, 'Internal Server Error', 'down', 'internal')
   it.each([
     ['is gone', undefined, 'The rule in force has no such line any more.'],
@@ -367,6 +529,29 @@ describe('a flow of several steps', () => {
     go(/^2 · Give up parcel/)
     await waitFor(() => { expect(form().textContent).toContain(says) })
     expect(canonicalJson(now())).toBe(canonicalJson(definition))
+  })
+
+  it('says that what an action takes could not be read, and saves nothing before it is', async () => {
+    let down = true
+    await open(world({ definition: LATE, answers: (a) => (down && a.path === '/catalogue.json' && a.query.get('resource') === 'van' ? unread : undefined) }))
+    go(/^2 · Give up parcel/)
+    choose('What it does', 'Look at van')
+    expect(await screen.findByText('What the app offers could not be read.')).toBeTruthy()
+    expect(within(steps()).getByText(/^What “.*” takes is not read yet\.$/)).toBeTruthy()
+    expect(save().getAttribute('aria-disabled')).toBe('true')
+    down = false
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => { expect(within(form()).getByRole('group', { name: 'Which record' })).toBeTruthy() })
+    expect(screen.queryByText('What the app offers could not be read.')).toBeNull()
+  })
+
+  it('asks which flow where the address names none, and goes to its page', async () => {
+    const of = world({ answers: (a) => (a.path === '/flows' ? collectionOf('/flows', [], [{ id: FLOW, name: 'late', title: 'Late parcels' }]) : undefined) })
+    window.history.replaceState(null, '', '/app/flow_versions/new')
+    render(<App config={config} transport={of.transport} />)
+    fireEvent.click(await screen.findByRole('link', { name: /Late parcels/ }))
+    expect(await screen.findByRole('list', { name: 'The steps of the flow' })).toBeTruthy()
+    expect(window.location.search).toBe(`?flow_id=${FLOW}`)
   })
 
   it('waits for what the app offers, says that it could not be read, and reads it again by a press', async () => {

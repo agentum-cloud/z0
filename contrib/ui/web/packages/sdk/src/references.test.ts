@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, it } from 'vitest'
-import { inspectCondition, inspectFlowDraft, parseJson, readFlow } from './index.ts'
+import { inspectCondition, parseJson, readFlow } from './index.ts'
 
 const price = '$steps.ask.price'
 const min = '$input.min'
@@ -13,13 +13,16 @@ const flow = (body: unknown, when: unknown = guard) => JSON.stringify({
   steps: [first, { stepId: 'use', operationId: 'create_note', when, requestBody: body }],
 })
 
+/** A draft that is known in every part and reads nothing that is not there. */
+const isSound = (text: string) => { const draft = readFlow(text); return draft !== undefined && draft.unread.length === 0 && draft.reads.every(({ code }) => code === undefined) }
+
 it('tracks both guard operands, direct values and ref nodes and changes only their step IDs', () => {
   const text = flow({
     tag: { literal: price }, description: 'text ' + price + ' here',
     data: { literal: { [price]: 'kept', ref: price } }, amount: { ref: price }, other: price,
     'a/b~c': { '/': [{ ref: price }, 2] },
   }).replace(',2]', ',1.00]').replace('"kept"', '9007199254740993')
-  const review = inspectFlowDraft(text)
+  const review = readFlow(text)
   expect(review?.reads).toEqual([
     { pointer: '/steps/1/when/field', name: price, role: 'field' },
     { pointer: '/steps/1/when/gte/ref', name: min, role: 'ref' },
@@ -33,7 +36,7 @@ it('tracks both guard operands, direct values and ref nodes and changes only the
   expect(changed?.text).toContain('"amount":{"ref":"$steps.request.price"}')
   expect(changed?.text).toContain('"$steps.ask.price":9007199254740993')
   expect(changed?.text).toContain('1.00')
-  expect(inspectFlowDraft(changed?.text ?? '')?.rename('request', 'ask')?.text).toBe(text)
+  expect(readFlow(changed?.text ?? '')?.rename('request', 'ask')?.text).toBe(text)
   for (const to of ['use', 'ask', 'undo', 'x'.repeat(41), 'a.b']) expect(review?.rename('ask', to)).toBeUndefined()
 })
 
@@ -44,11 +47,11 @@ it('rejects partial renames, including unknown nodes, forward references, duplic
     text.replace('"when"', '"future":{},"when"'), text.replace('ask.price', 'use.price'),
     text.replace('ask.price', 'foo.price'), flow({ amount: { future: { ref: price } } }),
     text.replace('"trigger"', '"missing"'),
-  ]) expect(inspectFlowDraft(draft)).toBeUndefined()
+  ]) expect(isSound(draft), draft).toBe(false)
   // a string beside an operator is a text, as the service reads it
   const text2 = flow({ tag: { literal: price } }, { field: min, eq: price })
-  expect(inspectFlowDraft(text2)?.reads.map(site => site.name)).toEqual([min])
-  expect(inspectFlowDraft(text2)?.rename('ask', 'request')?.text).toBe(text2.replace('"stepId":"ask"', '"stepId":"request"'))
+  expect(readFlow(text2)?.reads.map(site => site.name)).toEqual([min])
+  expect(readFlow(text2)?.rename('ask', 'request')?.text).toBe(text2.replace('"stepId":"ask"', '"stepId":"request"'))
 })
 
 it('renames a step wherever it is read, in every kind of step, and nowhere else', () => {
@@ -68,20 +71,20 @@ it('renames a step wherever it is read, in every kind of step, and nowhere else'
     ],
   }
   const text = JSON.stringify(definition, null, 2)
-  const review = inspectFlowDraft(text)
+  const review = readFlow(text)
   const renamed = review?.rename('x', 'offer')
   expect(renamed?.edits.map(edit => edit.pointer)).toEqual(['/steps/0/stepId', '/steps/0/end/field', '/steps/0/compensate/parameters/id', '/steps/0/compensate/requestBody/why/concat/1/ref',
     '/steps/1/parameters/id', '/steps/2/when/any/0/not/field', '/steps/2/when/any/0/not/in/1/ref', '/steps/2/when/any/1/eq/ref', '/steps/2/wait/record/id', '/steps/2/wait/deadline',
     '/steps/3/each/parameters/size_lt', '/steps/3/steps/0/when/gt/*/1/ref', '/steps/3/steps/0/requestBody/n', '/steps/4/requestBody/inputs/literal', '/steps/4/requestBody/new/n'])
   // what is left of the old name are two texts: one beside other texts, one in a list
   expect(renamed?.text.match(/\$steps\.x\./g)).toHaveLength(2)
-  expect(inspectFlowDraft(renamed?.text ?? '')?.rename('offer', 'x')?.text).toBe(text)
+  expect(readFlow(renamed?.text ?? '')?.rename('offer', 'x')?.text).toBe(text)
   expect(review?.rename('sub', 'made')?.edits.map(edit => edit.pointer)).toEqual(['/steps/3/steps/0/stepId', '/steps/3/steps/1/requestBody/n/+/0/ref'])
   for (const to of ['xy', 'sub', 'undo', 'X', 'a-b', '', '9']) expect(review?.rename('x', to)).toBeUndefined()
   for (const broken of [
     text.replace('"$steps.e.count"', '"$steps.sub.n"'), text.replace('"$steps.e.count"', '"$item.size"'), text.replace('"timeout"', '"later"').replace('"deadline"', '"later"'),
     text.replace('"stepId": "next"', '"stepId": "x"'), text.replace('"when": {\n            "field": "$item.size"', '"wait": {}, "when": {\n            "field": "$item.size"'),
-  ]) expect(inspectFlowDraft(broken)).toBeUndefined()
+  ]) expect(isSound(broken), broken).toBe(false)
 })
 
 it('distinguishes null tests, null reads, invalid samples and exact comparisons', () => {
@@ -112,11 +115,6 @@ it('keeps all nine pairs for both groups and all three negations', () => {
   expect(terms.map(not => result({ not })).join('')).toBe('ftu')
 })
 
-it('keeps an incomplete or oversized rewrite out of the draft', () => {
-  expect(inspectFlowDraft(flow({}).replace('ask.price', 'ask.other'))).toBeUndefined()
-  expect(inspectFlowDraft(flow({}).padEnd(65536))?.rename('ask', 'longer')).toBeUndefined()
-})
-
 it('reads a draft that is not finished as far as it is known, and renames all but what a part that it does not know reads', () => {
   const doc = {
     trigger: { type: 'order.create', criteria: { field: '$old.size', gt: 3 } },
@@ -140,7 +138,6 @@ it('reads a draft that is not finished as far as it is known, and renames all bu
   // what is not known reads it, so nobody can say that every place would follow; the rest is renamed
   expect(draft?.rename('ask', 'request')).toBeUndefined()
   expect(draft?.rename('last', 'end')?.text).toBe(text.replaceAll('$steps.last.', '$steps.end.').replace('"stepId":"last"', '"stepId":"end"'))
-  expect(inspectFlowDraft(text)).toBeUndefined()
   for (const broken of ['', '[]', '{"steps":{}}', text.replace('"sing"', '"stepId":"x","sing"'), text.slice(1)]) expect(readFlow(broken), broken).toBeUndefined()
 })
 

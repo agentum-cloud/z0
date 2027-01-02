@@ -30,11 +30,12 @@ import { wouldSave } from '../logic/rule-save'
 import { isObject } from '../logic/words'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, parseJson, readFlow, rewriteFlow } from '../sdk'
 import type { Boxed } from './condition-box'
-import { type Aim, type Build, BuildContext, START, type Then, calledKey, isIn, readsAt } from './flow-build'
+import { type Aim, type Build, BuildContext, START, type Then, calledKey, firstNew, isIn, readsAt } from './flow-build'
 import { FlowConditions, boxOf, conditionAt, isSameBox } from './flow-conditions'
-import { AsWritten, Form, Written } from './flow-step'
+import { Form } from './flow-step'
 import { Steps } from './flow-steps'
 import { FaultsOf } from './flow-value'
+import { AsWritten, Written } from './flow-written'
 import { Loading } from './rule'
 import { Answer, type Checked } from './rule-lines'
 import { type EditableProps, NotToBeChanged, ReadToEdit, VersionPage, useVersion, whyNot } from './version-edit'
@@ -96,18 +97,21 @@ function Editor({ read, docs, begins, draft, create, name }: EditorProps) {
   const [now, setNow] = useState<At>(() => kept ?? startOf(begins))
   const definition = useMemo(() => parseJson(now.text), [now.text])
   const app = useFlowPages(definition)
-  const again = useAskAgain()
   if (app === undefined) return <Loading />
-  if (app === 'failed') {
-    return (
-      <Alert role="alert">
-        <CircleAlert aria-hidden="true" />
-        <AlertTitle>{t('build.app-unread')}</AlertTitle>
-        <AlertDescription><Button type="button" variant="outline" size="sm" onClick={again}>{t('problem.again')}</Button></AlertDescription>
-      </Alert>
-    )
-  }
+  if (app === 'failed') return <Unread />
   return <Building read={read} docs={docs} begins={begins} draft={kept === undefined ? undefined : draft} create={create} name={name} now={now} onNow={setNow} definition={definition} app={app} />
+}
+
+/** The catalogue could not be read, or a page of it: without that nobody can say what a step takes. */
+function Unread() {
+  const again = useAskAgain()
+  return (
+    <Alert role="alert">
+      <CircleAlert aria-hidden="true" />
+      <AlertTitle>{t('build.app-unread')}</AlertTitle>
+      <AlertDescription><Button type="button" variant="outline" size="sm" onClick={again}>{t('problem.again')}</Button></AlertDescription>
+    </Alert>
+  )
 }
 
 const isSame = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b)
@@ -119,7 +123,6 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
   const flow = textOf(read.rule, 'id')
   const [past, setPast] = useState<readonly (At & { readonly chosen: string })[]>([])
   const [chosen, setChosen] = useState(START)
-  const [turn, setTurn] = useState(0)
   const [aim, setAim] = useState<Aim>()
   const [said, setSaid] = useState('')
   const [open, setOpen] = useState<Open | undefined>(() => openIn(draft))
@@ -177,7 +180,6 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
     setPast(past.slice(0, -1))
     onNow({ text: before.text, from: before.from })
     setChosen(before.chosen)
-    setTurn(turn + 1)
     setSaid(t('build.taken-back'))
     setChecked(undefined)
     last.current = ''
@@ -187,7 +189,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
   const here = keys.includes(chosen) ? chosen : START
   const onChoose: Build['onChoose'] = (key, where) => { setChosen(key); if (where !== undefined) setAim(where) }
   const build: Build | undefined = reading === undefined ? undefined : {
-    ...reading, flow, text: now.text, faults, turn, chosen: here,
+    ...reading, flow, text: now.text, faults, chosen: here,
     onChoose, onEdit,
     onText: (text, then) => { go({ ...now, text }, then) },
     onRename: (from, to) => { const renamed = reading.draft.rename(from, to); if (renamed !== undefined) go({ ...now, text: renamed.text }, { chosen: chosen === from ? to : chosen, said: t('build.renamed', { name: calledKey(to) }) }) },
@@ -226,10 +228,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
         break
       default: {
         const edit = target.to === 'branch' ? addBranch(definition, part, when) : addCase(definition, part, when)
-        // (the step that is still to be said in the new arm is the next thing to do)
-        const was = new Set(heresIn(build.items).map((one) => one.key))
-        const first = 'why' in edit ? undefined : heresIn(itemsIn(edit.definition) ?? []).find((one) => !was.has(one.key))
-        onEdit(edit, { ...shown, ...(first === undefined ? {} : { chosen: first.key }) })
+        onEdit(edit, { ...shown, ...firstNew(build.items, edit) })
       }
     }
     setOpen(undefined)
@@ -260,6 +259,11 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
       (card?.querySelector<HTMLElement>('button') ?? box.current?.querySelector<HTMLElement>('button'))?.focus()
       return
     }
+    if (aim.to === 'move') {
+      const moves = [aim.by, -aim.by].map((by) => card?.querySelector<HTMLElement>(`[data-move="${String(by)}"]:not([aria-disabled="true"])`))
+      ;(moves[0] ?? moves[1])?.focus()
+      return
+    }
     const places = [...(form.current?.querySelectorAll<HTMLElement>('[data-field]') ?? [])]
     const at = aim.to === 'place' ? aim.at : ''
     const place = at === '' ? undefined : places.filter((one) => isIn(at, one.dataset['field'] ?? '-')).toSorted((a, b) => (b.dataset['field'] ?? '').length - (a.dataset['field'] ?? '').length)[0]
@@ -279,7 +283,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
     <Actors ids={ids}>
       <VersionPage
         of={version}
-        says={[t(dirty ? 'build.changed' : 'edit.unchanged'), ...(unsaid.length === 0 ? [] : [t('build.unfinished', { count: unsaid.length })])]}
+        says={[t(dirty ? 'build.changed' : 'edit.unchanged'), ...(unsaid.length === 0 || (!dirty && checked === undefined) ? [] : [t('build.unfinished', { count: unsaid.length })])]}
         asked={begins}
         hasPast={past.length > 0}
         isOther={inForce !== undefined && !isSame(definition, member(inForce, 'definition'))}
@@ -290,6 +294,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
         onBegin={(from) => { go(startOf(from), { chosen: START }) }}
       >
         <output className="sr-only">{said}</output>
+        {app.isShort && <Unread />}
         {reading === undefined ? (
           <>
             <Alert role="alert"><CircleAlert aria-hidden="true" /><AlertTitle className="line-clamp-none">{t('build.not-drawn')}</AlertTitle></Alert>

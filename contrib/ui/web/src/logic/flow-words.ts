@@ -97,7 +97,8 @@ function namesAt(definition: unknown, terms: FlowTerms, item?: string): NonNulla
     if (step.body !== undefined && (name === 'count' || name === 'failed')) return given(name, '', { many: terms.many(resource) })
     if (terms.operationOf(step.operation ?? '')?.name === 'list' && (name === 'ids' || name === 'first')) return given(name, name === 'first' ? 'id' : '', { many: terms.many(resource) })
     const from = /^\$response\.body#\/(.+)$/.exec(text(step.outputs[name]) ?? '')?.[1]
-    if (from === undefined) return step.is['expect'] !== undefined && (name === 'code' || name === 'row') ? given(name) : undefined
+    // (one that the step does not keep, or not any more, has words too: the page says beside it what is wrong)
+    if (from === undefined) return name === 'code' || name === 'row' ? given(name) : given('gave', name, { what: resource === '' ? words(name) : field(resource, name) })
     if (from === 'id' && resource !== '') return given('gave', 'id', { what: words(resource) })
     return given('gave', from, { what: resource === '' || from.includes('/') ? words(from.replace(/^outputs\//, '')) : field(resource, from) })
   }
@@ -115,7 +116,7 @@ function namesAt(definition: unknown, terms: FlowTerms, item?: string): NonNulla
       const step = steps.get(slot.startsWith('$steps.') ? slot.slice('$steps.'.length) : '')
       if (step === undefined || right !== null || (op !== 'eq' && op !== 'ne')) return undefined
       const none = op === 'eq'
-      if (name === 'code' && step.is['expect'] !== undefined) return t(none ? 'flow.went' : step.wait === undefined ? 'flow.went-not' : 'flow.too-late', { step: named(step.id) })
+      if (name === 'code' && step.outputs['code'] === undefined) return t(none ? 'flow.went' : step.wait === undefined ? 'flow.went-not' : 'flow.too-late', { step: named(step.id) })
       return name === 'first' && step.outputs['first'] === undefined ? t(none ? 'flow.found-none' : 'flow.found-one', { step: named(step.id) }) : undefined
     },
   }

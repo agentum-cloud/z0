@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReadSite } from './condition.ts'
-import { canonicalJson, isRecord, keepsNumbers, parseJson, pointer } from './json.ts'
+import { canonicalJson, isRecord, parseJson, pointer } from './json.ts'
 import { spansOf, spliced } from './rewrite.ts'
 
 const stepName = (id: string) => id !== 'undo' && /^[a-z][a-z0-9_]{0,39}$/.test(id)
@@ -259,24 +259,4 @@ export function readFlow(text: string): FlowDraft | undefined {
   } catch {
     return
   }
-}
-
-/** The same for a draft that is known in every part, and undefined for any other, or one that is longer than 65,536 characters. */
-export function inspectFlowDraft(text: string): Pick<FlowDraft, 'steps' | 'reads' | 'rename'> | undefined {
-  const most = 65536
-  const draft = keepsNumbers && text.length <= most ? readFlow(text) : undefined
-  // (the service is the one to say that a step may not have run)
-  if (draft === undefined || draft.steps.length === 0 || draft.unread.length > 0 || !hasOneAction(text) || draft.reads.some(({ code }) => code === 'unknown_path')) return
-  return {
-    steps: draft.steps, reads: draft.reads.filter(({ pointer: at }) => at.startsWith('/steps/')),
-    rename(from, to) {
-      const renamed = draft.rename(from, to)
-      return renamed === undefined || renamed.text.length > most ? undefined : renamed
-    },
-  }
-}
-function hasOneAction(text: string): boolean {
-  const one = (steps: unknown): boolean => Array.isArray(steps) && steps.length > 0 && steps.every(step => isRecord(step) && ['operationId', 'delay', 'wait', 'each'].filter(key => step[key] !== undefined).length === 1 && (step.each === undefined || one(step.steps)))
-  const doc = parseJson(text)
-  return isRecord(doc) && Object.keys(doc).every(key => key === 'steps' || key === 'trigger') && one(doc.steps)
 }

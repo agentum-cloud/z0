@@ -12,7 +12,6 @@ import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
-import { DraftCheck } from './draft-check'
 import { Choices } from './choices'
 import { DurationInput } from './duration-input'
 import { Fault } from './fault'
@@ -251,7 +250,6 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
     onBlur: left,
     className: cn(look, 'sm:max-w-60'),
   }
-  const isDraft = kind === 'json' && doc === undefined && !secret
   const drawn = () => {
     switch (kind) {
       case 'choice':
@@ -317,7 +315,6 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
         )}
       </div>
       {below}
-      {isDraft && <DraftCheck collection={collection} slot={slot} text={text} change={change} />}
     </Field>
   )
 }

@@ -186,8 +186,8 @@ export const useCatalogue = (wanted = true): Read<Catalogue> => usePage(pagesOf,
 
 /** Asks once more for the pages of the resources and the operations that could not be read. */
 export function useAskAgain(): () => void {
-  const pages = pagesOf(useHypermedia())
-  return () => { pages.again() }
+  const hm = useHypermedia()
+  return () => { pagesOf(hm).again(); readablesFor(hm).again() }
 }
 
 /** What the lines of the rule of a resource may read; undefined until it is there, and for a table that rules none. */

@@ -10,11 +10,12 @@ import { ChangingContext } from '../components/rule-value'
 import { Button } from '../components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import { t } from '../i18n'
+import { cn } from '../lib/cn'
 import { type Arm, type Here, type Slot, addElse, freeName, insertStep, moveCase, readersOf, removeArm } from '../logic/flow-edit'
 import { kindOf } from '../logic/flow-faults'
 import { type Step, startOf, stepWords, stepsOf } from '../logic/flow-words'
 import { treeOf } from '../logic/words'
-import { type Build, type Makes, START, calledKey, doesOf, faultsAt, made, readsAt, useBuild } from './flow-build'
+import { type Build, type Makes, START, calledKey, doesOf, faultsAt, firstNew, made, readsAt, useBuild } from './flow-build'
 
 const KINDS: Readonly<Record<Makes, { readonly icon: LucideIcon; readonly label: string; readonly what: string }>> = {
   call: { icon: SquareCode, label: 'build.add-call', what: 'build.add-call-what' },
@@ -120,11 +121,11 @@ function Marks({ at }: { at: string }) {
   )
 }
 
-function Conditions({ said, when, of }: { said: string; when: unknown; of: Parameters<typeof readsAt>[1] }) {
+function Conditions({ said, when, of }: { /** Over the condition of a step; that of an arm stands under its name. */ said?: string; when: unknown; of: Parameters<typeof readsAt>[1] }) {
   const build = useBuild()
   const { place } = useMemo(() => readsAt(build, of), [build, of])
   if (when === undefined) return null
-  return <div className="flex min-w-0 flex-col gap-1 border-t px-3 py-2 text-sm wrap-anywhere"><p className="text-xs text-muted-foreground">{said}</p><div><ChangingContext value={undefined}><Draw of={treeOf(place, when)} /></ChangingContext></div></div>
+  return <div className={cn('flex min-w-0 flex-col gap-1 text-sm wrap-anywhere', said === undefined ? 'px-2' : 'border-t px-3 py-2')}>{said !== undefined && <p className="text-xs text-muted-foreground">{said}</p>}<div><ChangingContext value={undefined}><Draw of={treeOf(place, when)} /></ChangingContext></div></div>
 }
 
 const ICONS = { call: SquareCode, wait: TimerReset, delay: Clock, open: CircleAlert } as const
@@ -134,7 +135,7 @@ function StepCard({ here }: { here: Here }) {
   const words = stepWords(definition, stepsOf(definition)[here.index] as Step, app.terms)
   const what = kind === 'open' || here.step['operationId'] === '' ? t('build.choose-what') : words.title
   // (what it waits for, and what it gives: the record it is about, and when it is done, stand elsewhere)
-  const brief = words.notes.filter(({ name }) => / (until|at-most|body .+)$/.test(name) || (kind === undefined && !/ when$/.test(name)))
+  const brief = words.notes.filter(({ name }) => / (until|at-most|body .+)$/.test(name) || (kind === 'call' && / expects \d+$/.test(name)) || (kind === undefined && !/ when$/.test(name)))
   return (
     <Card of={here.key} icon={kind === undefined ? SquareCode : ICONS[kind]} number={here.index + 1} name={calledKey(here.key)} what={what}>
       {brief.length > 0 && <div className="border-t px-3 py-2 text-sm wrap-anywhere"><ChangingContext value={undefined}><Notes of={brief} /></ChangingContext></div>}
@@ -159,8 +160,8 @@ function askToTake(build: Build, arm: Arm, steps: readonly Here[]): void {
 }
 
 /** A button of an arm that is a picture alone. */
-const OnArm = ({ name, label, icon: Picture, isIdle = false, onPress }: { name: string; label: string; icon: LucideIcon; isIdle?: boolean; onPress: () => void }) => (
-  <Button type="button" variant="ghost" size="icon" className="size-8 aria-disabled:cursor-default aria-disabled:opacity-40 pointer-coarse:size-11" aria-disabled={isIdle} aria-label={`${label}: ${name}`} title={label} onClick={(event) => { if (!isIdle && event.detail < 2) onPress() }}>
+const OnArm = ({ name, label, icon: Picture, isIdle = false, by, onPress }: { name: string; label: string; icon: LucideIcon; isIdle?: boolean; /** The way it moves the arm. */ by?: 1 | -1; onPress: () => void }) => (
+  <Button type="button" variant="ghost" size="icon" className="size-8 aria-disabled:cursor-default aria-disabled:opacity-40 pointer-coarse:size-11" aria-disabled={isIdle} data-move={by} aria-label={`${label}: ${name}`} title={label} onClick={(event) => { if (!isIdle && event.detail < 2) onPress() }}>
     <Picture aria-hidden="true" />
   </Button>
 )
@@ -170,8 +171,9 @@ function ArmOf({ arm, steps }: { arm: Arm; steps: readonly Here[] }) {
   const { definition, onEdit, onChoose, chosen } = build
   const name = t(`build.arm-${arm.is}`)
   const last = arm.of - (arm.hasElse ? 2 : 1)
+  const of = useMemo(() => ({ to: 'case', key: arm.key }) as const, [arm.key])
   // (the arm is known by its first step, which goes with it)
-  const move = (by: 1 | -1) => { onEdit(moveCase(definition, arm, by), { chosen: arm.key, aim: { to: 'card' }, said: t('build.arm-moved', { n: arm.n + 1 + by }) }) }
+  const move = (by: 1 | -1) => { onEdit(moveCase(definition, arm, by), { chosen: arm.key, aim: { to: 'move', by }, said: t('build.arm-moved', { n: arm.n + 1 + by }) }) }
   return (
     <section aria-label={t('build.arm-of', { arm: name, n: arm.n + 1 })} className="min-w-0 rounded-xl border bg-muted/40 p-3">
       <div id={`build-${arm.key}`} data-card data-chosen={chosen === arm.key} className="flex min-w-0 flex-col gap-2 rounded-lg data-[chosen=true]:ring-1 data-[chosen=true]:ring-primary">
@@ -181,11 +183,11 @@ function ArmOf({ arm, steps }: { arm: Arm; steps: readonly Here[] }) {
             {name}
           </button>
           <div className="flex">
-            {arm.is !== 'else' && <><OnArm name={name} label={t('build.move-up')} icon={ArrowUp} isIdle={arm.n === 0} onPress={() => { move(-1) }} /><OnArm name={name} label={t('build.move-down')} icon={ArrowDown} isIdle={arm.n >= last} onPress={() => { move(1) }} /></>}
+            {arm.is !== 'else' && <><OnArm name={name} label={t('build.move-up')} icon={ArrowUp} by={-1} isIdle={arm.n === 0} onPress={() => { move(-1) }} /><OnArm name={name} label={t('build.move-down')} icon={ArrowDown} by={1} isIdle={arm.n >= last} onPress={() => { move(1) }} /></>}
             <OnArm name={name} label={t('build.take-away')} icon={Trash2} onPress={() => { askToTake(build, arm, steps) }} />
           </div>
         </div>
-        {arm.when !== undefined && <div className="px-2 text-sm wrap-anywhere"><ArmCondition arm={arm} /></div>}
+        <Conditions when={arm.when} of={of} />
       </div>
       <Under of={arm.key} />
       <ol aria-label={t('build.steps-in', { arm: name })} className="mt-2 flex min-w-0 flex-col">
@@ -200,12 +202,6 @@ function ArmOf({ arm, steps }: { arm: Arm; steps: readonly Here[] }) {
     </section>
   )
 }
-function ArmCondition({ arm }: { arm: Arm }) {
-  const build = useBuild()
-  const { place } = useMemo(() => readsAt(build, { to: 'case', key: arm.key }), [build, arm.key])
-  return <ChangingContext value={undefined}><Draw of={treeOf(place, arm.when)} /></ChangingContext>
-}
-
 /** `under`: the form of what is chosen, where it stands under that and not beside the list. */
 export function Steps({ under }: { under: ReactNode }) {
   const build = useBuild()
@@ -231,7 +227,7 @@ export function Steps({ under }: { under: ReactNode }) {
                   {item.arms.map(({ arm, steps }) => <ArmOf key={arm.key} arm={arm} steps={steps} />)}
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={() => { onBox({ to: 'else-if', part: item.part }) }}><Plus aria-hidden="true" />{t('build.add-else-if')}</Button>
-                    {first?.arm.hasElse === false && <Button type="button" variant="outline" size="sm" onClick={() => { onEdit(addElse(definition, item.part), { aim: { to: 'card' } }) }}><Plus aria-hidden="true" />{t('build.add-else')}</Button>}
+                    {first?.arm.hasElse === false && <Button type="button" variant="outline" size="sm" onClick={() => { const edit = addElse(definition, item.part); onEdit(edit, firstNew(items, edit)) }}><Plus aria-hidden="true" />{t('build.add-else')}</Button>}
                   </div>
                 </fieldset>
               )}
@@ -239,7 +235,15 @@ export function Steps({ under }: { under: ReactNode }) {
             </li>
           )
         })}
-        {items.length === 0 && <li className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">{t('build.empty')}</li>}
+        {items.length === 0 && (
+          <li className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+            {t('build.empty')}
+            <div className="flex flex-wrap justify-center gap-2">
+              {KIND_NAMES.map((kind) => { const { icon: Picture, label } = KINDS[kind]; return <Button key={kind} type="button" variant="outline" size="sm" onClick={() => { put(build, { part: 0 }, kind) }}><Picture aria-hidden="true" />{t(label)}</Button> })}
+              <Button type="button" variant="outline" size="sm" onClick={() => { onBox({ to: 'branch', part: 0 }) }}><GitBranch aria-hidden="true" />{t('build.add-if')}</Button>
+            </div>
+          </li>
+        )}
       </ol>
     </UnderContext>
   )

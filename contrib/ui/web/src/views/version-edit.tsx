@@ -283,7 +283,7 @@ export function VersionPage({ of, says, resource, asked, hasPast, isOther, isChe
             <Button variant="outline" aria-disabled={isChecking} className={IDLE} onClick={() => { if (!isChecking) onCheck() }}>
               {t('edit.check')}
             </Button>
-            <Button aria-disabled={!maySave} aria-describedby={other === undefined ? why : `${why}-other`} className={IDLE} onClick={(event) => { if (event.detail < 2 && maySave) of.save() }}>
+            <Button aria-disabled={!maySave} aria-describedby={other === undefined ? why : `${why}-other`} className={IDLE} onClick={(event) => { if (event.detail < 2) { if (maySave) of.save(); else if (!isWhole && !isChecking && !saving) onCheck() } }}>
               {saving ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Save aria-hidden="true" />}
               {t('edit.save')}
             </Button>

@@ -3,7 +3,7 @@
 
 import { readFileSync, readdirSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { type Branch, type BranchStep, type FlowPart, type FlowStep, canonicalJson, createHypermedia, createTransport, inspectFlowDraft, jsonAt, newDraft, parseJson, readBranches, putJsonAt, readFlow, rewriteFlow, writeBranches } from './index.ts'
+import { type Branch, type BranchStep, type FlowPart, type FlowStep, canonicalJson, createHypermedia, createTransport, jsonAt, newDraft, parseJson, readBranches, putJsonAt, readFlow, rewriteFlow, writeBranches } from './index.ts'
 
 const c1 = { field: '$input.amount', gt: 100 }
 const c2 = { all: [{ field: '$input.state', eq: 'new' }, { field: '$input.size', ne: null }] }
@@ -170,13 +170,13 @@ it('changes nothing of a flow of this repository by reading it, and renames each
     branches += parts?.filter(part => 'cases' in part).length ?? 0
     expect(canonicalJson(writeBranches(parts ?? []))).toBe(canonicalJson(definition.steps))
     const text = JSON.stringify({ trigger: { type: 'order.create' }, ...definition }) // (the examples leave it out)
-    const review = inspectFlowDraft(text)
+    const review = readFlow(text)
     expect(review, text).toBeDefined()
     expect(rewriteFlow(text, parseJson(text))).toBe(text)
     for (const id of review?.steps ?? []) {
       const renamed = review?.rename(id, 'renamed')?.text ?? ''
       expect(renamed).not.toContain('"$steps.' + id + '.')
-      expect(inspectFlowDraft(renamed)?.rename('renamed', id)?.text).toBe(text)
+      expect(readFlow(renamed)?.rename('renamed', id)?.text).toBe(text)
     }
   }
   expect(branches).toBe(1) // the documents have one, and no flow of the ERP is written so

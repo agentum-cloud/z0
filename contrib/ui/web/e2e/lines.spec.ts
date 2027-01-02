@@ -11,11 +11,14 @@ import { call, expect, test } from './page'
 test.describe.configure({ mode: 'serial' })
 test.use({ actionTimeout: 10_000 })
 
-/** Opens the group that stands behind a card, which is in the window first: WebKit scrolls to what has the focus a moment later, and the box opens beside its card wherever that is. */
+/** Opens the group that stands behind a card, which is in the window first: the page may still go to what had the focus before, and the box opens beside its card wherever that is. */
 async function openCard(page: Page, within: Locator) {
   const card = within.getByRole('button', { name: /^Any of \d/ })
-  await card.focus()
-  await expect(card).toBeInViewport()
+  await expect(async () => {
+    await card.scrollIntoViewIfNeeded()
+    await card.focus()
+    await expect(card).toBeInViewport({ timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
   await card.press('Enter')
   await expect(page.getByRole('dialog', { name: /^Any of \d/ })).toBeVisible()
   return card

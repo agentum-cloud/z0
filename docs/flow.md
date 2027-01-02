@@ -18,8 +18,8 @@ In **Flows**, make a flow and press **New version**. What starts the flow is the
 The whole page is in [z0 UI](ui.md#building-a-flow). For the [invoice with a cancel action](by-hand.md#4-let-a-workflow-do-the-waiting):
 
 1. **Started by**: Invoice. What happens to it is "It is made".
-2. The plus under it, **Wait for a state**: until Approved, at most 3 days. **When the time is over** the flow goes on.
-3. The plus under that, **Call an action**: Cancel invoice. Under **Only when**, press that the time of the wait ran out.
+2. **Wait for a state**: until Approved, at most 3 days. **When the time is over** the flow goes on.
+3. The plus under it, **Call an action**: Cancel invoice. Under **Only when**, press that the time of the wait ran out.
 
 Somebody may cancel an invoice by hand, and nothing can be cancelled twice: the page says so, and **End the wait at Cancelled too** has the wait end there as well.
 The state is looked at when the flow checks, so one that came and went in between does not count.

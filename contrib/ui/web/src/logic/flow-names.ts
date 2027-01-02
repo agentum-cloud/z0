@@ -77,8 +77,22 @@ function namesOfStep(app: FlowApp, step: Readonly<Record<string, unknown>>): rea
   })
   return [...ended, ...fields]
 }
-/** All that can be read at the step `i`, where `when` holds there. */
-export function namesBefore(app: FlowApp, definition: unknown, draft: FlowDraft, i: number, when: unknown): readonly FlowName[] {
+/** Whether a condition asks that a step went through, alone or beside all else that it asks: a refusal that is expected leaves nothing else to read. */
+function asksWent(when: unknown, id: string): boolean {
+  if (!isObject(when)) return false
+  if (Array.isArray(when['all'])) return when['all'].some((one) => asksWent(one, id))
+  const [atom, op] = isObject(when['not']) ? [when['not'], 'ne'] : [when, 'eq']
+  return atom['field'] === `$steps.${id}.code` && atom[op] === null
+}
+/** Whether a step may have been refused, as it expects, where `when` holds: of it then there is no record to read. */
+export const mayBeRefused = (step: unknown, when: unknown): boolean => isObject(step) && typeof step['operationId'] === 'string' && Array.isArray(step['expect']) && step['expect'].length > 0 && !asksWent(when, String(step['stepId']))
+/** What is there to read at the step `i`, where `when` is known of what ran before, and `asked` of how it ended. */
+export function namesBefore(app: FlowApp, definition: unknown, draft: FlowDraft, i: number, when: unknown, asked: unknown = when): readonly FlowName[] {
+  const refused = new Set(stepsIn(definition).filter((step) => mayBeRefused(step, when) && mayBeRefused(step, asked)).map((step) => (isObject(step) ? step['stepId'] : undefined)))
+  return namesRan(app, definition, draft, i, when).filter(({ step, field }) => !refused.has(step) || field === `$steps.${step ?? ''}.code`)
+}
+/** The same with what an expected refusal would leave empty. */
+export function namesRan(app: FlowApp, definition: unknown, draft: FlowDraft, i: number, when: unknown): readonly FlowName[] {
   const ran = draft.ranBefore(i, when)
   return [...namesOfStart(app, definition), ...stepsIn(definition).slice(0, i).filter(isObject).flatMap((step) => (ran.includes(String(step['stepId'])) ? namesOfStep(app, step) : []))]
 }
