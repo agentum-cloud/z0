@@ -272,3 +272,10 @@ describe('the difference of two flows', () => {
     expect(placesOf(change(base, 'nothing'))).toEqual([['', base, 'nothing']])
   })
 })
+
+it('compute shows a name and a value for every cell', () => {
+  const { steps } = flowWords({ steps: [{ stepId: 'a', compute: { n: null, f: false, z: 0, s: '' } }] }, TERMS)
+  expect(steps[0]?.title).toBe('Compute')
+  expect(steps[0]?.notes.map(note => note.said)).toEqual(['n', 'f', 'z', 's'])
+  expect(new Set(steps[0]?.notes.map(note => plain(wordsIn(note.drawn)))).size).toBe(4)
+})

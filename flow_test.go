@@ -5024,3 +5024,261 @@ func TestTheFirstTrueCaseRuns(t *testing.T) {
 	}
 	check("after a retry")
 }
+
+// ---- compute ----
+
+func TestComputeRestartTwoWorkers(t *testing.T) {
+	t.Parallel()
+	tuneOf(t).FlowStopped.Store(true)
+	t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+	w, ts := boot()
+	fid, vid := w.flow("clock", defOf(`{"stepId":"stamp","compute":{"a":{"now":"0s"},"b":{"now":"0s"},"n":9007199254740993},"end":{"field":"$steps.stamp.a","eq":{"now":"0s"}}}`, reserve("late", 1)))
+	id := w.start(fid, vid, "bob", "", "clock")
+	d := decideWorld{w: w}
+	drive := func(r *driver.Runner) (bool, error) { return false, r.Drive() }
+	got := d.race(t, id, drive, drive)
+	if got.firstErr != nil || got.secondErr != nil {
+		t.Fatal(got)
+	}
+	w = restarted(t, w, ts, boot)
+	rows := w.steps(id)
+	if len(rows) != 1 || len(w.stepRows(id, "stamp")) != 1 || w.run(id)["status"] != fl.RunCompleted {
+		t.Fatal(rows, w.run(id))
+	}
+	row := rows["stamp"]
+	if row["sends"] != nil && row["sends"] != float64(0) {
+		t.Fatal(row)
+	}
+	var ok struct {
+		OK struct {
+			A, B string
+			N    json.Number
+		}
+	}
+	_, _, raw := hdo(t, "GET", w.base+"/flow_steps/"+row["id"].(string), "")
+	var step struct{ Outcome json.RawMessage }
+	if json.Unmarshal([]byte(raw), &step) != nil || json.Unmarshal(step.Outcome, &ok) != nil || ok.OK.A != row["decided_at"] || ok.OK.A != ok.OK.B || ok.OK.N != "9007199254740993" {
+		t.Fatal(raw)
+	}
+}
+
+func TestComputeNullZeroFalseEmpty(t *testing.T) {
+	t.Parallel()
+	quickPoll(t)
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+	w, ts := boot()
+	rec := w.refund(`{"amount":1}`)
+	_, run := w.waitOn(`{"trigger":{"type":"refund.patch"},"steps":[
+ {"stepId":"a","compute":{"n":null,"z":0,"f":false,"s":"","d":{"/":[21,2]}}},
+ {"stepId":"hold","wait":{"record":{"resource":"refund","id":"$input.id"},"until":`+paidUntil+`,"timeout":"1h"}},
+ {"stepId":"direct","compute":{"n":"$steps.a.n","z":"$steps.a.z","f":"$steps.a.f","s":"$steps.a.s","d":"$steps.a.d"}},
+ {"stepId":"term","compute":{"n":{"ref":"$steps.a.n"},"z":{"ref":"$steps.a.z"},"f":{"ref":"$steps.a.f"},"s":{"ref":"$steps.a.s"},"d":{"ref":"$steps.a.d"}}}
+ ]}`, rec)
+	eventually(t, "parked after computing", func() bool {
+		if w.run(run)["status"] == fl.RunIncident {
+			t.Fatal(w.steps(run))
+		}
+		return w.waitStatus(run) == fl.WaitWaiting
+	})
+	w = restarted(t, w, ts, boot)
+	w.pay(rec)
+	if state := w.ends(run); state != fl.RunCompleted {
+		t.Fatal(state, w.steps(run))
+	}
+	rows := w.steps(run)
+	for _, k := range []string{"a", "direct", "term"} {
+		if got := mustJSON(rows[k]["outcome"]); got != `{"ok":{"d":10.5,"f":false,"n":null,"s":"","z":0}}` {
+			t.Errorf("%s: %s", k, got)
+		}
+	}
+}
+
+func failedStep(t *testing.T, w *flowWorld, run, code, node string) {
+	t.Helper()
+	w.until(run, fl.RunIncident)
+	if r := w.run(run); r["incident_code"] != code || r["node"] != node || w.steps(run)[node]["status"] != fl.StepFailed {
+		t.Fatal(r, w.steps(run))
+	}
+}
+
+func TestComputeAtomicValue(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		for name, term := range map[string]string{"divide": `{"/":[1,0]}`, "skipped": `"$steps.first.x"`, "nested": `{"ref":"$steps.first.x"}`} {
+			fid, vid := w.flow(name, defT(`{"stepId":"first","when":{"field":"$input.amount","lt":0},"compute":{"x":1}}`,
+				`{"stepId":"calc","compute":{"a":1,"wrong":`+term+`,"z":{"/":[2,0]}}}`, reserve("late", 5)))
+			w.rows(fid)
+			run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", model.NewID(), name)
+			failedStep(t, w, run, "value", "calc")
+			rows := w.steps(run)
+			if got := mustJSON(rows["calc"]["outcome"]); got != `{"no":{"cell":"wrong","code":"value"}}` || rows["late"] != nil || rows["first"]["status"] != fl.StepSkipped || len(w.refunds()) != 0 {
+				t.Fatal(rows)
+			}
+		}
+	})
+}
+
+func TestComputeEachUndo(t *testing.T) {
+	t.Parallel()
+	boot := pgBoot(t, []Interface{Refund{}, EachRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+	w, ts := boot()
+	w.eachRows("b", 10, 20)
+	run := w.eachRun(eachDef("b", `{"stepId":"copy","compute":{"n":{"ref":"$item.amount"}}},
+ {"stepId":"mk","operationId":"create_refund","requestBody":{"amount":1},
+ "compensate":{"operationId":"create_refund","requestBody":{"amount":"$steps.copy.n","note":"undo"}}}`, refused(w.paidRefund())), "items")
+	failedStep(t, w, run, "invalid_record", "boom")
+	w = restarted(t, w, ts, boot)
+	want := snapAmounts(w, run)
+	slices.Reverse(want)
+	var mu sync.Mutex
+	var made []int
+	tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/refunds" {
+			var b struct{ Amount int }
+			if err := json.Unmarshal([]byte(bodyOf(r)), &b); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			made = append(made, b.Amount)
+			mu.Unlock()
+		}
+		next.ServeHTTP(rw, r)
+	})
+	w.mustMove(run, "compensate")
+	w.until(run, fl.RunCompensated)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(want) != 2 || !slices.Equal(made, want) || len(fl.PlanOf(w.run(run))) != 2 {
+		t.Fatal(made, want, w.steps(run))
+	}
+}
+
+func TestComputeBrokenTable(t *testing.T) {
+	t.Parallel()
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withOpenFlowRules("decision", "decision_version"))
+	w, _ := boot()
+	table := w.make("/decisions", `{"name":"price"}`)
+	v := w.make("/decision_versions", `{"decision_id":"`+table+`","table":{"hit":"FIRST","outputs":[{"name":"n","type":"decimal"}],"default":{"n":0},"rows":[{"key":"one","then":{"n":1}}]}}`)
+	if c, b := w.call("POST", "/decisions/"+table+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", w.etag("/decisions/"+table)); c != 200 {
+		t.Fatal(c, b)
+	}
+	fid, vid := w.flow("broken", defOf(`{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"price"},"requestBody":{"inputs":{}},"outputs":{"price":"$response.body#/outputs/n"}}`, `{"stepId":"calc","compute":{"fee":{"+":[{"ref":"$steps.ask.price"},1]}}}`, reserve("late", 5)))
+	tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/decisions/"+table+"/evaluate" {
+			next.ServeHTTP(rw, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Error(err)
+		}
+		body["outputs"] = map[string]any{}
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(rec.Code)
+		_ = json.NewEncoder(rw).Encode(body)
+	})
+	run := w.start(fid, vid, "bob", "", "broken")
+	failedStep(t, w, run, "value", "ask")
+	rows := w.steps(run)
+	if len(rows) != 1 || mustJSON(rows["ask"]["outcome"]) != `{"no":{"alias":"price","cell":"fee","code":"value"}}` {
+		t.Fatal(rows)
+	}
+}
+
+func TestRequirementOrigins(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, RefundLine{}}, owned, withOpenFlowRules(), asTestActor)
+		fid, vid := w.flow("origins", `{"trigger":{"type":"refund.patch"},"steps":[
+ {"stepId":"a","operationId":"create_refund","requestBody":{"note":"one"}},
+ {"stepId":"b","operationId":"create_refund","requestBody":{"note":"two"}},
+ {"stepId":"e","each":{"operationId":"list_refunds"},"steps":[
+ {"stepId":"sub","operationId":"create_refund_line","requestBody":{"refund_id":"$item.id"},"compensate":{"operationId":"delete_refund","parameters":{"id":"$item.id"}}}]},
+ {"stepId":"w","wait":{"record":{"resource":"refund","id":"$input.id"},"until":`+paidUntil+`}}]}`)
+		activate(t, w.app, "", Refund{}, `[`+peopleRow+`,{"key":"no-create","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}]`)
+		activate(t, w.app, "", RefundLine{}, "["+peopleRow+"]")
+		path := "/flow_versions/" + vid + "/requirements"
+		if c, _, hidden := w.as("ann", "POST", path, "{}"); c != 200 || strings.Count(hidden, "unseen") != 1 || strings.Contains(hidden, "sources") || strings.Contains(hidden, "no-create") {
+			t.Fatal(c, hidden)
+		}
+		c, _, b := w.as(tableOwnerActor, "POST", path, "{}")
+		var report struct {
+			Requirements []struct {
+				Phase, Resource, Operation, Row string
+				Sources                         []struct {
+					Step  string `json:"step_id"`
+					Field string
+				}
+			}
+		}
+		if c != 200 || json.Unmarshal([]byte(b), &report) != nil {
+			t.Fatal(c, b)
+		}
+		seen := map[string]bool{}
+		for _, r := range report.Requirements {
+			if len(r.Sources) == 0 {
+				t.Error(b)
+				break
+			}
+			if r.Operation == "create" && r.Resource == "refund" {
+				if len(r.Sources) != 2 || r.Row != "no-create" {
+					t.Error(b)
+				}
+			} else if r.Row != "" {
+				t.Error(b)
+			}
+			for _, s := range r.Sources {
+				seen[r.Phase+" "+r.Resource+" "+r.Operation+" "+s.Step+" "+s.Field] = true
+			}
+		}
+		for _, want := range []string{"step refund create a /definition/steps/0/requestBody/note", "step refund create b /definition/steps/1/requestBody/note", "each refund list e /definition/steps/2/each/operationId", "step refund get sub /definition/steps/2/steps/0/requestBody/refund_id", "compensate refund_line delete sub /definition/steps/2/steps/0/compensate/operationId", "wait refund get w /definition/steps/3/wait/record/resource"} {
+			if !seen[want] {
+				t.Errorf("missing %s in %s", want, b)
+			}
+		}
+	})
+}
+
+func TestComputeHiddenSource(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}}, owned, withOpenFlowRules(), asTestActor)
+		activate(t, w.app, "", Refund{}, "["+peopleRow+"]")
+		_, vid := w.flow("hidden", defT(`{"stepId":"copy","compute":{"n":{"ref":"$input.note"}}}`))
+		path := "/flow_versions/" + vid
+		c, _, warnings := w.as(tableOwnerActor, "GET", path, "")
+		if c != 200 {
+			t.Fatal(c, warnings)
+		}
+		if c, _, hidden := w.as("ann", "GET", path, ""); c != 200 || strings.Contains(hidden, "source_may_be_hidden") {
+			t.Fatal(c, hidden)
+		}
+		if !strings.Contains(warnings, `"code":"source_may_be_hidden"`) || !strings.Contains(warnings, `"field":"/definition/steps/0/compute/n/ref"`) {
+			t.Fatal(warnings)
+		}
+	})
+}
+
+func TestComputeWarningReplay(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}}, owned, withOpenFlowRules(), asTestActor)
+		activate(t, w.app, "", Refund{}, "["+peopleRow+"]")
+		fid := w.make("/flows", `{"name":"source"}`)
+		body := `{"flow_id":"` + fid + `","definition":` + defT(`{"stepId":"copy","compute":{"n":"$input.note"}}`) + `}`
+		save := func(warn bool) {
+			t.Helper()
+			c, _, b := w.as(tableOwnerActor, "POST", "/flow_versions", body, "Idempotency-Key", "save-source")
+			if c != 201 || strings.Contains(b, "source_may_be_hidden") != warn {
+				t.Fatal(c, b)
+			}
+		}
+		save(true)
+		activate(t, w.app, "", Refund{}, `[`+peopleRow+`,{"key":"read","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}}]`)
+		save(false)
+	})
+}

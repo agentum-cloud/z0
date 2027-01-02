@@ -123,7 +123,7 @@ export function ValueField({ field, at, value, names, place, isName = false, onT
         {onRemove !== undefined && <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t('build.leave-out', { field: label })} onClick={onRemove}><X aria-hidden="true" /></Button>}
       </div>
       {isJson ? (
-        <Written now={isLiteral(value) ? JSON.stringify(value.literal, null, 2) : ''} label={label} isOpen onTake={(text) => { onTake({ literal: parseJson(text) }) }} />
+        <Written at={at} now={isLiteral(value) ? JSON.stringify(value.literal, null, 2) : ''} label={label} isOpen onTake={(text) => { onTake({ literal: parseJson(text) }) }} />
       ) : given.is === 'other' || field.type === 'json' ? (
         <>
           <div className="min-w-0 leading-7 wrap-anywhere"><ChangingContext value={undefined}><Draw of={says(...valueWords(place, '', field.name, value))} /></ChangingContext></div>

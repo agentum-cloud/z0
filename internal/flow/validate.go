@@ -435,9 +435,9 @@ func (v *checker) decl() map[string][]condition.Field {
 	return d
 }
 
-// step checks the step at at. In the body of an each (body) it is a call and nothing else: wait, delay, end and each are members it has not.
+// step checks the step at at. In the body of an each (body) it is a call or a computation: wait, delay, end and each are members it has not.
 func (v *checker) step(at string, x any, body bool) {
-	allowed := append([]string{"stepId", "when"}, callMembers...)
+	allowed := append([]string{"stepId", "when", "compute"}, callMembers...)
 	if m, _ := x.(map[string]any); m["operationId"] == EvaluateID {
 		allowed = append(allowed, "signature")
 	}
@@ -464,6 +464,7 @@ func (v *checker) step(at string, x any, body bool) {
 	if w, has := o["when"]; has {
 		v.cond(at+"/when", w, v.decl())
 	}
+	cells, compute := o["compute"]
 	_, delay := o["delay"]
 	_, wait := o["wait"]
 	_, call := o["operationId"]
@@ -476,8 +477,8 @@ func (v *checker) step(at string, x any, body bool) {
 	}
 	var out []condition.Field
 	switch {
-	case btoi(delay)+btoi(wait)+btoi(call)+btoi(each) != 1:
-		v.fail(at, "one_action", "allowed: exactly one of operationId, delay, wait and each")
+	case btoi(delay)+btoi(wait)+btoi(call)+btoi(each)+btoi(compute) != 1:
+		v.fail(at, "one_action", "allowed: exactly one of operationId, delay, wait, each and compute")
 	case call && body:
 		out = v.call(at, o, callItem)
 	case call:
@@ -489,10 +490,12 @@ func (v *checker) step(at string, x any, body bool) {
 				if k == "compensate" && wait {
 					code = "no_compensate"
 				}
-				v.fail(at+"/"+k, code, "a delay, a wait and an each have no call member")
+				v.fail(at+"/"+k, code, "only a call takes this member")
 			}
 		}
 		switch {
+		case compute:
+			out = v.cells(at+"/compute", cells)
 		case delay:
 			v.dur(at+"/delay", o["delay"], 0)
 		case each:
@@ -529,7 +532,7 @@ func btoi(b bool) int {
 }
 
 // each checks an each step: a list operation of the app, its parameters (equality or a range on the Filter fields of the listed resource, read before any
-// item is there) and its body, 1 to 16 calls that read $item, a field of a listed record that is no Secret. It answers the slot of the step,
+// item is there) and its body, 1 to 16 calls or computations that read $item, a field of a listed record that is no Secret. It answers the slot of the step,
 // which a later step reads: how many items ran and how many ended in an expected refusal. A step of the body is read in the body alone: its
 // slot goes with it, its id stays taken.
 func (v *checker) each(at string, o map[string]any) []condition.Field {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 // the members the driver acts on and refuses the ones it does not run yet.
 type Step struct {
 	ID         string
+	Compute    map[string]any         // cell name to value, all read before the step
 	Delay      time.Duration          // more than zero for a delay step
 	Signature  *versionlife.Signature // selected typed results of a value table
 	Operation  string                 // the operationId of a call step
@@ -119,6 +121,17 @@ func decisionTrace(operation, name string) bool {
 // stepOf reads one step, a step of the body of an each too.
 func stepOf(i int, o map[string]any) (Step, error) {
 	s := Step{ID: versionlife.Str(o, "stepId"), Operation: versionlife.Str(o, "operationId")}
+	if raw, has := o["compute"]; has {
+		s.Compute, _ = raw.(map[string]any)
+		if len(s.Compute) == 0 || len(s.Compute) > maxCells {
+			return Step{}, fmt.Errorf("step %d (%s): invalid compute", i, s.ID)
+		}
+		for k := range o {
+			if k != "stepId" && k != "when" && k != "end" && k != "compute" {
+				return Step{}, fmt.Errorf("step %d (%s): unexpected %s with compute", i, s.ID, k)
+			}
+		}
+	}
 	if x, has := o["wait"]; has {
 		w, err := waitOf(i, s.ID, x)
 		if err != nil {
@@ -315,9 +328,7 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 		switch req.Op {
 		case model.OpCreate:
 			skipped := rec["status"] == StepSkipped && versionlife.SameJSON(rec["outcome"], map[string]any{"skipped": map[string]any{}}) // one write: no crash between the row and its answer
-			if !skipped && !endedAtCreate(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
-				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, the end of a wait, or a call refused before it was sent"}
-			}
+			valid := skipped || endedAtCreate(rec) || rec["status"] == StepActive && rec["outcome"] == nil
 			if intOf(rec[FieldSends]) != 0 {
 				return model.FieldError{Field: "/" + FieldSends, Code: model.CodeGenerated, Detail: "a step is made never sent: each send is recorded on its own, before it leaves"}
 			}
@@ -330,10 +341,21 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			if step, undo := strings.CutPrefix(versionlife.Str(rec, "node"), UndoPrefix); undo {
 				err = undoStep(ctx, versionlife.Str(rec, "flow_run_id"), step)
 			} else {
-				_, err = runOf(ctx, versionlife.Str(rec, "flow_run_id"))
+				var run map[string]any
+				run, err = runOf(ctx, versionlife.Str(rec, "flow_run_id"))
+				if err == nil && !skipped && run["flow_version_id"] != nil {
+					var step Step
+					step, err = computeStep(ctx, run, versionlife.Str(rec, "node"))
+					if step.Compute != nil {
+						valid = step.computed(rec)
+					}
+				}
 			}
 			if err != nil {
 				return err
+			}
+			if !valid {
+				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "the initial status and outcome must match the step"}
 			}
 			return noOpenTry(ctx, rec) // never a next try over one that may have landed
 		case model.OpUpdate, model.OpPatch:
@@ -438,18 +460,7 @@ func delayOver(ctx context.Context, req model.Request) error {
 }
 
 func walkSteps(def any, visit func(Step)) error {
-	steps, err := StepsOf(def)
-	var walk func([]Step)
-	walk = func(ss []Step) {
-		for _, s := range ss {
-			visit(s)
-			if s.Each != nil {
-				walk(s.Each.Body)
-			}
-		}
-	}
-	walk(steps)
-	return err
+	return walkAt(def, func(s Step, _ string) { visit(s) })
 }
 
 // Names lists the resources a definition calls and those it observes through a trigger or a wait.
@@ -486,4 +497,44 @@ func (o Ops) Names(def any) ([]string, []string, error) {
 		err = parseErr
 	}
 	return out, other, err
+}
+
+// Only a computation may start with its cells already decided.
+// Law: FlowCompute.same_record
+func computeStep(ctx context.Context, run map[string]any, node string) (Step, error) {
+	v, found, err := model.ReaderFrom(ctx).Get(model.ResFlowVersion, versionlife.Str(run, "flow_version_id"))
+	if err != nil {
+		return Step{}, err
+	}
+	if !found {
+		return Step{}, errors.New("missing flow version")
+	}
+	def, _ := v["definition"].(map[string]any)
+	list := anyList(def["steps"])
+	id, rest, item := strings.Cut(node, ":")
+	if item {
+		index, sub, ok := strings.Cut(rest, ":")
+		i, parseErr := strconv.Atoi(index)
+		if !ok || parseErr != nil || i < 0 || ItemNode(id, i, sub) != node {
+			return Step{}, nil
+		}
+		parents := list
+		list = nil
+		for _, x := range parents {
+			o, _ := x.(map[string]any)
+			if o["stepId"] == id && o["each"] != nil {
+				list = anyList(o["steps"])
+				break
+			}
+		}
+		id = sub
+	}
+	for _, x := range list {
+		o, _ := x.(map[string]any)
+		if o["stepId"] == id {
+			cells, _ := o["compute"].(map[string]any)
+			return Step{Compute: cells}, nil
+		}
+	}
+	return Step{}, nil
 }

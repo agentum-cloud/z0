@@ -232,6 +232,9 @@ func (r *Runner) item(run map[string]any, tag string, def any, steps []fl.Step, 
 			var again bool
 			if skip {
 				again, err = r.Skip(sub, try, at)
+			} else if sub.Compute != nil {
+				// Law: FlowCompute.item_body
+				again, err = r.compute(sub, try, r.Engine.Ops.Env(def, steps, rd, at))
 			} else {
 				again, err = r.call(run, tag, def, steps, sub, row, rd, at)
 			}

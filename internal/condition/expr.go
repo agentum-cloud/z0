@@ -562,13 +562,16 @@ func (w *walker) exprRef(v Value, want Field) (operand, bool) {
 		return operand{e: constant(want.Kind, x), kind: want.Kind}, ok
 	}
 	s := w.slots[key]
-	rf, found := find(s.Fields, v.Field)
+	rf, found := s.field(key, v.Field)
 	if _, declared := w.slots[key]; !declared || !found {
 		if !outer {
 			w.ref(v, Field{}, 0, false) // records the fault
 			return operand{}, false
 		}
 		found = false
+	}
+	if found && v.Slot == "steps" && rf.Kind == "" && !rf.Secret {
+		return operand{e: constant("", nil)}, true
 	}
 	t := typeOfKind[rf.Kind]
 	if found && (!knownKind(rf.Kind) || t == model.JSON || t == model.File || outer && rf.Secret) {

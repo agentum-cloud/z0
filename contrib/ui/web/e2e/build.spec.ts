@@ -397,3 +397,44 @@ test('it is reached and read in letters of twice the size', async ({ page }) => 
   await title(page, 'Old')
   await looksRight(page, true)
 })
+
+test('FormulaPending keeps Check and Save off until the JSON is taken or left', async ({ page }) => {
+  await newFlow(page, 'computed', 'Computed')
+  await build(page, 'Computed')
+  await written(page)
+  const box = main(page).getByRole('textbox', { name: 'The whole flow, as it is written' })
+  const button = (name: string) => main(page).getByRole('button', { name, exact: true }).last()
+  const check = button('Check')
+  const saveAs = button('Save as a new version')
+  const text = '{"steps":[{"stepId":"price","compute":{"gross":9007199254740993,"memo":null}}]}'
+  await box.fill(text)
+  await hit(button('Change'))
+  await expect(steps(page)).toContainText('gross')
+  await expect(saveAs).toHaveAttribute('aria-disabled', 'false')
+  const writes: string[] = []
+  page.on('request', req => { if (req.method() === 'POST') writes.push(req.url()) })
+  const changed = text.replace('gross', 'total')
+  await box.fill(changed)
+  for (const control of [check, saveAs]) {
+    await expect(control).toHaveAttribute('aria-disabled', 'true')
+    await hit(control)
+    await expect(box).toHaveValue(changed)
+  }
+  await box.fill(text.slice(0, -1))
+  await hit(button('Change'))
+  await expect(box).toHaveAttribute('aria-invalid', 'true')
+  for (const control of [check, saveAs]) {
+    await expect(control).toHaveAttribute('aria-disabled', 'true')
+    await hit(control)
+    await expect(box).toHaveAttribute('aria-invalid', 'true')
+  }
+  expect(writes).toEqual([])
+  await hit(button('Leave it'))
+  await expect(box).toHaveValue(text)
+  await hit(check)
+  await expect(main(page)).toContainText('It can be saved.')
+  await saveFlow(page)
+  await hit(main(page).getByRole('link', { name: 'Go on from this one' }))
+  await written(page)
+  await expect(box).toHaveValue(/9007199254740993/)
+})

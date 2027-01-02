@@ -94,6 +94,7 @@ function namesAt(definition: unknown, terms: FlowTerms, item?: string): NonNulla
     if (step === undefined) return undefined
     const resource = terms.operationOf(step.operation ?? '')?.resource ?? ''
     const given = (key: string, of = '', more: Readonly<Record<string, string>> = {}): Given => ({ said: t(`flow.${key}`, { step: named(id), ...more }), resource, name: of, step: named(id) })
+    if ('compute' in step.is) return given('gave', name, { what: words(name) })
     if (step.body !== undefined && (name === 'count' || name === 'failed')) return given(name, '', { many: terms.many(resource) })
     if (terms.operationOf(step.operation ?? '')?.name === 'list' && (name === 'ids' || name === 'first')) return given(name, name === 'first' ? 'id' : '', { many: terms.many(resource) })
     const from = /^\$response\.body#\/(.+)$/.exec(text(step.outputs[name]) ?? '')?.[1]
@@ -114,7 +115,7 @@ function namesAt(definition: unknown, terms: FlowTerms, item?: string): NonNulla
     },
     says({ slot, name, op, right }: Atom) {
       const step = steps.get(slot.startsWith('$steps.') ? slot.slice('$steps.'.length) : '')
-      if (step === undefined || right !== null || (op !== 'eq' && op !== 'ne')) return undefined
+      if (step === undefined || 'compute' in step.is || right !== null || (op !== 'eq' && op !== 'ne')) return undefined
       const none = op === 'eq'
       if (name === 'code' && step.outputs['code'] === undefined) return t(none ? 'flow.went' : step.wait === undefined ? 'flow.went-not' : 'flow.too-late', { step: named(step.id) })
       return name === 'first' && step.outputs['first'] === undefined ? t(none ? 'flow.found-none' : 'flow.found-one', { step: named(step.id) }) : undefined
@@ -181,7 +182,8 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
   const place = flowPlace(definition, terms, resource, item)
   const note = (name: string, said: string, one: unknown, drawn: Words | Drawn) => noteOf(id, name, said, one, drawn)
   const isList = body !== undefined || of?.name === 'list'
-  const more = Object.fromEntries(Object.entries(is).filter(([name]) => !REST.has(name)))
+  const cells = object(is['compute'])
+  const more = Object.fromEntries(Object.entries(is).filter(([name]) => !REST.has(name) && !(name === 'compute' && isObject(is['compute']))))
   const until = object(is['wait'])
   const delay = text(is['delay'])
 
@@ -216,7 +218,7 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
           ? t('flow.wait-for', { one: spaced(resource) })
           : 'delay' in is
             ? t('flow.wait', { far: far === undefined || far === '' ? JSON.stringify(is['delay']) : far })
-            : calledStep(operation, terms),
+            : 'compute' in is ? t('flow.compute') : calledStep(operation, terms),
     notes: [
       ...('when' in is ? [note('when', t('flow.only-when'), is['when'], treeOf(place, is['when']))] : []),
       ...(wait === undefined
@@ -232,6 +234,7 @@ export function stepWords(definition: unknown, step: Step, terms: FlowTerms, wit
             ...unworded(note, 'wait', until, ['record', 'until', 'timeout', 'deadline']),
             ...unworded(note, 'record', object(until['record']), ['resource', 'id']),
           ]),
+      ...Object.entries(cells).map(([name, value]) => note(`cell ${name}`, name, value, valueWords(place, '', name, value))),
       ...calls,
       ...given(place, object(is['requestBody']), 'body'),
       ...kept,

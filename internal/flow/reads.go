@@ -69,6 +69,9 @@ func (s Step) reads(visit func(condition.ReadSite)) error {
 	if s.End != nil {
 		s.End.Reads("/end", visit)
 	}
+	if s.Compute != nil {
+		return memberReads("/compute", "", s.Compute, visit)
+	}
 	if s.Wait != nil {
 		if s.Wait.Until != nil {
 			s.Wait.Until.Reads("/wait/until", visit)
@@ -94,4 +97,37 @@ func (s Step) reads(visit func(condition.ReadSite)) error {
 		return memberReads("/compensate/requestBody", s.Undo.Operation, s.Undo.Body, visit)
 	}
 	return nil
+}
+
+// Sources lists the leaves which can read a field omitted by a get.
+// A computed cell is checked where its own inputs are read.
+func (o Ops) Sources(def any, visit func(resource, field, pointer string, before bool)) {
+	_, input := o.triggerOn(def)
+	type source struct{ resource, field string }
+	outputs := map[string]source{}
+	items := map[string]string{}
+	_ = walkAt(def, func(s Step, p string) {
+		if s.Each != nil {
+			for _, b := range s.Each.Body {
+				items[b.ID] = o.c.ops[s.Each.Operation].resource.Name
+			}
+		}
+		if op, ok := o.c.ops[s.Operation]; ok && s.Operation != EvaluateID {
+			for alias, f := range s.Outputs {
+				outputs["$steps."+s.ID+"."+alias] = source{op.resource.Name, f}
+			}
+		}
+		_ = s.reads(func(site condition.ReadSite) {
+			switch slot, f, _ := strings.Cut(site.Name, "."); slot {
+			case "$input":
+				visit(input, f, p+site.Pointer, true)
+			case "$item":
+				visit(items[s.ID], f, p+site.Pointer, false)
+			case "$steps":
+				if from, ok := outputs[site.Name]; ok {
+					visit(from.resource, from.field, p+site.Pointer, false)
+				}
+			}
+		})
+	})
 }

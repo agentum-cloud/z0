@@ -150,7 +150,7 @@ func (w *walker) oneID(n Node, ctx string) bool {
 		if slot == RecordSlot && !w.hasRecord() {
 			slot = Subject
 		}
-		f, _ := find(w.slots[slot].Fields, name)
+		f, _ := w.slots[slot].field(slot, name)
 		return f.Kind == refKind
 	}
 	v := n.Vals[0]
@@ -160,13 +160,21 @@ func (w *walker) oneID(n Node, ctx string) bool {
 	return wrote(v.RefText()) && isID(slot, name)
 }
 
-func find(fs []Field, name string) (Field, bool) {
-	for _, f := range fs {
+// A step is a projection, so even a system name must be declared.
+func (s Slot) field(slot, name string) (Field, bool) {
+	for _, f := range s.Fields {
 		if f.Name == name {
 			return f, true
 		}
 	}
+	if strings.HasPrefix(slot, "steps.") {
+		return Field{}, false
+	}
 	return system(name)
+}
+
+func find(fs []Field, name string) (Field, bool) {
+	return (Slot{Fields: fs}).field("", name)
 }
 
 // Check says whether the condition can be judged against the declaration: every field and reference exists, a reference has the kind of
@@ -276,7 +284,7 @@ func (w *walker) domain(n Node, ctx string) {
 			slot = Subject
 		}
 	}
-	f, _ := find(w.slots[slot].Fields, field)
+	f, _ := w.slots[slot].field(slot, field)
 	if len(f.Values) == 0 {
 		return
 	}
@@ -310,7 +318,7 @@ func (w *walker) setEquality(n Node) (model.Cmp, bool) {
 		if step, out, two := strings.Cut(field, "."); slot == "steps" && two {
 			slot, field = slot+"."+step, out
 		}
-		f, _ := find(w.slots[slot].Fields, field)
+		f, _ := w.slots[slot].field(slot, field)
 		set = strings.HasPrefix(f.Kind, "[]")
 	}
 	if !set {
@@ -431,7 +439,7 @@ func (w *walker) left(name string) (Field, any, bool) {
 		w.f.add(FaultUnknownPath, "the slot %q is not declared", slot)
 		return Field{}, nil, false
 	}
-	fld, ok := find(s.Fields, field)
+	fld, ok := s.field(slot, field)
 	elem, set := strings.CutPrefix(fld.Kind, "[]")
 	t := typeOfKind[elem]
 	switch {
@@ -444,6 +452,8 @@ func (w *walker) left(name string) (Field, any, bool) {
 	case fld.Secret:
 		w.f.add(FaultSecretField, "%q of %q is Secret: no condition reads it", cut(field, maxTokenLen), slot)
 		return Field{}, nil, false
+	case fld.Kind == "" && strings.HasPrefix(slot, "steps."): // a literal NULL cell
+		return fld, nil, true
 	case !knownKind(elem) || t == model.JSON || t == model.File:
 		w.f.add(FaultKindMismatch, "no comparison reads %q, a %s field", cut(field, maxTokenLen), cut(fld.Kind, maxTokenLen))
 		return Field{}, nil, false
@@ -671,7 +681,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 	if !w.check && !found { // a step that never ran has no declaration to check: its value is NULL
 		return nil, true, true
 	}
-	rf, ok := find(s.Fields, v.Field)
+	rf, ok := s.field(key, v.Field)
 	actorID := v.Slot == actorSlot && v.Field == "id" && fld.Kind == "ref" // the id of the actor may name a record: record.id eq $actor.id
 	switch {
 	case !ok:
@@ -680,6 +690,8 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 	case rf.Secret:
 		w.f.add(FaultSecretField, "%q of %q is Secret: no condition reads it", cut(v.Field, maxTokenLen), cut(key, maxTokenLen))
 		return nil, false, false
+	case rf.Kind == "" && v.Slot == "steps":
+		return nil, true, true
 	case !typed:
 		return nil, false, false
 	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string") && (!fld.text || rf.Kind != emailKind):

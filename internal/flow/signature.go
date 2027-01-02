@@ -289,7 +289,7 @@ func (s Step) CheckedAnswer(e versionlife.Evaluation, body map[string]any) bool 
 // Law: Expression.operand_agrees
 func (s Step) slot(fields []condition.Field, rec map[string]any, ran bool) condition.Slot {
 	slot := condition.Slot{Fields: fields, Rec: rec, Skipped: !ran}
-	if s.Signature != nil && ran {
+	if (s.Signature != nil || s.Compute != nil) && ran {
 		slot.Rec = maps.Clone(rec)
 		for _, f := range fields {
 			if n, ok := rec[f.Name].(json.Number); ok && f.Kind == model.Types[model.Decimal].Name {
@@ -318,6 +318,9 @@ func (s Step) verifyProjection() error {
 // only a step whose outputs are never read can have a blind, empty success.
 // Law: Expression.matching_column
 func (s Step) Restored(def any, row map[string]any, read func(string) (versionlife.Evaluation, error)) (bool, error) {
+	if s.Compute != nil && (row["status"] == StepCompleted || row["status"] == StepFailed) {
+		return s.computed(row), nil
+	}
 	if s.Signature == nil || row["status"] != StepCompleted && row["status"] != StepCompensated {
 		return true, nil
 	}

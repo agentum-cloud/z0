@@ -155,3 +155,10 @@ it('says which steps have run before another one wherever its condition holds, a
   expect(before(now)).toEqual(['a'])
   expect(draft?.ranBefore(1, { all: [web, big] })).toEqual(['a'])
 })
+
+it('compute reads earlier steps, keeps exact numbers and publishes cells together', () => {
+  const text = '{"steps":[{"stepId":"a","compute":{"x":9007199254740993,"other":null}},{"stepId":"b","compute":{"n":{"ref":"$steps.a.x"},"s":"$steps.a.other"},"end":{"field":"$steps.b.n","gt":0}}]}'
+  expect(isSound(text)).toBe(true)
+  expect(readFlow(text)?.rename('a', 'start')?.text).toBe(text.replaceAll('"a"', '"start"').replaceAll('$steps.a.', '$steps.start.'))
+  expect(readFlow(text.replace('$steps.a.x', '$steps.b.s'))?.reads[0]).toMatchObject({ code: 'unknown_path', pointer: '/steps/1/compute/n/ref' })
+})

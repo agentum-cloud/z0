@@ -5,6 +5,7 @@ package decision
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -55,12 +56,17 @@ func (m possibleRows) access(fields []string) string {
 }
 
 func (r review) required(p *Plan, flow string, n model.Requirement) string {
+	verdict, _ := r.requirement(p, flow, n)
+	return verdict
+}
+
+func (r review) requirement(p *Plan, flow string, n model.Requirement) (string, string) {
 	if n.Unsupported || p == nil || p.Closed != "" {
-		return uncertain
+		return uncertain, ""
 	}
 	cr, err := credentialFor(r.ctx, r.rd, flow, p.owner)
 	if err != nil || flow == "" {
-		return uncertain
+		return uncertain, ""
 	}
 	f := Facts{actor: flow, present: true, kind: string(model.KindService), owner: cr.Owner, action: n.Operation}
 	if n.Phase == "before" { // no run is there yet to have a token
@@ -83,13 +89,13 @@ func (r review) required(p *Plan, flow string, n model.Requirement) string {
 			derived := f
 			derived.action = move.Name
 			if p.access(derived, nil) != base {
-				return uncertain
+				return uncertain, ""
 			}
 		}
 		if !onlyNamed && base == certainYes {
 			for _, field := range p.res.Fields {
 				if !field.HookSet && p.access(f, []string{field.Name}) != certainYes {
-					return uncertain
+					return uncertain, ""
 				}
 			}
 		}
@@ -100,26 +106,45 @@ func (r review) required(p *Plan, flow string, n model.Requirement) string {
 		plain := f
 		plain.action = string(model.OpPatch)
 		if len(extra) > 0 && p.access(plain, extra) != certainYes {
-			return uncertain
+			return uncertain, ""
 		}
 	}
 	if base == certainNo {
-		return certainNo
+		// The first deny that can hold must itself be TRUE. A possible
+		// earlier deny or a derived action leaves the row unknown.
+		// Law: Controls.known_sound
+		if f.action != "patch" && f.action != "update" {
+			q := f.question(newWork())
+			for i := range p.rows {
+				row := &p.rows[i]
+				if row.then.Effect != deny {
+					continue
+				}
+				b := q.bounds(row.when)
+				if b.low == model.TriTrue {
+					return certainNo, row.name().Key
+				}
+				if b.high != model.TriFalse {
+					break
+				}
+			}
+		}
+		return certainNo, ""
 	}
 	// A hook can change other fields or write other records under their own rules.
 	if p.res.Hook != nil && n.Operation != "get" && n.Operation != "list" {
-		return uncertain
+		return uncertain, ""
 	}
 	if p.access(f, n.Written) != certainYes {
-		return uncertain
+		return uncertain, ""
 	}
 	if len(n.Fields) > 0 {
 		f.action = "get"
 		if p.access(f, n.Fields) != certainYes {
-			return uncertain
+			return uncertain, ""
 		}
 	}
-	return certainYes
+	return certainYes, ""
 }
 
 type review struct {
@@ -200,6 +225,7 @@ func (r review) requirements(v model.Record, needs []model.Requirement) model.Re
 	parent := r.record(model.ResFlow, fid, "name", "active_version_id")
 	out := []model.Record{}
 	hidden := false
+	grouped := map[string]model.Record{}
 	for _, n := range needs {
 		row := model.Record{"phase": n.Phase, "verdict": uncertain, "reason": whyUnseen, "fields": []string{}}
 		if parent == nil || n.Resource == "" {
@@ -211,9 +237,8 @@ func (r review) requirements(v model.Record, needs []model.Requirement) model.Re
 			hidden = true
 			continue
 		}
-		out = append(out, row)
 		row["resource"], row["operation"], row["fields"], row["rule_version_id"] = n.Resource, n.Operation, append([]string{}, n.Fields...), id
-		verdict := r.required(p, fid, n)
+		verdict, refusedBy := r.requirement(p, fid, n)
 		row["verdict"] = verdict
 		switch verdict {
 		case certainYes:
@@ -226,9 +251,21 @@ func (r review) requirements(v model.Record, needs []model.Requirement) model.Re
 			}
 		case certainNo:
 			row["reason"] = whyRefused
+			if refusedBy != "" {
+				row["row"] = refusedBy
+			}
 		default:
 			row["reason"] = whyEach
 		}
+		// Group only identical visible answers, including the rule version and row.
+		key, _ := json.Marshal(row)
+		if prev := grouped[string(key)]; prev != nil {
+			prev["sources"] = append(prev["sources"].([]model.RequirementSource), n.Sources...)
+			continue
+		}
+		row["sources"] = slices.Clone(n.Sources)
+		grouped[string(key)] = row
+		out = append(out, row)
 	}
 	if hidden {
 		out = append(out, model.Record{"phase": uncertain, "verdict": uncertain, "reason": whyUnseen, "fields": []string{}})
@@ -243,6 +280,7 @@ func (j *Judge) Requirements(walk func(any) []model.Requirement, next func(any, 
 	item := model.Record{"type": "object", "required": []string{"phase", "fields", "reason", "verdict"}, "properties": model.Record{
 		"resource": text, "phase": text, "operation": text, "rule_version_id": text, "fields": model.Record{"type": "array", "items": text},
 		"verdict": model.Record{"type": "string", "enum": []string{certainYes, certainNo, uncertain}}, "reason": model.Record{"type": "string", "enum": []string{whyEvery, whyChanges, whyFrom, whyRefused, whyEach, whyUnseen}},
+		"row": text, "sources": model.Record{"type": "array", "items": model.Record{"type": "object", "required": []string{"field"}, "properties": model.Record{"step_id": text, "field": text}}},
 		"field": text, "from": model.Record{"type": "array", "items": text}}}
 	return model.ReadOp{Name: "requirements", Summary: "Check what the account of this flow needs", Comment: "Send {}. Checks the rules now. An unknown answer needs review. Nothing is saved or started.", Required: []string{"definition", "flow_id"},
 		Body:   model.Record{"type": "object", "additionalProperties": false, "properties": model.Record{}},
@@ -258,4 +296,42 @@ func (j *Judge) Requirements(walk func(any) []model.Requirement, next func(any, 
 			}
 			return out, nil
 		}}
+}
+
+// SourceWarnings asks about get under the flow account only where the
+// caller can see the decision, its active version and the table itself.
+// Law: Untouched.always_sound
+func (j *Judge) SourceWarnings(walk func(any, func(string, string, string, bool))) func(context.Context, model.Reader, model.Request, model.Asks, model.Record) []any {
+	return func(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, v model.Record) []any {
+		r := review{j, ctx, rd, req, ask}
+		fid := versionlife.Str(v, "flow_id")
+		plans := map[string]*Plan{}
+		type key struct {
+			res, field string
+			before     bool
+		}
+		warn := map[key]bool{}
+		var out []any
+		walk(v["definition"], func(resource, field, at string, before bool) {
+			if resource == "" || len(out) >= 100 {
+				return
+			}
+			k := key{resource, field, before}
+			if _, checked := warn[k]; !checked {
+				if _, seen := plans[resource]; !seen {
+					plans[resource], _ = r.current(resource)
+				}
+				p := plans[resource]
+				phase := "step"
+				if before {
+					phase = "before"
+				}
+				warn[k] = p != nil && r.required(p, fid, model.Requirement{Phase: phase, Resource: resource, Operation: "get", Fields: []string{field}}) != certainYes
+			}
+			if warn[k] {
+				out = append(out, model.Record{"code": model.WarnHiddenSource, "field": at, "detail": "The flow account may not see this field. A missing value can become null and clear the destination."})
+			}
+		})
+		return out
+	}
 }

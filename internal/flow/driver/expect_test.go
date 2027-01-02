@@ -110,7 +110,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 		}}
 		row := map[string]any{"id": "s1", fl.FieldLastSentAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		op := model.Operation{Method: http.MethodPost, Path: "/{id}/pay", Body: model.BodyNone}
-		if _, err := runner(api, Host{}).send(t.Context(), op, model.Resource{Name: "refund", Plural: "refunds"}, pay, row, "r1", "", 1); err != nil {
+		if _, err := runner(api, Host{}).send(t.Context(), op, model.Resource{Name: "refund", Plural: "refunds"}, pay, row, "r1", "", 1, nil); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		no := api.no(t)

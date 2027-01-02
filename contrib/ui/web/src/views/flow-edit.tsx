@@ -30,7 +30,7 @@ import { wouldSave } from '../logic/rule-save'
 import { isObject } from '../logic/words'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, parseJson, readFlow, rewriteFlow } from '../sdk'
 import type { Boxed } from './condition-box'
-import { type Aim, type Build, BuildContext, START, type Then, calledKey, firstNew, isIn, readsAt } from './flow-build'
+import { type Aim, type Build, BuildContext, PendingJson, START, type Then, calledKey, firstNew, isIn, readsAt } from './flow-build'
 import { FlowConditions, boxOf, conditionAt, isSameBox } from './flow-conditions'
 import { Form } from './flow-step'
 import { Steps } from './flow-steps'
@@ -128,6 +128,17 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
   const [open, setOpen] = useState<Open | undefined>(() => openIn(draft))
   const [question, setQuestion] = useState<Parameters<Build['onAsk']>[0]>()
   const [checked, setChecked] = useState<Checked>()
+  const [edits, setEdits] = useState<ReadonlyMap<string, string>>(new Map())
+  const pending = edits.size > 0
+  const json = { edits, write(key: string, value?: string) {
+    setEdits(before => {
+      const after = new Map(before)
+      if (value === undefined) after.delete(key)
+      else after.set(key, value)
+      return after
+    })
+    setChecked(undefined)
+  } }
   const last = useRef('')
   const pressed = useRef<Element | null>(null)
 
@@ -149,7 +160,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
     setChecked(foundIn(errors.flatMap(({ field = '', detail }) => (inside(field) ? [{ at: field.slice('/definition'.length), detail }] : [])), errors.filter(({ field }) => !inside(field)).map(({ detail }) => detail)))
     return true
   }
-  const version = useVersion({ read, docs, draft, create, name, from: now.from, dirty, holds: dirty || isBoxed, written: own, body: () => ({ definition }), onRefused })
+  const version = useVersion({ read, docs, draft, create, name, from: now.from, dirty, holds: dirty || isBoxed || pending, written: own, body: () => ({ definition }), onRefused })
   const { saving, inForce, other, touch, leaveFor } = version
 
   const go = (next: At, { chosen: to = chosen, aim: where, said: says = '', typed }: Then = {}) => {
@@ -236,6 +247,7 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
 
   const asking = useRef<string>(undefined)
   async function check() {
+    if (pending) return
     if (unsaid.length > 0) {
       setChecked(foundIn(unsaid))
       return
@@ -280,25 +292,28 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
 
   const shown = <Form box={form} />
   return (
-    <Actors ids={ids}>
+    <PendingJson value={json}><Actors ids={ids}>
       <VersionPage
         of={version}
         says={[t(dirty ? 'build.changed' : 'edit.unchanged'), ...(unsaid.length === 0 || (!dirty && checked === undefined) ? [] : [t('build.unfinished', { count: unsaid.length })])]}
         asked={begins}
         hasPast={past.length > 0}
         isOther={inForce !== undefined && !isSame(definition, member(inForce, 'definition'))}
-        isChecking={checked?.state === 'busy'}
-        isWhole={unsaid.length === 0}
+        isChecking={pending || checked?.state === 'busy'}
+        isWhole={!pending && unsaid.length === 0}
         onUndo={undo}
         onCheck={() => { void check() }}
         onBegin={(from) => { go(startOf(from), { chosen: START }) }}
       >
         <output className="sr-only">{said}</output>
+        {pending && <Alert><CircleAlert aria-hidden="true" /><AlertTitle className="line-clamp-none">{t('build.pending-json')}</AlertTitle>
+          <AlertDescription><Button variant="link" size="sm" onClick={() => { setEdits(new Map()) }}>{t('build.discard-json')}</Button></AlertDescription>
+        </Alert>}
         {app.isShort && <Unread />}
         {reading === undefined ? (
           <>
             <Alert role="alert"><CircleAlert aria-hidden="true" /><AlertTitle className="line-clamp-none">{t('build.not-drawn')}</AlertTitle></Alert>
-            <Written now={now.text} label={t('build.written-whole')} isOpen onTake={(text) => { go({ ...now, text }) }} />
+            <Written at="" now={now.text} label={t('build.written-whole')} isOpen onTake={(text) => { go({ ...now, text }) }} />
           </>
         ) : (
           <BuildContext value={build}>
@@ -336,6 +351,6 @@ function Building({ read, docs, begins, draft, create, name, now, onNow, definit
           onClosed={() => { setTimeout(() => { if (document.activeElement === document.body) document.getElementById(`build-${here}`)?.querySelector<HTMLElement>('button')?.focus() }) }}
         />
       )}
-    </Actors>
+    </Actors></PendingJson>
   )
 }

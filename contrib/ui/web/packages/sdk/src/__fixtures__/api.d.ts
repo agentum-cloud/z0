@@ -3811,6 +3811,12 @@ export interface components {
             _fields?: Record<string, never>[];
             _links: Record<string, never>;
         };
+        /** @description Cells read the same inputs and earlier steps. The result fits in 64 KiB. */
+        z0_flow_compute: {
+            [key: string]: null | components["schemas"]["z0_value"] | {
+                literal: string | number | boolean | null;
+            };
+        };
         /** @description The definition of a flow: a trigger and 1 to 100 steps. The shape only: the save also judges meaning (an operationId of the app, a reference to an earlier step, a duration within bounds). docs/flow.md has the words. */
         z0_flow_definition: {
             steps: ({
@@ -3824,6 +3830,7 @@ export interface components {
                     } | null;
                     signature?: components["schemas"]["z0_flow_table_signature"];
                 };
+                compute?: components["schemas"]["z0_flow_compute"];
                 /** @description a Go duration of more than zero (72h, 90m) */
                 delay?: string;
                 each?: {
@@ -3853,7 +3860,7 @@ export interface components {
                 } | null;
                 signature?: components["schemas"]["z0_flow_table_signature"];
                 stepId: string;
-                /** @description with each: the calls made for each item, in order ($item.f reads a field of the item) */
+                /** @description with each: the steps run for each item, in order ($item.f reads a field of the item) */
                 steps?: components["schemas"]["z0_flow_each_step"][];
                 wait?: {
                     /** @description an RFC 3339 instant after the save, or a reference to a field of kind time */
@@ -3872,7 +3879,7 @@ export interface components {
                 expect?: unknown;
             } | unknown | {
                 expect?: unknown;
-            } | unknown))[];
+            } | unknown | unknown))[];
             /** @description What starts a run: exactly one of an event (type), a schedule or a date (at). No trigger: a run is started by hand. */
             trigger?: {
                 criteria?: components["schemas"]["z0_condition"];
@@ -3901,7 +3908,7 @@ export interface components {
                 criteria?: components["schemas"]["z0_condition"];
             };
         };
-        /** @description A step of the body of an each: a call, with no wait, delay, end or nested each. */
+        /** @description A step of the body of an each: a call or computation, with no wait, delay, end or nested each. */
         z0_flow_each_step: {
             compensate?: {
                 operationId: string;
@@ -3913,9 +3920,10 @@ export interface components {
                 } | null;
                 signature?: components["schemas"]["z0_flow_table_signature"];
             };
+            compute?: components["schemas"]["z0_flow_compute"];
             expect?: (("action_refused" | "unique_conflict" | "precondition_failed") | components["schemas"]["z0_flow_expect_row"])[];
             /** @description a call: an operationId of the app */
-            operationId: string;
+            operationId?: string;
             /** @description name: $response.body#/field */
             outputs?: {
                 [key: string]: string;
@@ -3931,7 +3939,7 @@ export interface components {
             signature?: components["schemas"]["z0_flow_table_signature"];
             stepId: string;
             when?: components["schemas"]["z0_condition"];
-        };
+        } & (unknown | unknown);
         /** @description An entry of a call's expect: the refusal of the call by this row of its target's table, in force when the step runs, is a result; another row, the default, a missing grant or a scope stays an incident. */
         z0_flow_expect_row: {
             row: string;
@@ -6744,7 +6752,12 @@ export interface operations {
                                     /** @enum {string} */
                                     reason: "every_record" | "field_changes" | "field_from" | "refused" | "each_record" | "unseen";
                                     resource?: string;
+                                    row?: string;
                                     rule_version_id?: string;
+                                    sources?: {
+                                        field: string;
+                                        step_id?: string;
+                                    }[];
                                     /** @enum {string} */
                                     verdict: "allowed" | "denied" | "unknown";
                                 }[];
@@ -13439,7 +13452,12 @@ export interface operations {
                             /** @enum {string} */
                             reason: "every_record" | "field_changes" | "field_from" | "refused" | "each_record" | "unseen";
                             resource?: string;
+                            row?: string;
                             rule_version_id?: string;
+                            sources?: {
+                                field: string;
+                                step_id?: string;
+                            }[];
                             /** @enum {string} */
                             verdict: "allowed" | "denied" | "unknown";
                         }[];

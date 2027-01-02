@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
@@ -752,6 +753,10 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 				return r.Skip(s, try, at)
 			}
 		}
+		// Law: FlowCompute.projects
+		if s.Compute != nil {
+			return r.compute(s, try, r.Engine.Ops.Env(def, steps, rd, at))
+		}
 		if s.Operation == "" {
 			return r.delay(s, row, try, at)
 		}
@@ -925,7 +930,7 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 	if row == nil {
 		return again, err
 	}
-	return r.send(as, op, res, s, row, id, ifMatch, try)
+	return r.send(as, op, res, s, row, id, ifMatch, try, steps)
 }
 
 // Sent records the send the driver is about to make, in a write it commits before the request leaves (fl.Sending): the Hook of the step stamps it by
@@ -1003,7 +1008,7 @@ func rowOf(s fl.Step, target string, ref *model.Refusal) map[string]any {
 // database's by more than the deadline cancels every send before it leaves (safe, never live: docs/flow.md, "The sends of a step"). What the step
 // keeps of the answer is its outputs and nothing else.
 // Law: FlowSettle.settle_before_landing_pays_twice
-func (r *Runner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
+func (r *Runner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int, steps []fl.Step) (bool, error) {
 	last, _ := time.Parse(time.RFC3339Nano, Str(row, fl.FieldLastSentAt))
 	deadline := r.Engine.Tune.Sending().Deadline
 	ctx, cancel := context.WithTimeout(as, deadline)
@@ -1038,7 +1043,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
 		if s.Operation == fl.EvaluateID {
 			if !s.CheckedAnswer(witness, m) || !decisionAnswer(out, m, s.Outputs) || len(model.JSONFaults(map[string]any{"ok": out})) != 0 {
-				return r.answer(row, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue}}, time.Time{})
+				return r.answer(row, fl.StepFailed, map[string]any{"no": s.ValueFailure(steps, m)}, time.Time{})
 			}
 		} else {
 			for name, field := range s.Outputs {
@@ -1163,4 +1168,15 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 		r.Old = old
 	}
 	return r
+}
+
+// A computation never starts a send. A competing insert causes a reread.
+// Law: FlowCompute.no_effect
+func (r *Runner) compute(s fl.Step, try int, env condition.Env) (bool, error) {
+	out, cell := fl.Compute(s, env)
+	if cell != "" {
+		return r.EndStep(s, try, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue, "cell": cell}}, env.At)
+	}
+	// Law: FlowCompute.redrive
+	return r.EndStep(s, try, fl.StepCompleted, map[string]any{"ok": out}, env.At)
 }

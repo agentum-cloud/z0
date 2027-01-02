@@ -6,6 +6,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- A flow can `compute` up to 32 named values in one step, including inside an `each`. The page shows the cells and the SDK tracks their references.
+- The requirements of a flow now give their `sources` and the refusing `row` when certain. A visible rule can give a `source_may_be_hidden` warning at the reference ([flows](docs/flow.md)).
+
 - `approval_request.reason`: whoever asks for an approval may say why, in 500 characters, over REST and MCP. It is no part of the `input`, and nothing that judges or runs reads it. z0 UI asks for it, and shows it to who votes with who wrote it, apart from the reason of the version. A yes may have a `reason` there too, as a no.
 - The save of a flow version refuses a reference to a step that never ran when the step that reads it runs, one `when` having a condition and the other its `not`: `step_never_ran`, at the reference. Any other reference to a step that may
   have been skipped is the warning `step_may_be_skipped` ([docs/flow.md](docs/flow.md#if-else-if-else)). A run that meets one stops as an incident, as it did, or its undoing does where what undoes the step reads it.
@@ -34,6 +37,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI: whom you chose for a yes stays chosen while other lines are open, and one press makes the line by which whoever is held back does it with a yes.
 
 ### Fixed
+
+- A flow version refuses a reference to a stamp an earlier step did not keep. Check and Save wait for JSON edits on the flow page to be taken or discarded.
 
 - z0 UI: a version that takes out somebody whose account was deleted, or names them, is put in force and approved on the page. The name is said to be found nowhere, and the exact list stands open with the id.
 - z0 UI no longer says "Also through an AI or a program" of a line whose condition under "Advanced" says how they come.

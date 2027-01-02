@@ -140,7 +140,7 @@ function StepCard({ here }: { here: Here }) {
     <Card of={here.key} icon={kind === undefined ? SquareCode : ICONS[kind]} number={here.index + 1} name={calledKey(here.key)} what={what}>
       {brief.length > 0 && <div className="border-t px-3 py-2 text-sm wrap-anywhere"><ChangingContext value={undefined}><Notes of={brief} /></ChangingContext></div>}
       <Conditions said={t('flow.only-when')} when={here.when} of={useMemo(() => ({ to: 'when', key: here.key }), [here.key])} />
-      {words.steps.length > 0 && <ol aria-label={t('flow.steps-of', { name: words.name })} className="border-t px-3 py-2 text-sm wrap-anywhere">{words.steps.map((one) => <li key={one.id}><bdi>{one.name}</bdi> <bdi className="text-muted-foreground">{one.title}</bdi></li>)}</ol>}
+      {words.steps.length > 0 && <ol aria-label={t('flow.steps-of', { name: words.name })} className="border-t px-3 py-2 text-sm wrap-anywhere">{words.steps.map((one) => <li key={one.id}><bdi>{one.name}</bdi> <bdi className="text-muted-foreground">{one.title}</bdi>{one.notes.some(({ name }) => name.includes(' cell ')) && <Notes of={one.notes} />}</li>)}</ol>}
       <Marks at={`/steps/${String(here.index)}`} />
     </Card>
   )

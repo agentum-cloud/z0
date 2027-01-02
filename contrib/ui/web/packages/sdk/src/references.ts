@@ -8,7 +8,7 @@ import { spansOf, spliced } from './rewrite.ts'
 const stepName = (id: string) => id !== 'undo' && /^[a-z][a-z0-9_]{0,39}$/.test(id)
 const stepOf = (name: string) => name.startsWith('$steps.') ? name.split('.')[1] : undefined
 const callKeys = ['operationId', 'parameters', 'requestBody', 'signature']
-const bodyKeys = [...callKeys, 'stepId', 'when', 'outputs', 'expect', 'compensate']
+const bodyKeys = [...callKeys, 'stepId', 'when', 'compute', 'outputs', 'expect', 'compensate']
 const stepKeys = [...bodyKeys, 'end', 'delay', 'wait', 'each', 'steps']
 
 type Visit = (site: ReadSite) => void
@@ -204,6 +204,12 @@ export function readFlow(text: string): FlowDraft | undefined {
         const isNew = id !== '' && !ids.has(id)
         if (isNew) ids.set(id, at + '/stepId')
         if (step.when !== undefined) attempt(at + '/when', () => { conditionReads(step.when, at + '/when', visit) })
+        const cells = isRecord(step.compute) ? step.compute : {}
+        if (step.compute !== undefined && !isRecord(step.compute)) unread.push(at + '/compute')
+        for (const [name, value] of Object.entries(cells)) {
+          const path = at + pointer('compute', name)
+          attempt(path, () => { valueReads(value, path, visit) })
+        }
         values(step, at)
         if (step.wait !== undefined) {
           attempt(at + '/wait', () => { objectOf(step.wait, ['record', 'until', 'timeout', 'deadline']) })
@@ -218,6 +224,7 @@ export function readFlow(text: string): FlowDraft | undefined {
           attempt(at + '/steps', () => { walk(step.steps, at + '/steps', guard, true) })
         }
         const names = Object.keys(isRecord(step.outputs) ? step.outputs : {})
+        names.push(...Object.keys(cells))
         if (step.expect !== undefined) names.push('code', 'row')
         if (step.each !== undefined) names.push('count', 'failed')
         if (step.outputs === undefined && step.operationId !== undefined) names.push('ids', 'first') // (of a list: the text does not say which call is one)

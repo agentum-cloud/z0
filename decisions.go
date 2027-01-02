@@ -271,7 +271,8 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	for i := range hooked {
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
 	}
-	walk := fl.NewOps(model.Link(hooked)).Requirements
+	ops := fl.NewOps(model.Link(hooked))
+	walk := ops.Requirements
 	needs := map[string][]model.Request{}
 	for _, m := range c.marks {
 		for _, n := range m.Needs {
@@ -283,6 +284,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			hooked[i].Review = j.Replacement(walk, needs, c.anon)
 		}
 		if r.Name == model.ResFlowVersion {
+			hooked[i].SourceWarnings = j.SourceWarnings(ops.Sources)
 			hooked[i].Reads = []model.ReadOp{j.Requirements(walk, func(def any, now time.Time) (time.Time, bool) {
 				s, ok := fl.ScheduleOf(def)
 				if !ok {

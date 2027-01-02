@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/platform"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1179,4 +1180,29 @@ func TestAPrivateRowIsKeptUntilItsExpiresAt(t *testing.T) {
 	if rowCount(t, pool, "tally", ahead) != 0 {
 		t.Errorf("the row stayed after its expires_at: %s", log.String())
 	}
+}
+
+// Measure what an erase reaches in a run and in a separate run that listed the record.
+func TestEraseFlowOutcomes(t *testing.T) {
+	t.Parallel()
+	_, ts, pool := retWorld(t, []Interface{Dept{}, Transfer{}}, nil)
+	id := erased(t, ts.URL, "depts", `{"name":"gone"}`)
+	run, other := model.NewID(), model.NewID()
+	execSQL(t, pool, insRun, run, `{"name":"gone"}`, id, "completed")
+	execSQL(t, pool, insRun, other, `{}`, nil, "completed")
+	const insert = `INSERT INTO flow_steps(id,version,created_at,updated_at,flow_run_id,node,try,status,decided_at,outcome)
+		 VALUES(gen_random_uuid(),1,now(),now(),$1,$2,1,'completed',now(),$3::jsonb)`
+	execSQL(t, pool, insert, run, "read", `{"ok":{"name":"gone"}}`)
+	execSQL(t, pool, insert, run, "copy", `{"ok":{"cell":"gone"}}`)
+	for _, owner := range []string{run, other} {
+		execSQL(t, pool, insert, owner, "e:items", `{"ok":{"items":[{"id":"`+id+`","name":"gone"}]}}`)
+	}
+	if code, b := erase(t, ts.URL, "depts", id, `"2"`); code != 204 || !inputIs(t, pool, "flow_runs", run, `{"name":{"changed":true}}`) {
+		t.Fatal(code, b)
+	}
+	var left string
+	if err := pool.QueryRow(t.Context(), `SELECT coalesce(string_agg(node,',' ORDER BY node),'') FROM flow_steps WHERE outcome::text LIKE '%gone%'`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("step outcomes still containing the erased value", left)
 }

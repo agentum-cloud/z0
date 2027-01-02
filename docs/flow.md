@@ -2,7 +2,7 @@
 
 [A first one, step by step](by-hand.md#4-let-a-workflow-do-the-waiting), or [have an AI draft it](mcp.md#an-ai-that-operates-an-application).
 
-A flow is what starts it and the steps that follow, one after another. A step calls an operation of your app, waits a fixed time (`delay`), or
+A flow is what starts it and the steps that follow, one after another. A step computes values (`compute`), calls an operation of your app, waits a fixed time (`delay`), or
 waits until a record meets a condition (`wait`). A flow has no rights of its own: every call it makes is judged by your permission tables as the
 **account of the flow** (its id), acting for the person or agent that started the run. A run that waits for days is the same run when it goes on:
 same version, same outputs of the steps before.
@@ -23,6 +23,9 @@ The whole page is in [z0 UI](ui.md#building-a-flow). For the [invoice with a can
 
 Somebody may cancel an invoice by hand, and nothing can be cancelled twice: the page says so, and **End the wait at Cancelled too** has the wait end there as well.
 The state is looked at when the flow checks, so one that came and went in between does not count.
+
+When you type JSON, press **Change** to take it or **Leave it** to discard it. Until then **Check** and **Save as a new version** wait.
+A computation has a card showing its cells. Use **Exactly as it is written** to enter or change one.
 
 **Check** asks the service whether it would save this, and saves nothing. **Save as a new version** puts nothing in force.
 The permission report of the saved version says what the rules in force let the flow do, and leads to each step and to **Edit the rule**. There:
@@ -103,7 +106,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   - **A start by hand and a date follow no write**, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it is refused 422 `criteria_not_met`.
   - **With no trigger only a person starts it**, and its run has no `$input`.
     The save types `$input` by the trigger's resource, so a flow with no trigger names no `$input` (its steps read what they need by their own calls).
-- **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the only thing a step
+- **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the fields a call
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
   A step calls no upload, download or batch (the save refuses it, `not_supported`); a list is a list step's or an `each`'s (below).
   It writes no rule and no flow (`module_resource`), and a vote on a request about one is a 403 in the run: only a request of a person, or of an agent they let in, does ([policy-reference.md](policy-reference.md#who-writes-a-rule)).
@@ -141,7 +144,32 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   - a list step in an `each`'s body (`not_supported`): each item would list up to `z0.flow.each_max` records;
   - an id given to the wrong target (`wrong_target`). The ids name records of the listed resource, so they are refused as the path `id` of another resource's operation, or for an edge whose target is another.
     So is any reference to an edge of another target there and as a wait's record, and a record's own id (`$input.id`, `$item.id`, an output of `id`) there too.
-- **Values** (of `parameters`, `requestBody`, a table's `inputs`, an each's `parameters`, `compensate`) are written by one rule, so a term and a
+- **`compute`** gives names to values without making a call. For example, this step adds a fee to the amount of the record that started the run.
+
+  ```json
+  {"stepId":"fee","compute":{"total":{"+":[{"ref":"$input.amount"},35000]},"at":{"now":"0s"},"memo":{"literal":"$input.note"}}}
+  ```
+
+  Give it 1 to 32 cells. A name starts with a lower-case letter and has up to 40 characters from `a-z`, `0-9` and `_`.
+  Each cell holds a scalar, including `null`, a reference or a value expression. The usual expression limits apply. No cell builds an object or a list.
+  All cells read the state **before** the step, at the same instant. A cell cannot read itself or a neighbour. The step can have a `when` and,
+  outside an `each`, an `end`. Its `end` and later steps can read `$steps.fee.total`. Only declared names can be read, even for names like `created_kind`.
+  An id keeps its target, a decimal its precision and a time its kind.
+
+  A save refuses a bad definition with 422 `hook_refused`. Look at `errors[].field` for the JSON Pointer. A call member gives `one_action`,
+  a bad name `bad_name`, a repeated step id `duplicate_name`, a bad shape `wrong_type` and a limit `too_large`. A reference can give
+  `unknown_path`, `secret_field`, `kind_mismatch`, `wrong_target` or `step_never_ran`.
+
+  One write keeps the entire outcome, for example `{"ok":{"total":100000,"at":"2027-01-02T12:00:00Z","memo":"$input.note"}}`.
+  The JSON including `ok` must fit in 64 KiB. A save checks the literal part. A run checks the result in order of cell name, by byte.
+  A failure, including division by zero, reading a skipped step or going over the limit, keeps only `{"no":{"code":"value","cell":"total"}}`
+  for the first failing cell. The run stops at that step. A missing table column stops it earlier, at the table. The failure names the output
+  `alias` and the first dependent `cell` when a computation reads it.
+
+  A computation sends nothing and has nothing to settle or undo. A restart reads the stored cells, including `null`, `0`, `false` and `""`.
+  Inside an `each`, an undo reads the cells kept for its own item. Erasing a source record leaves copies in step outcomes
+  including call outputs, cells and item lists ([audit](audit.md)).
+- **Values** (of `compute`, `parameters`, `requestBody`, a table's `inputs`, an each's `parameters`, `compensate`) are written by one rule, so a term and a
   literal object are never mistaken for each other:
   - a string, a number or a boolean is itself, but a string that starts with `$` is a reference (`$input.<field>`, `$steps.<step>.<output>`,
     `$item.<field>`), read as it is stored;
@@ -206,7 +234,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   - an equality by the field's name;
   - a range by the list's own range parameters, `<field>_gt`, `_gte`, `_lt` and `_lte`, on an Int, a Time, a Date or a Decimal: `{"due_at_lt": "$input.until", "amount_gte": 100}`.
 
-  **The `steps`** are 1 to 16 calls or tables with `when`, `expect`, `outputs` and `compensate`, and no `wait`, `delay`, `end`, `each` or list step.
+  **The `steps`** are 1 to 16 computations, calls or tables. Only calls and tables take `expect`, `outputs` and `compensate`.
+  No body step takes `wait`, `delay`, `end`, a nested `each` or a list step.
   The body reads the record as `$item.<field>` (a Secret field never) and its own outputs as `$steps.<step>.<output>`, in the body alone. A step id is unique in the whole definition.
 
   **The list is read once**, as the flow's account, and kept as the row `<each>:items` with the `id` and the fields the body names. A redelivery, a pause, a restart and a `retry` never read it again, and a record made after is not in the run.
@@ -261,7 +290,11 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   secret.
 - What the save says of a definition it keeps is in `flow_version.warnings`, `{field, code, detail}` (`field` a JSON Pointer, as a fault's) as a decision version's ([policy](policy-reference.md)). The save writes it, never a client; a warning never refuses.
 
-  **Two codes.** `step_may_be_skipped` is a reference to a step that may not have run ("If, else if, else" below).
+  **`source_may_be_hidden`** points to a reference where the flow account may miss a field. A missing value can become `null` and clear
+  the destination. Saving or reading one version checks the rule in force for this answer. Only a caller who can read the decision and
+  its table can see this warning. It is left out of the stored list. Reading a definition grants no access to step outcomes.
+
+  `step_may_be_skipped` is a reference to a step that may not have run ("If, else if, else" below).
 
   **`expect_unreachable`** is a call of an action whose step lists `action_refused`, when no allow row of the table in force of its target may judge a patch by a run of the flow.
   A call of an action on a record past its `From` is judged as a patch, so that table refuses it (403, an incident) before the `From` is checked, and the expect is never met. **Name the deny row that refuses it**, `{"row": "<key>"}` (above).
@@ -322,6 +355,12 @@ or its undoing does where what undoes the step reads it.
 Follow the `requirements` control of a saved version. `POST /flow_versions/{id}/requirements` takes `{}` and needs
 `flow_versions:requirements` and read access to that version. It saves nothing. In the SDK use `hm.requirements(control)`.
 Each entry in `requirements` gives a phase, operation, resource, fields and verdict. One that is not `allowed` has a `reason`, where visible: a code, with the `field` it is about, and `from`, the status, where there is one.
+
+Each visible entry has `sources`, one for every place that needs the same thing. For example,
+`{"step_id":"a","field":"/definition/steps/0/requestBody/note"}` points to a value sent by step `a`. A trigger has just `field`.
+An indirect get points to the reference, a child delete to the original delete, and waits, lists and undo calls to their own places.
+A denial names a `row` only when that exact row is certain to refuse. All hidden needs share one `unknown` entry with reason `unseen`,
+without a row or sources.
 
 The account is the flow's own. A date scan needs list and get before the run. `allowed` means the current rule admits the operation
 for every record in the starting state of that step. A reference adds a get and a cascade adds child deletes. Hooks and reserved operations can leave the answer unknown. `denied` means it refuses it. Treat `unknown` as a question to check, including conditions, membership and hidden information.
@@ -569,7 +608,7 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
     read gives the record **as it is now**, not the answer the call had: a field changed since the call is stored at its current value.
   - Any other call (a create: z0's records keep neither the `Idempotency-Key` nor the request id they were made under, so z0 cannot tell which record
     the call made; an `evaluate`; a call that answers no record) and an undo: landed carries **no outputs**, and is 422 `bad_claim` when any
-    `$steps.<step>.<output>` reference of the run's version reads one of the step (a later request, `when` or `end`, an `each`'s list, a wait's
+    `$steps.<step>.<output>` reference of the run's version reads one of the step (a cell, a later request, `when` or `end`, an `each`'s list, a wait's
     deadline, an undo, a step of the same item of an `each`). Such a step is settled "not landed", or the run is terminated.
 - **Landed**: the step is `completed` with the outputs z0 read, as its answer (an `end` is judged on them), and the run goes on by itself. No `retry` ever sends a completed step again.
   - **How it goes on.** The settle wakes the engine, which makes the action `retry` as its own write and drives the run from the next step. That is one outbox row, and `retry`'s rules hold, so another step still unknown keeps the run an `incident`.

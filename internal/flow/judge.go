@@ -83,6 +83,7 @@ func Kept(s Step, row map[string]any) (map[string]any, bool) {
 	o, _ := row["outcome"].(map[string]any)
 	switch versionlifeStr(row, "status") {
 	case StepCompleted, StepCompensated: // a step that was undone still has its outputs: the undo of an earlier step may read them
+		// Law: FlowCompute.reads_kept
 		m, _ := o["ok"].(map[string]any)
 		if s.Operation == EvaluateID || len(s.Expect)+len(s.ExpectRows) > 0 {
 			m = maps.Clone(m)
@@ -184,23 +185,35 @@ func (o Ops) Slots(def any, steps []Step, rd Reading) map[string]condition.Slot 
 	} else {
 		slots["input"] = condition.Slot{Rec: rd.Input}
 	}
-	for _, s := range steps {
+	decl := map[string][]condition.Field{"input": slots["input"].Fields}
+	publish := func(s Step) {
+		fields := o.outputsOf(s)
+		if s.Compute != nil {
+			fields = (&checker{slots: decl}).cells("", s.Compute)
+		}
 		rec, ran := rd.Done[s.ID]
-		slots["steps."+s.ID] = s.slot(o.outputsOf(s), rec, ran)
+		key := "steps." + s.ID
+		decl[key] = fields
+		slots[key] = s.slot(fields, rec, ran)
+	}
+	for _, s := range steps {
+		if s.Of != "" {
+			continue
+		} // Flatten also contains the original each and its declarations.
+		publish(s)
 		if s.Each == nil {
 			continue
 		}
-		for _, b := range s.Each.Body { // read in the body alone: a save refuses it elsewhere
-			rec, ran := rd.Done[b.ID]
-			slots["steps."+b.ID] = b.slot(o.outputsOf(b), rec, ran)
+		if o.c != nil {
+			decl["item"] = o.c.fieldsOf(o.c.ops[s.Each.Operation].resource.Name)
 		}
 		if rd.Item != nil && rd.Each == s.ID {
-			item := condition.Slot{Rec: rd.Item}
-			if o.c != nil {
-				item.Fields = o.c.fieldsOf(o.c.ops[s.Each.Operation].resource.Name)
-			}
-			slots["item"] = item
+			slots["item"] = condition.Slot{Rec: rd.Item, Fields: decl["item"]}
 		}
+		for _, b := range s.Each.Body {
+			publish(b)
+		}
+		delete(decl, "item")
 	}
 	return slots
 }
@@ -297,6 +310,7 @@ func Value(x any, decimal bool, env condition.Env) (value any, ok bool) {
 		if lit, has := v[LiteralKey]; has && len(v) == 1 {
 			return lit, true
 		}
+		// Law: FlowCompute.skipped_unreadable
 		return term(v, decimal, env)
 	case string:
 		if !strings.HasPrefix(v, "$") {

@@ -5883,6 +5883,35 @@
         "required": ["_links"],
         "type": "object"
       },
+      "z0_flow_compute": {
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/z0_value"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "literal": {
+                  "type": ["string", "number", "boolean", "null"]
+                }
+              },
+              "required": ["literal"],
+              "type": "object"
+            }
+          ]
+        },
+        "description": "Cells read the same inputs and earlier steps. The result fits in 64 KiB.",
+        "maxProperties": 32,
+        "minProperties": 1,
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "type": "object"
+      },
       "z0_flow_definition": {
         "additionalProperties": false,
         "description": "The definition of a flow: a trigger and 1 to 100 steps. The shape only: the save also judges meaning (an operationId of the app, a reference to an earlier step, a duration within bounds). docs/flow.md has the words.",
@@ -5894,6 +5923,9 @@
                 {
                   "not": {
                     "anyOf": [
+                      {
+                        "required": ["compute"]
+                      },
                       {
                         "required": ["delay"]
                       },
@@ -5928,6 +5960,9 @@
                   "not": {
                     "anyOf": [
                       {
+                        "required": ["compute"]
+                      },
+                      {
                         "required": ["operationId"]
                       },
                       {
@@ -5961,6 +5996,9 @@
                 {
                   "not": {
                     "anyOf": [
+                      {
+                        "required": ["compute"]
+                      },
                       {
                         "required": ["operationId"]
                       },
@@ -6001,6 +6039,9 @@
                   "not": {
                     "anyOf": [
                       {
+                        "required": ["compute"]
+                      },
+                      {
                         "required": ["operationId"]
                       },
                       {
@@ -6027,6 +6068,12 @@
                     ]
                   },
                   "required": ["each", "steps"]
+                },
+                {
+                  "propertyNames": {
+                    "enum": ["stepId", "when", "compute", "end"]
+                  },
+                  "required": ["compute"]
                 }
               ],
               "properties": {
@@ -6057,6 +6104,9 @@
                   },
                   "required": ["operationId"],
                   "type": "object"
+                },
+                "compute": {
+                  "$ref": "#/components/schemas/z0_flow_compute"
                 },
                 "delay": {
                   "description": "a Go duration of more than zero (72h, 90m)",
@@ -6136,7 +6186,7 @@
                   "type": "string"
                 },
                 "steps": {
-                  "description": "with each: the calls made for each item, in order ($item.f reads a field of the item)",
+                  "description": "with each: the steps run for each item, in order ($item.f reads a field of the item)",
                   "items": {
                     "$ref": "#/components/schemas/z0_flow_each_step"
                   },
@@ -6289,7 +6339,21 @@
       },
       "z0_flow_each_step": {
         "additionalProperties": false,
-        "description": "A step of the body of an each: a call, with no wait, delay, end or nested each.",
+        "description": "A step of the body of an each: a call or computation, with no wait, delay, end or nested each.",
+        "oneOf": [
+          {
+            "not": {
+              "required": ["compute"]
+            },
+            "required": ["operationId"]
+          },
+          {
+            "propertyNames": {
+              "enum": ["stepId", "when", "compute"]
+            },
+            "required": ["compute"]
+          }
+        ],
         "properties": {
           "compensate": {
             "additionalProperties": false,
@@ -6318,6 +6382,9 @@
             },
             "required": ["operationId"],
             "type": "object"
+          },
+          "compute": {
+            "$ref": "#/components/schemas/z0_flow_compute"
           },
           "expect": {
             "items": {
@@ -6374,7 +6441,7 @@
             "$ref": "#/components/schemas/z0_condition"
           }
         },
-        "required": ["stepId", "operationId"],
+        "required": ["stepId"],
         "type": "object"
       },
       "z0_flow_expect_row": {
@@ -11916,8 +11983,26 @@
                                         "resource": {
                                           "type": "string"
                                         },
+                                        "row": {
+                                          "type": "string"
+                                        },
                                         "rule_version_id": {
                                           "type": "string"
+                                        },
+                                        "sources": {
+                                          "items": {
+                                            "properties": {
+                                              "field": {
+                                                "type": "string"
+                                              },
+                                              "step_id": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["field"],
+                                            "type": "object"
+                                          },
+                                          "type": "array"
                                         },
                                         "verdict": {
                                           "enum": ["allowed", "denied", "unknown"],
@@ -23451,8 +23536,26 @@
                           "resource": {
                             "type": "string"
                           },
+                          "row": {
+                            "type": "string"
+                          },
                           "rule_version_id": {
                             "type": "string"
+                          },
+                          "sources": {
+                            "items": {
+                              "properties": {
+                                "field": {
+                                  "type": "string"
+                                },
+                                "step_id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["field"],
+                              "type": "object"
+                            },
+                            "type": "array"
                           },
                           "verdict": {
                             "enum": ["allowed", "denied", "unknown"],

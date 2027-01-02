@@ -53,6 +53,12 @@ export interface Build {
   /** To another page; what was changed is kept in the tab, or asked about. */
   readonly onAway: (to: string) => void
 }
+// Keep unfinished JSON across a change of card or window size.
+export const PendingJson = createContext<{
+  readonly edits: ReadonlyMap<string, string>
+  readonly write: (key: string, value?: string) => void
+} | undefined>(undefined)
+
 export const BuildContext = createContext<Build | undefined>(undefined)
 export function useBuild(): Build {
   const build = use(BuildContext)

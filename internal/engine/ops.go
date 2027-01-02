@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -298,7 +299,46 @@ func (s staged) written(ctx context.Context, tx model.Tx, r model.Resource, op m
 			return nil, err
 		}
 	}
+	if op == model.OpCreate {
+		out = WithWarnings(ctx, tx, r, out, shown)
+	}
 	return out, nil
+}
+
+// WithWarnings adds warnings about other rules to this answer alone.
+// On replay discard any from the first answer, even if the definition is now hidden.
+// Law: Mask.mask_noninterference
+func WithWarnings(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, shown map[string]model.Cond) model.Record {
+	if r.SourceWarnings == nil || rec == nil {
+		return rec
+	}
+	ws, _ := rec["warnings"].([]any)
+	if slices.ContainsFunc(ws, sourceWarning) {
+		rec = maps.Clone(rec)
+		ws = slices.DeleteFunc(slices.Clone(ws), sourceWarning)
+		if len(ws) == 0 {
+			delete(rec, "warnings")
+		} else {
+			rec["warnings"] = ws
+		}
+	}
+	_, conditional := shown["warnings"]
+	if _, present := rec["warnings"]; conditional && !present || rec["definition"] == nil || rec["flow_id"] == nil || !model.IsLive(rec) {
+		return rec
+	}
+	rd := &reader{tx: tx, peers: r.Peers}
+	extra := r.SourceWarnings(ctx, rd, request(ctx, r, model.OpGet), questions(ctx, tx, r), rec)
+	if len(extra) == 0 {
+		return rec
+	}
+	rec = maps.Clone(rec)
+	rec["warnings"] = append(append([]any{}, ws...), extra...)
+	return rec
+}
+
+func sourceWarning(x any) bool {
+	w, _ := x.(map[string]any)
+	return w["code"] == model.WarnHiddenSource
 }
 
 // done is the answer of an operation on a record that exists: what its commit returned, and true when it returned the record

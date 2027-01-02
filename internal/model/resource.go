@@ -89,6 +89,9 @@ type Resource struct {
 	// Queries are the read-only operations of the resource on one live record (core's evaluate of decision): each is a row of the catalogue.
 	Reads  []ReadOp
 	Review Review // optional comparison on a single masked version
+	// SourceWarnings describes reads of a flow to the caller of a save or get.
+	// It uses the masked version and never writes into the stored warnings.
+	SourceWarnings func(context.Context, Reader, Request, Asks, Record) []any
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
 	Writers bool
 	// Unstored says the resource has no table, no route, no OpenAPI path and so no /mcp reach: only a question (z0.Allowed) and the
