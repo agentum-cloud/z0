@@ -89,7 +89,7 @@ func TestAReferenceToAStepThatMayNotHaveRun(t *testing.T) {
 		"the right side in a when":         {event, a(big) + step("b", all(low, `{"field":"$input.amount","lte":{"ref":"$steps.a.x"}}`), `"requestBody":{}`), never + "1/when/all/1/lte/ref", ""},
 		"a wait's record and its deadline": {event, step("a", big, `"outputs":{"id":"$response.body#/id","due":"$response.body#/due"}`) + `,{"stepId":"w","when":` + low + `,"wait":{"record":{"resource":"note","id":"$steps.a.id"},"until":{"field":"status","eq":"x"},"deadline":"$steps.a.due"}}`, never + "1/wait/record/id " + never + "1/wait/deadline", ""},
 
-		"the opposite written by ne":          {event, a(web) + b(`{"field":"$input.status","ne":"web"}`), "", at}, // where status is empty neither runs
+		"the opposite written by ne":          {event, a(web) + b(`{"field":"$input.status","ne":"web"}`), "", at}, // the same answer, written in another way: a warning
 		"a condition that reads now":          {event, a(late) + b(`{"not":`+late+`}`), "", at},                    // the instant of b is another
 		"the same condition, that reads now":  {event, a(late) + b(late), "", at},
 		"any of two":                          {event, a(big) + b(`{"any":[`+low+`,`+web+`]}`), "", at},
@@ -125,11 +125,63 @@ func TestAReferenceToAStepThatMayNotHaveRun(t *testing.T) {
 		}
 	}
 	many := step("a", big, `"outputs":{"x":"$response.body#/amount"}`)
-	for i := range 99 {
-		many += "," + step(fmt.Sprintf("b%d", i), all(ran, ran), `"requestBody":{}`)
+	for i := range 99 { // 101 references: the last two in one step
+		when := ran
+		if i >= 97 {
+			when = all(ran, ran)
+		}
+		many += "," + step(fmt.Sprintf("b%d", i), when, `"requestBody":{}`)
 	}
-	if _, warned := saysOfSkipped(t, event, many); len(warned) != maxSkippedWarnings {
-		t.Errorf("%d warnings, want the first %d", len(warned), maxSkippedWarnings)
+	if faults, warned := saysOfSkipped(t, event, many); len(faults) != 0 || len(warned) != 100 {
+		t.Errorf("%d warnings and the faults %v, want the first 100 of 101 and none", len(warned), faults)
+	}
+}
+
+// A definition that is refused for its shape is read for skipped steps within the limits of one that is not: 100 steps, 16 of a body and no each in a body. What
+// stands there is told beside the fault of the shape.
+func TestSkippedStepsAreSoughtWithinTheLimits(t *testing.T) {
+	t.Parallel()
+	const (
+		big    = `{"field":"$input.amount","gt":100}`
+		source = `{"stepId":"a","when":` + big + `,"operationId":"create_note","outputs":{"x":"$response.body#/amount"}},`
+	)
+	reader := func(id string) string {
+		return `{"stepId":"` + id + `","when":{"not":` + big + `},"operationId":"create_note","requestBody":{"amount":"$steps.a.x"}}`
+	}
+	readers := func(prefix string, n int) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = reader(fmt.Sprint(prefix, i))
+		}
+		return strings.Join(out, ",")
+	}
+	each := func(id, body string) string {
+		return `{"stepId":"` + id + `","each":{"operationId":"list_orders"},"steps":[` + body + `]}`
+	}
+	for name, c := range map[string]struct {
+		steps string
+		want  int
+		code  string
+	}{
+		"too many steps":        {source + readers("b", 1900), 99, faultTooLarge},
+		"too many in a body":    {source + each("e", readers("b", 1900)), 16, faultTooLarge},
+		"an each in a body":     {source + each("e", each("f", readers("b", 1900))+","+reader("c")), 1, faultUnknownKey},
+		"eaches in one another": {source + strings.Repeat(`{"stepId":"e","each":{"operationId":"list_orders"},"steps":[`, 28) + readers("b", 1900) + strings.Repeat(`]}`, 28), 0, faultUnknownKey},
+	} {
+		def := []byte(`{"trigger":{"type":"order.create"},"steps":[` + c.steps + `]}`)
+		if len(def) > maxBytes || len(def) < maxBytes*9/10 {
+			t.Fatalf("%s: %d bytes, want just under %d", name, len(def), maxBytes)
+		}
+		root, _, errs := validate(def, branchCatalogue(), time.Now(), none)
+		told := 0
+		for _, e := range errs {
+			told += btoi(e.Code == FaultStepNeverRan)
+		}
+		visited := 0
+		skipped(root, func(string, string, bool) { visited++ })
+		if visited != c.want || told != c.want || !slices.ContainsFunc(errs, func(e model.FieldError) bool { return e.Code == c.code }) {
+			t.Errorf("%s: %d references visited and %d told, want %d beside %s", name, visited, told, c.want, c.code)
+		}
 	}
 }
 
@@ -245,7 +297,8 @@ func TestWhatIsRefusedNeverRuns(t *testing.T) {
 		src := sources[r.IntN(len(sources))]
 		body := made("1")
 		if r.IntN(2) == 0 {
-			wr = pick(`{"all":[`+wr+`,`+pick(src.atoms...)+`]}`, `{"all":[`+wr+`,{"not":`+pick(src.atoms...)+`}]}`)
+			of := pick(src.atoms...)
+			wr = `{"all":[` + wr + `,` + pick(of, of, `{"not":`+of+`}`, `{"any":[`+of+`,`+pick(atoms...)+`]}`) + `]}`
 		} else {
 			body = pick(src.sends...)
 		}

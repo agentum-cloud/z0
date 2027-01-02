@@ -234,6 +234,8 @@ export function putFirst(steps: readonly FlowStep[], when: FlowStep, step: FlowS
 - Only this form is a branch. Steps that are one node off are plain steps, and so is a branch in a branch. Reading and writing again changes nothing.
 - `writeBranches` is undefined for parts that would be read as others: a case with no step, or a condition of a case that reads `now` or a step of the branch itself.
 - A branch left with one case and no else becomes plain steps with that condition.
+- The service takes a condition of four levels. So one of a case nests at most two where another case follows, and three with an else alone, and `also` adds the level of its `all`.
+  `writeBranches` does not count them: the save answers `too_deep`.
 
 ### A wait followed by one action
 

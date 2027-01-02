@@ -292,11 +292,15 @@ A flow has no branch of its own: cases are plain steps, one after another, whose
 
 - **The first case whose condition is true runs**, and a later one that cannot be computed is not asked for. Where the answer hangs on a condition that cannot be
   computed, the run is an incident `when` at that step: it runs no else, and that step sends nothing.
-- **Write the opposite of a condition as `not`.** `ne` in place of `not` and `eq` is another condition: where the field is empty both `eq` and `ne` are undetermined.
+- **Write the opposite of a condition as `not`.** `ne` says the same as the `not` of `eq`, but the save and the SDK compare how a condition is written: with `ne` the steps
+  are plain steps, and a reference to the other one is a warning and no refusal.
+- **A condition of a case nests at most two levels where another case follows**, and three with an else alone: the `all` and the `not` around it count among the
+  [four of a condition](policy-reference.md#conditions-as-data). What a step asks beside its case adds the level of its `all`. Past that the save answers `too_deep` at the later case.
 - **A condition of a case reads no `now`**: each step has its own instant, so the `not` of it in a later step may be asked of another.
 - `readBranches` and `writeBranches` of the [SDK](../contrib/ui/web/packages/sdk/README.md) write this form and know it again.
 
-**What the save says of a reference to a step that did not run.** A step whose `when` was false has no output, and a run that needs one stops there.
+**What the save says of a reference to a step that did not run.** A step whose `when` was false has no output. A run that needs one stops there as an incident,
+or its undoing does where what undoes the step reads it.
 
 - **Refused, `step_never_ran`, at the reference**: the step it reads surely did not run whenever this one does. One `when` has a condition and the other its `not`, each as
   the whole or as a member of an `all`. They are the same by their JSON (a number by its value, the members of an object in any order) and read no `now`.
@@ -304,6 +308,7 @@ A flow has no branch of its own: cases are plain steps, one after another, whose
   One beside other values of an `in` or a `has` is not refused.
 - **A warning, `step_may_be_skipped`, at the reference**: any other reference to a step whose condition this step does not have too. A step has it with every member of its
   `all`, and with more beside them. One that reads `now` is never the same in two steps.
+  Where both the `when` and a value of a step read such a step, each is warned of: repair the `when` first, and both go.
 - A step in the body of an `each` runs under the `when` of the `each` too. A step that reads its own output is told nothing.
 - A save lists at most 100 of these warnings.
 

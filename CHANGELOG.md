@@ -7,7 +7,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - The save of a flow version refuses a reference to a step that never ran when the step that reads it runs, one `when` having a condition and the other its `not`: `step_never_ran`, at the reference. Any other reference to a step that may
-  have been skipped is the warning `step_may_be_skipped` ([docs/flow.md](docs/flow.md#if-else-if-else)). Such a run stopped as an incident before, and still does.
+  have been skipped is the warning `step_may_be_skipped` ([docs/flow.md](docs/flow.md#if-else-if-else)). A run that meets one stops as an incident, as it did, or its undoing does where what undoes the step reads it.
 - `@agentum-cloud/z0-sdk`: `readBranches` and `writeBranches` read and write "if, else if, else" as the `when` of plain steps. The rename of `inspectFlowDraft` takes every kind of step: `end`, a wait, an `each` and its body, and what undoes a step.
 - On a new flow version, [build a wait and an action on timeout](docs/flow.md#set-up-a-wait-on-the-page): several states may end the wait, and the page names one from which the action could not start. Try a record, and follow the permission report to either step or to the page on which the rule is changed.
   **New version** on a flow opens the form with that flow chosen. The SDK reads and writes this pair with `inspectTimedCall` and `timedCallDefinition`.

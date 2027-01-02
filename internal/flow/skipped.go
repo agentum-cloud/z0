@@ -131,17 +131,24 @@ func needed(n *condition.Node, at string, out map[string]bool) {
 // skipped visits each reference of the definition def to another step, one before it, that may have been skipped: the pointer of the reference, the step it
 // reads, and whether that step surely did not run whenever the step that reads it does. It is sure when the two conditions have a `c` and a `not c`, and the
 // reference stands where the run needs its value: in what is sent, waited for, listed or undone, or in `when` where it is never TRUE without it (needed). A
-// step of the body of an each runs under the condition of the each too. A step that cannot be read (a fault of its own) is passed over.
+// step of the body of an each runs under the condition of the each too. A step that cannot be read (a fault of its own) is passed over, and so is what is past
+// the limits of a definition or in an each in an each, which the check refuses: def may be any JSON.
 // Law: FlowSteps.uncomputable_value_is_incident
 func skipped(def any, visit func(at, step string, never bool)) {
 	top, _ := def.(map[string]any)
 	before := map[string]guard{}
-	var walk func(at string, steps any, outer guard)
-	walk = func(at string, steps any, outer guard) {
+	var walk func(at string, steps any, outer guard, body bool)
+	walk = func(at string, steps any, outer guard, body bool) {
+		list, limit := anyList(steps), maxSteps
+		if body {
+			limit = maxEachSteps
+		}
 		var here []string
-		for i, x := range anyList(steps) {
+		for i, x := range list[:min(len(list), limit)] {
 			o, _ := x.(map[string]any)
-			s, err := stepOf(i, o)
+			alone := maps.Clone(o) // the step without its body, which is walked below
+			delete(alone, "steps")
+			s, err := stepOf(i, alone)
 			if err != nil {
 				continue
 			}
@@ -160,18 +167,18 @@ func skipped(def any, visit func(at, step string, never bool)) {
 				value := !strings.HasPrefix(r.Pointer, "/when") && !strings.HasPrefix(r.Pointer, "/end")
 				visit(p+r.Pointer, id, (value || sure[r.Pointer]) && (src.denies(g) || g.denies(src)))
 			})
-			if s.Each != nil {
-				walk(p+"/steps", o["steps"], g)
+			if s.Each != nil && !body {
+				walk(p+"/steps", o["steps"], g, true)
 			}
 			before[s.ID], here = g, append(here, s.ID)
 		}
-		if at != base+"/steps" { // the steps of a body are read in the body alone
+		if body { // the steps of a body are read in the body alone
 			for _, id := range here {
 				delete(before, id)
 			}
 		}
 	}
-	walk(base+"/steps", top["steps"], guard{})
+	walk(base+"/steps", top["steps"], guard{}, false)
 }
 
 // maySkip are the warnings of the references of def to a step that may be skipped, in the order of the steps.
@@ -179,7 +186,7 @@ func maySkip(def any) (out []any) {
 	skipped(def, func(at, step string, _ bool) {
 		if len(out) < maxSkippedWarnings {
 			out = append(out, map[string]any{"code": WarnStepMayBeSkipped, "field": at, "detail": "this step may be skipped: where the `when` of " + step +
-				" is false it has no output, and a run that needs this one stops here as an incident. Give this step the condition of " + step + " too, or read it where it ran"})
+				" is false it has no output, and the run stops here as an incident, or its undoing does where what undoes the step reads it. Give this step the condition of " + step + " too, or read it where it ran"})
 		}
 	})
 	return out

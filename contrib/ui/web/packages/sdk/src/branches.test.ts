@@ -94,6 +94,13 @@ it('refuses what it would not read again as it is', () => {
   const ifElse: Branch = { cases: [{ when: c1, steps: [step('a')] }], otherwise: [step('b')] }
   expect(writeBranches([ifElse, { step: { ...call('c'), when: { not: c1 } } }])).toBeUndefined()
   expect(writeBranches([ifElse, { step: { ...call('c'), when: c1 } }])).toBeDefined()
+  // and a plain step or a branch that begins as the one beside it
+  expect(writeBranches([{ step: { ...call('c'), when: c1 } }, ifElse])).toBeUndefined()
+  expect(writeBranches([ifElse, { cases: [{ when: { all: [{ not: c1 }, c2] }, steps: [step('c')] }], otherwise: [step('d')] }])).toBeUndefined()
+  // a step behind it that asks for the not of a case with another is an arm written in another way, and one that asks for it in an any is a step of its own
+  const own = { ...call('c'), when: { any: [{ not: c1 }, c2] } }
+  expect(readBranches(writeBranches([ifElse, { step: own }]))).toEqual([ifElse, { step: own }])
+  expect(writeBranches([ifElse, { step: { ...call('c'), when: { all: [c2, { not: c1 }] } } }])).toBeUndefined()
   // one case and no else are plain steps
   expect(writeBranches([{ cases: [{ when: c1, steps: [step('a'), step('b', c2)] }], otherwise: [] }])).toEqual([{ ...call('a'), when: c1 }, { ...call('b'), when: { all: [c1, c2] } }])
 })

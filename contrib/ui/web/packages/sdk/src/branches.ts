@@ -87,9 +87,11 @@ function branchAt(steps: readonly FlowStep[], i: number): { readonly branch: Bra
   }
   const all = [...cases.flatMap(c => c.steps), ...otherwise]
   if (cases.length + Number(otherwise.length > 0) < 2 || !cases.every(c => chooses(c.when, all))) return
-  // a step right behind it that asks for the not of a case is an arm written in another way: then the whole is plain steps
-  const after = canonicalJson(steps[next]?.when ?? null)
-  return cases.some(c => after.includes(canonicalJson({ not: c.when }))) ? undefined : { branch: { cases, otherwise }, next }
+  // the step right behind it whose `when` is the not of a case, or an `all` with one, is an arm written in another way: then the whole is plain steps. A not that stands
+  // deeper, in an `any` too, and a step further on are no arm.
+  const after = steps[next]?.when
+  const members = isRecord(after) && Array.isArray(after.all) ? after.all : [after]
+  return cases.some(c => members.some(m => same(m, { not: c.when }))) ? undefined : { branch: { cases, otherwise }, next }
 }
 
 /** The branches in a list of steps, of a definition or of the body of an each, and the plain steps between them, in their order. Steps that are not written exactly as
@@ -112,7 +114,10 @@ export function readBranches(steps: unknown): FlowPart[] | undefined {
  * is left with one case and no else becomes plain steps with that condition.
  *
  * Undefined for parts that would not be read again as they are: a case with no step, or one whose first step has an `also`; a condition that reads `now` or a
- * step of its own branch; a step of a branch that has a `when` of its own; and a plain step that, where it stands, would be taken into the branch beside it.
+ * step of its own branch; a step of a branch that has a `when` of its own; and a part that, where it stands, would be taken into the branch beside it.
+ *
+ * It does not count the levels of a condition, of which the service takes four: a case has at most two where another case follows, three with an else alone, and
+ * an `also` adds the level of its `all`.
  */
 export function writeBranches(parts: readonly FlowPart[]): FlowStep[] | undefined {
   const want: FlowPart[] = []

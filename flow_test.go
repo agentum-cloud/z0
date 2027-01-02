@@ -4897,6 +4897,54 @@ func TestAReferenceThatCannotBeReadIsRefusedAlikeEverywhere(t *testing.T) {
 	})
 }
 
+// TestACaseNestsTwoLevelsWhereAnotherFollows: the `all` and the `not` that the later cases put around the condition of a case count among the four levels of a
+// condition, so one of two levels is saved and one of three is too_deep at the second case, and is saved with an else alone.
+func TestACaseNestsTwoLevelsWhereAnotherFollows(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	const (
+		x, y  = `{"field":"$input.amount","gt":1}`, `{"field":"$input.channel","eq":"web"}`
+		two   = `{"all":[` + x + `,{"any":[` + x + `,` + y + `]}]}`
+		three = `{"all":[` + x + `,{"any":[` + x + `,{"not":` + y + `}]}]}`
+	)
+	def := func(whens ...string) string {
+		steps := make([]string, len(whens))
+		for i, when := range whens {
+			steps[i] = fmt.Sprintf(`{"stepId":"s%d","when":%s,"delay":"1h"}`, i, when)
+		}
+		return `{` + onCreate + `"steps":[` + strings.Join(steps, ",") + `]}`
+	}
+	elseIf := func(c string) string {
+		return def(c, `{"all":[{"not":`+c+`},`+y+`]}`, `{"all":[{"not":`+c+`},{"not":`+y+`}]}`)
+	}
+	for name, d := range map[string]string{"two levels and another case": elseIf(two), "three and an else": def(three, `{"not":`+three+`}`)} {
+		if code, body := save(d); code != 201 {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+	code, body := save(elseIf(three))
+	refusedAt(t, code, body, "too_deep", "/definition/steps/1/when/all/0/not/all/1/any/1/not")
+}
+
+// TestASaveListsAHundredSkippedSteps: a version with 101 references to a step that may be skipped is saved, with the first 100 warnings.
+func TestASaveListsAHundredSkippedSteps(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	const read = `{"field":"$steps.a.x","gt":1}`
+	steps := `{"stepId":"a","when":{"field":"$input.amount","gt":100},"operationId":"create_payout","requestBody":{"refund_request_id":"$input.id","amount":1},"outputs":{"x":"$response.body#/amount"}}`
+	for i := range 51 {
+		when := `{"all":[` + read + `,` + read + `]}`
+		if i == 50 {
+			when = read
+		}
+		steps += fmt.Sprintf(`,{"stepId":"b%d","when":%s,"delay":"1h"}`, i, when)
+	}
+	code, body := save(`{` + onCreate + `"steps":[` + steps + `]}`)
+	if got := flowFaults(body, "warnings"); code != 201 || len(got) != 100 {
+		t.Errorf("%d with %d warnings, want 201 with 100", code, len(got))
+	}
+}
+
 // flowFaults are the code and the field of each entry of the first member so named in the answer, at any depth.
 func flowFaults(answer, member string) (out []struct{ Code, Field string }) {
 	i := strings.Index(answer, `"`+member+`":[`)
