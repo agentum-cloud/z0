@@ -316,7 +316,7 @@ or its undoing does where what undoes the step reads it.
 
 Follow the `requirements` control of a saved version. `POST /flow_versions/{id}/requirements` takes `{}` and needs
 `flow_versions:requirements` and read access to that version. It saves nothing. In the SDK use `hm.requirements(control)`.
-Each entry in `requirements` gives a phase, operation, resource, fields, verdict and reason where visible.
+Each entry in `requirements` gives a phase, operation, resource, fields and verdict. One that is not `allowed` has a `reason`, where visible: a code, with the `field` it is about, and `from`, the status, where there is one.
 
 The account is the flow's own. A date scan needs list and get before the run. `allowed` means the current rule admits the operation
 for every record in the starting state of that step. A reference adds a get and a cascade adds child deletes. Hooks and reserved operations can leave the answer unknown. `denied` means it refuses it. Treat `unknown` as a question to check, including conditions, membership and hidden information.

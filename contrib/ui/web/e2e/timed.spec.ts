@@ -120,7 +120,7 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   await expect(said(page, 'A person decides').locator('[data-cell="who"]')).toContainText('Whoever is not a person')
   await press(page, 'Except a flow')
   await pick(page, 'Late invoices')
-  await expect(said(page, 'A person decides').locator('[data-cell="who"]')).toContainText('But not the flow Late invoices')
+  await expect(said(page, 'A person decides').locator('[data-cell="who"]')).toContainText('Except: the flow Late invoices')
   await looksAt(page, 'flow-except')
 
   // two lines for it: what it may, and what it may not
@@ -136,7 +136,7 @@ test('what nobody approves in three days is cancelled, and never above 1,000, by
   await press(page, 'See')
   await expect(opened(page)).not.toContainText('has to see the invoice')
   await expect(opened(page).getByRole('button', { name: 'Needs a yes' })).toHaveCount(0)
-  await expect(opened(page).getByRole('textbox', { name: 'What this line is called' })).toHaveValue(/^The flow Late invoices: /)
+  await expect(opened(page).getByRole('textbox', { name: 'What this line is called' })).toHaveValue('') // (what a line is for is said by who makes it)
   await looksAt(page, 'flow-line')
   await nameIt(page, 'Late invoices are cancelled')
   await forTheFlow()

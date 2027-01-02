@@ -14,7 +14,7 @@ import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { RefPicker } from '../components/ref-picker'
 import { useTerms } from '../components/rule'
-import { Line, rowId } from '../components/sentence'
+import { Draw, Notes, rowId } from '../components/drawn'
 import { useActorLists } from '../components/rule-value'
 import { Value as Shown } from '../components/value'
 import { Button } from '../components/ui/button'
@@ -37,7 +37,7 @@ import type { When } from '../logic/is-it-so'
 import { literalAt, sameTable, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, RULE_VERSIONS, editOfRule, readEdit } from '../logic/rule-read'
 import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isNamedIn, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
-import { type Terms, actionWords, conditionWords, isObject, plain, rowsIn } from '../logic/words'
+import { type Terms, actionNames, calledIn, isObject, notesOf, placeIn, rowsIn, treeOf } from '../logic/words'
 import { useLocation } from '../router'
 import { type Control, type Doc, type FieldDoc, type Hypermedia, type PermissionAnswer, type Problem, type ValueAnswer, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { Loading, Page, titleOfVersion } from './rule'
@@ -131,12 +131,12 @@ function Trying({ read: all, from, isDraft, record, ...moving }: { read: EditRea
   )
   const unfinished = isObject(draft) ? unfinishedIn(draft) : []
   if (unfinished.length > 0) {
-    const titles = new Map(rowsIn(draft).map((row) => [String(row['key']), textOf(row, 'title')]))
+    const called = calledIn(draft)
     return (
       <Notice icon={PencilLine} title={t('try.unfinished', { name })} action={button}>
         {unfinished.map((one) => (
           <span key={one.key} className="block">
-            <bdi>{`“${titles.get(one.key) || t('rule.no-name')}”: `}</bdi>
+            <bdi>{`“${called(one.key)}”: `}</bdi>
             {stillToSay(one)}
           </span>
         ))}
@@ -417,7 +417,7 @@ function Request({ said, say, actions, slots, fields, path, asks, looked, withou
           <NativeSelect id={id} value={said.action} onChange={(event) => { say({ action: event.target.value, sends: {} }) }}>
             {actions.map((name) => (
               <NativeSelectOption key={name} value={name}>
-                {words(plain(actionWords([name])[0] ?? [name]))}
+                {words(actionNames([name])[0] ?? name)}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -647,7 +647,7 @@ function Word({ icon: Icon, className, children }: { icon: typeof Check; classNa
 /** A line by its name, and the way to it. */
 function ToLine({ side: { table, page }, row, title }: { side: Side; row: string; title: string | undefined }) {
   const isThere = rowsIn(table).some((one) => one['key'] === row)
-  const name = title ?? words(row.replaceAll('-', '_'))
+  const name = title ?? calledIn(table)(row)
   return isThere ? (
     <Link to={`${page}#${encodeURIComponent(rowId(row))}`} className="inline-block py-0.5 font-medium underline underline-offset-4 hover:text-primary">
       <bdi>{name}</bdi>
@@ -682,7 +682,7 @@ function Said({ side, answer, asks, said, resource, fields, terms }: Omit<Verdic
           {near.failed.length > 0 && (
             <>
               <p className="text-muted-foreground">{t('try.not-met')}</p>
-              <ul className="flex list-disc flex-col gap-1 pl-5">
+              <ul className="flex flex-col gap-2">
                 {near.failed.map((at) => (
                   <li key={at}>
                     <Condition at={at} table={side.table} resource={resource} terms={terms} />
@@ -711,10 +711,13 @@ function FillsIn({ names, fields }: { names: readonly string[] | undefined; fiel
   return names === undefined || names.length === 0 ? null : <p>{t('try.fills-in', { fields: names.map((name) => labelOf(fields, name)).join(', ') })}</p>
 }
 
-/** A condition of the table by its place, as a sentence. */
+/** A condition of the table by its place, with what the inputs are that it reads. The service tells the outermost of a line that is not met, and not which part of it. */
 function Condition({ at, table, resource, terms }: { at: string; table: unknown; resource: string | undefined; terms: Terms | undefined }) {
   const node = literalAt(table, at)
-  return terms === undefined || node === undefined ? null : <Line of={conditionWords(table, node, resource, terms)} />
+  if (terms === undefined || node === undefined) return null
+  const place = placeIn(table, resource, terms)
+  const of = treeOf(place, node)
+  return <div className="flex min-w-0 flex-col gap-1"><div><Draw of={of} /></div><Notes of={notesOf(place, of)} className="border-l pl-3 text-xs" /></div>
 }
 
 function Gives({ side, answer }: Omit<VerdictProps, 'of'> & { answer: ValueAnswer }) {

@@ -10,10 +10,10 @@ import { type Json, isObject } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import type { Catalogue, Readable } from './catalogue'
-import { ANYBODY, type Between, type Countable, type Counting, NO_COUNT, betweenAfter, countableOf, countingIn, foundIn, holesIn, inDigits, inNames, isOfEach, isTaken, listedIn, neutralName, openInCount, openedCount, questionOfNumber, readBy, readOf, readersOf, stepsOf, takeInput, titleOfWhose, textOfCounting, valueOfCounting, withCounting, wordsOfCounting, wordsOfInput } from './count'
+import { ANYBODY, type Between, type Countable, type Counting, NO_COUNT, betweenAfter, countableOf, countingIn, foundIn, holesIn, inDigits, inNames, isOfEach, isTaken, listedIn, neutralName, openInCount, openedCount, questionOfNumber, readBy, readOf, readersOf, stepsOf, takeInput, titleOfWhose, textOfCounting, valueOfCounting, withCounting, drawnCounting, drawnInput } from './count'
 import { spaced } from './fields'
 import { addCondition, literalAt, settled } from './rule-edit'
-import { type Terms, inputsIn, placeIn, plain, sentence, tableWords } from './words'
+import { type Terms, inputDrawn, inputsIn, placeIn, plain, wordsIn } from './words'
 
 const ref = (name: string, href: string, label?: string) => ({ name, type: 'ref', ...(label === undefined ? {} : { label }), options: { href, value: 'id' } })
 const FIELDS: Readonly<Record<string, readonly { name: string; type: string }[]>> = {
@@ -36,25 +36,25 @@ const OF: Readonly<Record<string, readonly Readable[]>> = {
 }
 const tableOf = (inputs: readonly unknown[] = [], rows: readonly unknown[] = []): unknown => parseJson(JSON.stringify({ hit: 'PRIORITY', ...(inputs.length === 0 ? {} : { inputs }), rows }))
 const listOf = (resource: string, table = tableOf()): Countable => countableOf(placeIn(table, 'invoice', terms), resource, OF[resource] ?? [], OF['invoice'] ?? [], LISTS)
-const said = (of: Partial<Counting>, list: Countable): string => plain(wordsOfCounting({ ...NO_COUNT, resource: list.resource, ...of }, list))
+const said = (of: Partial<Counting>, list: Countable): string => plain(wordsIn(drawnCounting({ ...NO_COUNT, resource: list.resource, ...of }, list)))
 const only = (...all: readonly unknown[]): unknown => all.reduce((table, node) => addCondition(table, 0, node), NO_COUNT.only)
 
 describe('whose records are counted', () => {
   it('is what the list has: who wrote it, its edges to people, those that the record has too, and the one that points at it', () => {
     const all = (resource: string) => Object.fromEntries(listOf(resource).whoses.map((one) => [one.key, titleOfWhose(listOf(resource), one)]))
     expect(all('warning')).toEqual({
-      'account_id $actor.id': 'Warnings of the one who asks',
-      'account_id $record.created_by': 'Warnings of the one who made this invoice',
-      'created_by $actor.id': 'Warnings that the one who asks wrote',
-      'created_by $record.created_by': 'Warnings that the one who made this invoice wrote',
-      'updated_by $actor.id': 'Warnings that the one who asks changed last',
-      'updated_by $record.created_by': 'Warnings that the one who made this invoice changed last',
-      'account_id $record.seller_id': 'Warnings whose account is the seller of this invoice',
+      'account_id $actor.id': 'Account: The one who asks',
+      'account_id $record.created_by': 'Account: This invoice · Maker',
+      'created_by $actor.id': 'Maker: The one who asks',
+      'created_by $record.created_by': 'Maker: This invoice · Maker',
+      'updated_by $actor.id': 'Last writer: The one who asks',
+      'updated_by $record.created_by': 'Last writer: This invoice · Maker',
+      'account_id $record.seller_id': 'Account: This invoice · Seller',
     })
     // (of two edges to people, or to the record, each says which it is)
     const deal = all('deal')
-    expect([deal['agent_id $actor.id'], deal['buyer_id $record.created_by'], deal['invoice_id $record.id'], deal['first_invoice_id $record.id']]).toEqual(['Deals whose agent is the one who asks', 'Deals whose buyer is the one who made this invoice', 'Deals whose invoice is this invoice', 'Deals whose first invoice is this invoice'])
-    expect([all('line')['invoice_id $record.id'], all('invoice')['customer_id $record.customer_id'], all('invoice')['seller_id $record.seller_id']]).toEqual(['Lines of this invoice', 'Invoices for the same customer as this invoice', 'Invoices for the same seller as this invoice'])
+    expect([deal['agent_id $actor.id'], deal['buyer_id $record.created_by'], deal['invoice_id $record.id'], deal['first_invoice_id $record.id']]).toEqual(['Agent: The one who asks', 'Buyer: This invoice · Maker', 'Invoice: This invoice', 'First invoice: This invoice'])
+    expect([all('line')['invoice_id $record.id'], all('invoice')['customer_id $record.customer_id'], all('invoice')['seller_id $record.seller_id']]).toEqual(['Invoice: This invoice', 'Customer: This invoice · Customer', 'Seller: This invoice · Seller'])
     expect([titleOfWhose(listOf('warning'), ANYBODY), titleOfWhose(listOf('line'), ANYBODY)]).toEqual(['All warnings, whoever they are about', 'All lines, whoever wrote them'])
     expect(listOf('warning').whoses.filter(isOfEach).map(({ ref: of }) => of).toSorted()).toEqual(['$record.created_by', '$record.created_by', '$record.created_by', '$record.seller_id'])
   })
@@ -69,10 +69,10 @@ describe('whose records are counted', () => {
     expect([openInCount(NO_COUNT), openInCount({ ...NO_COUNT, resource: 'warning' }), openInCount({ ...NO_COUNT, resource: 'warning', whose: ANYBODY }), openInCount({ ...NO_COUNT, resource: 'warning', whose: ANYBODY, only: only({}) })]).toEqual(['list', 'whose', undefined, 'only'])
     const warnings = listOf('warning')
     expect([said({ whose: 'account_id $record.created_by' }, warnings), said({ whose: ANYBODY }, warnings), said({ whose: 'account_id $actor.id', field: 'points', only: only({ field: 'points', ne: null }, { field: 'reason', eq: 'Late' }) }, warnings), said({ whose: ANYBODY, only: only({ field: 'points', gt: 2 }) }, warnings)]).toEqual([
-      'how many warnings the one who made this invoice has',
-      'how many warnings, whoever they are about',
-      'the points of all warnings of the one who asks, whose reason is “Late”, added up, of those that have one',
-      'how many warnings whose points is above 2, whoever they are about',
+      'Works out: Count; List: warnings; Only those: Account: This invoice · Maker',
+      'Works out: Count; List: warnings',
+      'Works out: Sum; List: warnings; Field: Points; Only those: All of these (Account: The one who asks; Points: not empty; Reason: “Late”)',
+      'Works out: Count; List: warnings; Only those: Points > 2',
     ])
   })
 
@@ -147,14 +147,14 @@ describe('an input of a rule', () => {
     expect(settled(tableOf([mine, voters], [row]), tableOf([voters], [row]), 0)).toEqual(tableOf([voters], [row]))
   })
 
-  it('is said as its box says it, or in the words of a rule with its numbers to press', () => {
+  it('is drawn as it is written, with its numbers to press where no box opens it', () => {
     const table = tableOf([mine, gates, { name: 'mean', value: { mean: { resource: 'warning', field: 'points', where: { field: 'points', gt: 7 } } } }])
     const place = { ...placeIn(table, 'invoice', terms), places: { of: new Map<unknown, string>(), inputs: new Map([['gates', '/inputs/1/value']]) } }
     const lists = new Map([['warning', listOf('warning', table)]])
-    const words = (name: string) => wordsOfInput(place, name, lists)
-    expect([plain(words('mine').words), plain(words('gates').words), plain(words('mean').words)]).toEqual(['how many warnings the one who asks has', '(1000 − mine)', 'the average points of the warnings whose points is above 7'])
-    expect([words('mine').opened?.whose, words('gates').opened, words('mean').opened]).toEqual(['account_id $actor.id', undefined, undefined])
-    expect(words('gates').words.flatMap((part) => (typeof part === 'string' || part.kind === 'input' ? [] : [part.spot?.at]))).toEqual(['/inputs/1/value/-/0'])
+    const of = (name: string) => drawnInput(place, name, lists)
+    expect(['mine', 'gates', 'mean'].map((name) => plain(wordsIn(of(name).drawn)))).toEqual(['Works out: Count; List: warnings; Only those: Account: The one who asks', '(1000 − mine)', 'Works out: Average; List: warnings; Field: Points; Only those: Points > 7'])
+    expect([of('mine').opened?.whose, of('gates').opened, of('mean').opened]).toEqual(['account_id $actor.id', undefined, undefined])
+    expect(wordsIn(of('gates').drawn).flatMap((part) => (typeof part === 'string' || part.kind === 'input' ? [] : [part.spot?.at]))).toEqual(['/inputs/1/value/-/0'])
   })
 
   it('is kept as a text and read again', () => {
@@ -164,31 +164,18 @@ describe('an input of a rule', () => {
   })
 })
 
-it('a sum is said in the sentence of its line, and a number of it is changed there', () => {
-  const sum = { name: 'points', value: { sum: { resource: 'warning', field: 'points', where: { field: 'account_id', eq: { ref: '$actor.id' } } } } }
-  const of = (op: string) => plain(tableWords(tableOf([sum], [{ key: 'a', when: { all: [{ field: '$request.action', eq: 'get' }, { field: '$input.points', [op]: 3 }] }, then: { effect: 'deny' } }]), 'invoice', terms).rows[0]?.words ?? [])
-  expect(['gt', 'gte', 'lt', 'lte', 'eq', 'ne'].map((op) => of(op).replace('somebody asks to open an invoice, and the warnings of the one who asks ', ''))).toEqual(['add up to more than 3 in points', 'add up to at least 3 in points', 'add up to less than 3 in points', 'add up to at most 3 in points', 'add up to exactly 3 in points', 'do not add up to 3 in points'])
-})
-
-it('a count has one sentence wherever it is said: the line, its condition and the box say whose it is in the same words', () => {
-  const list = (resource: string) => listOf(resource)
-  const lineOf = (resource: string, whose: string, than: object, field = '') => {
-    const { table, name } = withCounting(tableOf(), { ...NO_COUNT, resource, whose, field }, list(resource))
-    const [row] = tableWords({ ...(table as Json), rows: [{ key: 'a', when: { all: [{ field: '$request.action', eq: 'approve' }, { field: `$input.${name}`, ...than }] }, then: { effect: 'deny' } }] }, 'invoice', terms).rows
-    const alone = plain(sentence(placeIn(table, 'invoice', terms), { field: `$input.${name}`, ...than }))
-    return [plain(row?.words ?? []).replace('somebody asks to approve an invoice', '…').replace(' asks to approve an invoice', ' …'), alone]
-  }
-  expect(lineOf('warning', 'account_id $record.created_by', { gt: 3 })).toEqual(['… whose maker has more than 3 warnings', 'its maker has more than 3 warnings'])
-  expect(lineOf('warning', 'account_id $record.created_by', { lt: 1 })).toEqual(['… whose maker has no warning', 'its maker has no warning'])
-  expect(lineOf('warning', 'created_by $record.created_by', { gte: 1 })).toEqual(['… whose maker wrote at least one warning', 'its maker wrote at least one warning'])
-  expect(lineOf('warning', 'updated_by $record.created_by', { lte: 2 })).toEqual(['… whose maker was the last to change at most 2 warnings', 'its maker was the last to change at most 2 warnings'])
-  expect(lineOf('warning', 'account_id $actor.id', { gt: 3 })).toEqual(['somebody who has more than 3 warnings …', 'the one who asks has more than 3 warnings'])
-  expect(lineOf('invoice', 'customer_id $record.customer_id', { gt: 3 })).toEqual(['…, while the same customer has more than 3 invoices', 'the same customer has more than 3 invoices'])
-  expect(lineOf('deal', 'buyer_id $record.created_by', { gt: 3 })).toEqual(['…, while there are more than 3 deals whose buyer is the one who made this invoice', 'there are more than 3 deals whose buyer is the one who made this invoice'])
-  expect(lineOf('line', 'invoice_id $record.id', { gt: 3 })).toEqual(['…, with more than 3 lines of its own', 'it has more than 3 lines of its own'])
-  expect(lineOf('warning', 'account_id $record.created_by', { gt: 3 }, 'points')[0]).toBe('…, and the warnings of the one who made this invoice add up to more than 3 in points')
-  // (two lines that count for two people, or two lists, never read the same)
-  const all = ['warning', 'deal', 'line', 'invoice'].flatMap((resource) => [...list(resource).whoses.map(({ key }) => key), ANYBODY].flatMap((whose) => [{ gt: 3 }, { lt: 1 }].map((than) => lineOf(resource, whose, than)[0])))
+it('a count is drawn in its box as the rule has it, and two of them that count for two people or of two lists never alike', () => {
+  const all = ['warning', 'deal', 'line', 'invoice'].flatMap((resource) => {
+    const list = listOf(resource)
+    return [...list.whoses.map(({ key }) => key), ANYBODY].flatMap((whose) => ['', ...list.numbers.map(({ field }) => field)].map((field) => {
+      const of: Counting = { ...NO_COUNT, resource, whose, field }
+      const { table, name } = withCounting(tableOf(), of, list)
+      const place = placeIn(table, 'invoice', terms)
+      const drawn = plain(wordsIn(drawnCounting(of, list)))
+      expect(plain(wordsIn(inputDrawn(place, place.inputs.get(name), name)))).toBe(drawn)
+      return drawn
+    }))
+  })
   expect(new Set(all).size).toBe(all.length)
 })
 

@@ -12,9 +12,8 @@ import { t } from '../i18n'
 import { titleOfRule } from '../logic/facts'
 import { MeContext } from '../logic/actors'
 import { clip, isTold, textOf } from '../logic/fields'
-import { startsWords } from '../logic/flow-words'
+import { calledStart } from '../logic/flow-words'
 import { useLoad } from '../logic/load'
-import { plain } from '../logic/words'
 import type { Doc, Hypermedia } from '../sdk'
 import { useLocation } from '../router'
 import { RunsOf } from './flow-run'
@@ -25,7 +24,7 @@ const readFlows = async (hm: Hypermedia, path: string, signal: AbortSignal) => h
 
 /** What a list says of a flow: what it is for, and what starts it. */
 function aboutOf(flow: Doc): string {
-  const starts = textOf(flow, 'active_version_id') === '' ? t(isTold(flow, 'active_version_id') ? 'flow.none' : 'rule.unsure') : textOf(flow, 'schedule_started_at') !== '' ? t('flow.starts-by-clock') : plain(startsWords(textOf(flow, 'trigger_type')))
+  const starts = textOf(flow, 'active_version_id') === '' ? t(isTold(flow, 'active_version_id') ? 'flow.none' : 'rule.unsure') : textOf(flow, 'schedule_started_at') !== '' ? t('flow.starts-by-clock') : calledStart(textOf(flow, 'trigger_type'))
   return [clip(textOf(flow, 'description')), `${starts.replace(/\.$/, '')}.`].filter((part) => part !== '').join(' ')
 }
 

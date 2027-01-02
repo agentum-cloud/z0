@@ -55,6 +55,7 @@ function saved(body: Json): Json {
   return { ...body, template: sent.template, table: tables[`invoice-${sent.template.name}`] }
 }
 
+const CALLED = [{ name: 'title', type: 'string', maxLength: 120 }, { name: 'description', type: 'text', maxLength: 500 }]
 const create = (href: string) => ({ create: { method: 'POST', href, type: 'application/json', fields: [] } })
 
 beforeEach(() => {
@@ -84,7 +85,7 @@ function open(path: string, { with: with_ = owner, keep = saved, refuse = () => 
         return { body: (a.query.get('view') === 'templates' ? view : catalogue)(a.query.get('resource')) }
       case '/decisions':
       case '/decision_versions':
-        return collectionOf(a.path, [], [...made].flatMap(([at, one]) => (at.startsWith(`${a.path}/`) ? [one] : [])), undefined, mayWrite ? create(a.path) : {})
+        return collectionOf(a.path, a.path === '/decisions' ? CALLED : [], [...made].flatMap(([at, one]) => (at.startsWith(`${a.path}/`) ? [one] : [])), undefined, mayWrite ? create(a.path) : {})
       default:
         return a.path.startsWith('/invoices') ? closed() : problemOf(404, 'Not Found', 'no such record', 'not_found')
     }
@@ -236,12 +237,23 @@ describe('the choice of a rule', () => {
     const chosen = { template: { name: 'own', steps: { approve: { changes_after: false } }, parts: {} } }
     expect(writes()).toEqual([
       { path: '/decisions', body: { name: 'who-may-use-invoices', resource: 'invoice' } },
-      { path: '/decision_versions', body: { decision_id: RULE, table: chosen, reason: 'Chosen on a page of the app: Each their own' } },
+      { path: '/decision_versions', body: { decision_id: RULE, table: chosen } },
     ])
     // The name comes from the stored choice. The words are of the saved lines.
     await waitFor(() => { expect(main()).toContain('“Everybody reads, owners write”, one of the ready-made rules') })
     expect(main()).toContain('EverybodyAlso through an AIMay they?AllowedWhatSeeWhenAlways')
     expect(main()).not.toContain('that they made')
+  })
+
+  it('has the name and the description that somebody gives the rule, and writes none for them', async () => {
+    const writes = open('/decisions/new?resource=invoice', { keep: (body) => body })
+    fireEvent.click(await radio(/^Each their own/))
+    fireEvent.change(screen.getByLabelText(/^What you call this rule/), { target: { value: ' The shop floor ' } })
+    fireEvent.change(screen.getByLabelText(/^What it is for/), { target: { value: 'Each sells to their own customers' } })
+    next()
+    await waitFor(() => { expect(writes()).toHaveLength(2) })
+    expect(writes()[0]?.body).toEqual({ name: 'who-may-use-invoices', resource: 'invoice', title: 'The shop floor', description: 'Each sells to their own customers' })
+    expect(writes()[1]?.body).not.toHaveProperty('reason')
   })
 
   it('asks only what the service offers and sends the answer for the chosen rule', async () => {

@@ -1,11 +1,11 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// One comparison of a rule while it is open: what is compared, how, and with what. What there is to choose is logic/condition.ts, and a value has the box that it has in a
-// sentence (rule-value.tsx). What is typed and is no value yet is said to be missing, and nothing is kept in its place.
+// One comparison of a rule while it is open: what is compared, how, and with what. What there is to choose is logic/condition.ts, and a value has the box that it has where
+// it is pressed (rule-value.tsx). What is typed and is no value yet is said to be missing, and nothing is kept in its place.
 import { Plus, X } from 'lucide-react'
 import { use, useId, useState } from 'react'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { MeContext } from '../logic/actors'
 import { FROM, type Name, type Opened, type Other, type Way, atomWith, bareOf, beginWith, calledAlone, comparedIn, isSameWay, nameOf, nameTurned, namesRead, openedOf, otherNames, othersOf, saidName, valueOf, valueWords, wayTurned, wayWords, waysOf } from '../logic/condition'
 import { UNSAID, heldOf, sameTable, taken } from '../logic/rule-edit'
@@ -13,7 +13,7 @@ import { type Place, besideOf, isObject, operand, plain } from '../logic/words'
 import { useNamed } from './actor'
 import { Several } from './choices'
 import { Fault } from './fault'
-import { Sentence } from './sentence'
+import { Some } from './drawn'
 import { ChangingContext, RecordPicker, Typed, WhoPicker, inApp } from './rule-value'
 import { Button } from './ui/button'
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from './ui/native-select'
@@ -86,11 +86,11 @@ function SomeValues({ name, spot, values, place, onTake }: { name: Name; spot: V
       {values.length > 0 && (
         <ul aria-label={t('box.values')} className="flex flex-wrap gap-2">
           {values.map((value) => {
-            const said = operand(place, place.resource, value, beside)
+            const said = operand(place, value, beside)
             return (
               <li key={JSON.stringify(value)} className="flex max-w-full items-center gap-1 rounded-md border py-0.5 pl-2 text-sm wrap-anywhere">
                 <ChangingContext value={undefined}>
-                  <Sentence of={said} />
+                  <Some of={said} />
                 </ChangingContext>
                 <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={t('box.take-value', { value: plain(said, (id) => names(id).text) })} onClick={() => { onTake(values.filter((one) => one !== value)) }}>
                   <X aria-hidden="true" />
@@ -190,7 +190,7 @@ export function OpenCondition({ node, names, place, mayRead, isOfChange, called,
       {opened !== undefined && (
         <>
           <NativeSelect data-way aria-label={t('box.way')} value={String(ways.findIndex((way) => isSameWay(way, opened.way)))} onChange={(event) => { const way = ways[Number(event.target.value)]; if (way !== undefined) turn(way) }}>
-            {ways.map((way, i) => <NativeSelectOption key={`${way.op} ${JSON.stringify(way.whole)}`} value={String(i)}>{wayWords(place, opened.name, way)}</NativeSelectOption>)}
+            {ways.map((way, i) => <NativeSelectOption key={`${way.op} ${JSON.stringify(way.whole)}`} value={String(i)}>{wayWords(opened.name, way)}</NativeSelectOption>)}
           </NativeSelect>
           {others.length > 1 && (called === undefined || (opened.other !== 'value' && opened.other !== 'values')) && (
             <NativeSelect aria-label={t('box.with')} value={opened.other} onChange={(event) => { const other = others.find((one) => one === event.target.value); if (other !== undefined) onChange(atomWith(opened.name.field, opened.way.op, beginWith(opened.name, opened.way.op, other, beside, place))) }}>
@@ -201,7 +201,7 @@ export function OpenCondition({ node, names, place, mayRead, isOfChange, called,
         </>
       )}
     </div>
-    {left.length > 0 && opened !== undefined && <p className="text-xs text-muted-foreground">{t('box.one-value', { values: left.map((value) => plain(operand(place, place.resource, value, besideOf(place, place.resource, bareOf(opened.name.field))), (id) => named(id).text)).join(', ') })}</p>}
+    {left.length > 0 && opened !== undefined && <p className="text-xs text-muted-foreground">{t('box.one-value', { values: listText(left.map((value) => plain(operand(place, value, besideOf(place, place.resource, bareOf(opened.name.field))), (id) => named(id).text))) })}</p>}
     </>
   )
 }

@@ -15,7 +15,7 @@ import { formatValue, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import type { changeOfVersion } from '../logic/rule-read'
 import { type Target, runnerOf } from '../logic/run'
-import { type Approvable, type Control, type Doc, type Hypermedia, type WriteMethod, isWrite, link } from '../sdk'
+import { type Approvable, type Control, type Doc, type Hypermedia, type FieldDoc, type WriteMethod, isWrite, link } from '../sdk'
 import { COMING, useIsComing } from './coming'
 import { Link } from './link'
 import { Alert, AlertDescription, AlertTitle } from './ui/alert'
@@ -39,10 +39,10 @@ interface OneProps {
   act?: ((control: Control<WriteMethod>) => Action) | undefined
 }
 
-function AskButton({ target, waits, body, create, again }: Omit<OneProps, 'act'> & { create: Control<WriteMethod>; again: () => void }) {
+function AskButton({ target, waits, body, create, reason, again }: Omit<OneProps, 'act'> & { create: Control<WriteMethod>; reason: FieldDoc | undefined; again: () => void }) {
   const { press } = runnerOf(useHypermedia())
   const [now] = useState(() => Date.now())
-  const action = askAction(waits, { create, doc: target.doc, body, then: again, now })
+  const action = askAction(waits, { create, doc: target.doc, body, then: again, now, reason })
   const isComing = useIsComing()
   return (
     <Button
@@ -114,7 +114,7 @@ function Requested({ target, waits, act, asked }: OneProps & { asked: Asked }) {
 }
 
 /** One change that others have to approve first. */
-function One({ mine, create, again, ...one }: OneProps & { mine: readonly Asked[]; create: Control<WriteMethod> | undefined; again: () => void }) {
+function One({ mine, create, reason, again, ...one }: OneProps & { mine: readonly Asked[]; create: Control<WriteMethod> | undefined; /** The field of a request that says why it is asked. */ reason?: FieldDoc | undefined; again: () => void }) {
   const { target, waits, body } = one
   const asked = mine.find((request) => isFor(request, waits, target.doc, body))
   const stale = asked === undefined && mine.some((request) => request.operation === waits.operation && request.version !== undefined && !isFor(request, waits, target.doc))
@@ -122,7 +122,7 @@ function One({ mine, create, again, ...one }: OneProps & { mine: readonly Asked[
   return (
     <Said title={t('waits.title', { action: labelOfWaiting(waits) })}>
       <p>{t(create === undefined ? 'waits.may-not-ask' : stale ? 'waits.stale' : 'waits.how')}</p>
-      {create !== undefined && <AskButton {...one} create={create} again={again} />}
+      {create !== undefined && <AskButton {...one} create={create} reason={reason} again={again} />}
     </Said>
   )
 }
@@ -135,7 +135,8 @@ function Some({ all }: { all: readonly OneProps[] }) {
   const mine = useMemo(() => (loaded.state === 'ready' ? loaded.data.items.map(askedOf).filter((asked) => asked.by === me.id && isOpen(asked)) : []), [loaded, me.id])
   if (loaded.state === 'loading') return <output className="sr-only">{t('record.loading')}</output>
   const create = loaded.state === 'ready' ? createOf(loaded.data.controls) : undefined
-  return all.map((one) => <One key={one.waits.name} {...one} mine={mine} create={create} again={loaded.again} />)
+  const reason = loaded.state === 'ready' ? loaded.data.fields.find(({ name }) => name === 'reason') : undefined
+  return all.map((one) => <One key={one.waits.name} {...one} mine={mine} create={create} reason={reason} again={loaded.again} />)
 }
 
 /** Without a list of the requests that this person may open, they can neither ask nor see what they asked. */

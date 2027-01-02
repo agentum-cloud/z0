@@ -1,13 +1,12 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the page finds beside a line and what it says it does not know, and what a line is called.
+// What the page finds beside a line and what it says it does not know.
 import { describe, expect, it } from 'vitest'
 import { parseJson } from '../sdk'
-import { type Naming, nameOfLine, renamed } from './line-names'
 import { blindIn, fieldsIn, leftBehind, madeWith, mayMake, refusesAI, undoneIn, unseenIn, withRole, withoutLines } from './rule-also'
-import { literalAt, ofLine, putAt, waitsIn } from './rule-edit'
-import { type Terms, rowsIn } from './words'
+import { literalAt, ofLine, putAt } from './rule-edit'
+import { rowsIn } from './words'
 
 const [BOB, KIM] = ['1a2b3c4d-0000-4000-8000-000000000000', '2a2b3c4d-0000-4000-8000-000000000000']
 const ACTIONS = ['approve', 'cancel', 'get', 'list', 'create', 'patch']
@@ -66,16 +65,17 @@ describe('a line that waits for a yes', () => {
   it('is asked for and given by lines of its one operation, and each is put there once', () => {
     const owners = table(['allow', [asks('get', 'list', 'create', 'cancel'), OWNER]])
     expect(mayMake(owners, ['approve_invoice'])).toBe('owners')
-    const { table: next, key } = withRole(owners, 'asks', BOB, ['approve_invoice'], 'x')
-    expect(withRole(next, 'asks', BOB, ['approve_invoice'], 'x')).toEqual({ table: next, key })
+    const { table: next, key } = withRole(owners, 'asks', BOB, ['approve_invoice'])
+    expect(withRole(next, 'asks', BOB, ['approve_invoice'])).toEqual({ table: next, key })
+    expect(rowsIn(next)[1]).not.toHaveProperty('title') // (nobody writes a name but a person)
     expect(rowsIn(next)[1]?.['when']).toEqual({ all: [asks('get', 'list', 'create', 'cancel'), is(BOB), { field: 'operation', eq: 'approve_invoice' }, MADE] })
     // (somebody else may ask for that one, and for no other; and the same of a yes, whose operation is that of its request)
     expect([mayMake(next, ['approve_invoice']), mayMake(next, ['cancel_invoice'])]).toEqual(['others', 'owners'])
-    const { table: votes } = withRole(owners, 'gives', KIM, ['approve_invoice'], 'x')
+    const { table: votes } = withRole(owners, 'gives', KIM, ['approve_invoice'])
     expect([mayMake(votes, ['approve_invoice']), mayMake(votes, ['cancel_invoice'])]).toEqual(['others', 'owners'])
     const request = { field: 'id', eq: { ref: '$record.approval_request_id' } }
     expect([literalAt(votes, '/rows/1/when'), literalAt(votes, '/inputs/2')]).toEqual([{ all: [asks('get', 'list', 'create', 'delete'), is(KIM), { field: '$input.asked_for', gte: 1 }, MADE] }, { name: 'asked_for', value: { count: { resource: 'approval_request', where: { all: [request, { field: 'operation', eq: 'approve_invoice' }] } } } }])
-    const { table: hears } = withRole(owners, 'hears', BOB, ['approve_invoice'], 'x')
+    const { table: hears } = withRole(owners, 'hears', BOB, ['approve_invoice'])
     expect([literalAt(hears, '/rows/1/when'), literalAt(hears, '/inputs/2/value/count/where')]).toEqual([{ all: [asks('get', 'list'), is(BOB), { field: '$input.asked_by_them', gte: 1 }] }, { all: [request, { field: 'operation', eq: 'approve_invoice' }, MADE] }])
   })
 })
@@ -88,8 +88,6 @@ it('the lines that refuse steps to whoever is no person are found with those tha
   for (const line of [['allow', [asks('approve'), noPerson]], ['deny', [asks('patch'), noPerson]], ['deny', [asks('approve'), noPerson, OWNER]], ['deny', [asks('approve'), { field: '$request.kind', eq: 'service' }]]] as const) expect(refused(line)).toEqual([])
 })
 
-const TERMS: Terms = { one: 'invoice', oneOf: (name) => name, fieldsOf: () => [{ name: 'amount', type: 'decimal' }, { name: 'status', type: 'string', options: ['new', 'approved'] }], many: (name) => `${name}s`, listOf: () => undefined, at: () => undefined, acts: () => false }
-
 describe('the fields that a new line shows', () => {
   it('are those of the line that lets the most people see, where none shows every one', () => {
     const lists = (...rows: readonly (readonly [readonly unknown[], readonly string[]])[]) => rows.reduce<unknown>((of, [, fields], i) => putAt(of, `/rows/${String(i)}/then/fields`, fields), table(...rows.map(([all]) => ['allow', all] as const)))
@@ -100,44 +98,6 @@ describe('the fields that a new line shows', () => {
     // (together they show every one, and no line does)
     expect(fieldsIn(lists([[asks('get'), is(BOB)], ['amount', 'status']], [[asks('get'), is(KIM)], ['note']]), every)).toEqual({ key: 'row-0', fields: ['amount', 'status'], more: ['note'] })
     expect([fieldsIn(table(['allow', [asks('get')]]), every), fieldsIn(lists([[asks('get')], every]), every)]).toEqual([undefined, undefined])
-  })
-})
-
-describe('the name that the page gives a line', () => {
-  const NAMING: Naming = { terms: TERMS, states: new Set(['status']), called: (id) => ({ [BOB]: 'Bob', [KIM]: 'Kim', ann: 'ann@example.test' })[id] }
-  const LIMIT = { field: 'amount', lte: 100 }
-  const name = (effect: string, ...all: readonly unknown[]) => nameOfLine(table([effect, all]), 0, NAMING)
-  it('is of a line whose every condition has words in a name, and of no other, for it could be false', () => {
-    expect([name('allow', asks('approve'), PERSON, is(BOB), { not: WROTE }, LIMIT), name('allow', asks('get', 'list'), is(BOB, KIM), { field: 'status', eq: 'new' }), name('allow', asks('approve'), MADE), name('allow', asks('approve'), { field: '$input.people', gte: 1 })]).toEqual(['Bob: approve up to 100', 'Bob and Kim see, when New', 'Whoever made it: approve', 'People in members: approve'])
-    // (whoever is refused reads the name, so nothing of the line is left out)
-    expect([name('deny', asks('patch'), { field: 'status', in: ['approved', 'new'] }), name('deny', asks('approve'), is(BOB), WROTE), name('deny', asks('approve'), { any: [{ field: 'amount', eq: null }, { field: 'amount', gt: 5 }] }), name('deny', asks('approve'), is(BOB), PERSON)]).toEqual(['Everybody: may not edit, when Approved or New', 'Bob: may not approve, if they wrote it', 'Everybody: may not approve above 5 or with no amount', undefined])
-    expect(name('allow', asks('approve'), is('ann'))).toBe('ann@example.test: approve')
-    expect([name('deny', asks('approve'), { field: 'amount', gt: 500 }, WAITS), name('deny', is(BOB), asks('approve'), WAITS), name('deny', asks('approve'), OWNER)]).toEqual(['Above 500 somebody else says yes', 'Bob: somebody else says yes to approve', 'Owners: may not approve'])
-    for (const all of [[asks('get'), { field: '$actor.org_role', eq: 'admin' }], [asks('get'), is(BOB), { field: 'name', eq: 'x' }], [asks('get'), { any: [OWNER, LIMIT] }], [asks('approve'), { field: '$input.people', lt: 1 }], [asks('get'), is(BOB), LIMIT, { field: '$new.amount', gt: 5 }], [asks('get'), is('3a2b3c4d-0000-4000-8000-000000000000')], [is(BOB), { field: '$request.action', ne: 'get' }, asks('get')]]) expect(name('allow', ...all), JSON.stringify(all)).toBeUndefined()
-    expect(name('deny', asks('approve'), is(BOB), { all: [{ field: 'amount', gt: 500 }, WAITS] })).toBeUndefined()
-    const sees = withRole(table(), 'gives', KIM, ['approve_invoice']).table
-    expect([waitsIn(sees, 0), nameOfLine(sees, 0, NAMING)]).toEqual([false, 'Kim says yes: approve invoice'])
-  })
-  it('follows its line, goes where no name has words for it, and one that somebody typed stays', () => {
-    const first = putAt(table(['allow', [asks('get'), is(BOB), LIMIT]]), '/rows/0/title', 'Bob sees up to 100')
-    const change = (now: unknown, at: string, value: unknown, owned = renamed(first, first, new Map(), NAMING).owned, naming = NAMING) => renamed(putAt(now, `/rows/0/${at}`, value), first, owned, naming)
-    const title = (of: unknown) => literalAt(of, '/rows/0/title')
-    expect(title(change(first, 'when/all/2/lte', 200).table)).toBe('Bob sees up to 200')
-    expect(title(renamed(putAt(first, '/rows/0/when/all/2/lte', 200), table(), renamed(first, table(), new Map(), NAMING).owned, NAMING).table)).toBe('Bob sees up to 200') // (one that was never saved too)
-    // somebody whose name is not known yet: no name, until it is
-    const unknown = change(first, 'when/all/1/eq', KIM, undefined, { ...NAMING, called: (id) => (id === BOB ? 'Bob' : undefined) })
-    expect(title(unknown.table)).toBeUndefined()
-    expect(title(renamed(unknown.table, first, unknown.owned, NAMING).table)).toBe('Kim sees up to 100')
-    const other = change(first, 'when/all/2', { field: 'name', eq: 'x' })
-    expect(title(other.table)).toBeUndefined()
-    expect(title(change(other.table, 'when/all/2', { field: 'amount', lte: 7 }, other.owned).table)).toBe('Bob sees up to 7')
-    const typed = change(first, 'title', 'The first')
-    expect(title(change(typed.table, 'when/all/2/lte', 200, typed.owned).table)).toBe('The first')
-    const cleared = change(first, 'title', undefined)
-    expect(title(change(cleared.table, 'when/all/2/lte', 200, cleared.owned).table)).toBeUndefined()
-    // (a line that nobody changed is left as it is, by whatever name)
-    const old = table(['allow', [asks('get'), is(BOB)]])
-    expect(renamed(old, old, new Map(), NAMING).table).toBe(old)
   })
 })
 

@@ -339,6 +339,7 @@ CREATE TABLE "approval_requests" (
   "record_id" text NULL,
   "record_version" bigint NULL,
   "input" jsonb NOT NULL,
+  "reason" text NULL,
   "secrets" text NULL,
   "authors" jsonb NOT NULL,
   "expires_at" timestamptz NOT NULL,

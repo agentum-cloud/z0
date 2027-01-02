@@ -1138,11 +1138,12 @@ The model is in [policy.md](policy.md), "Approvals", and the grants example in [
 | `operation` | one operation of the catalogue | the requester |
 | `record_id` | the record it applies to, stored in its canonical lower-case form | the requester |
 | `input` | what the run must send | the requester |
+| `reason` | why it is asked, in words for whoever votes: optional, 500 characters, not changed later. It is no part of the `input`, core matches no run with it, and an erase of the record masks it with the `input`, and the reasons of its votes too | the requester |
 | `expires_at` | its end | the requester |
 | `resource`, `record_version` | the resource, and the version of the target it was made for | core |
 | `authors` | the requester and the chain it acts through, and the makers of the records of an Immutable resource that the input names by an edge; never the writers of the target | core |
 
-**An `approval`** is a vote, immutable: `verdict` `approve` or `reject`, an optional `reason`, the edge `approval_request`, and `by_author`, which core sets when the voter's account is one of the request's `authors`.
+**An `approval`** is a vote, immutable: `verdict` `approve` or `reject`, an optional `reason` for the one and for the other, the edge `approval_request`, and `by_author`, which core sets when the voter's account is one of the request's `authors`.
 
 - **An account has one live vote per request.** A person and their agent are one account: the actor with the chain it came through. Deleting the vote withdraws it while the request is `open`.
 - A vote or a withdrawal that the table refuses to the caller is refused the same whatever the request is.

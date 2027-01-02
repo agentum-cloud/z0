@@ -354,7 +354,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 		}
 	}
 	// what the pages offer for a line of a rule is asked of the service, with no browser, once
-	offered := []string{"chromium 7m contrib/ui ^(TestWhatIsOfferedForALineIsSaved|TestWhatIsCountedIsWhatItsSentenceSays)$", "chromium 7m examples/orders ^(TestWhatIsOfferedForALineIsSaved)$", "chromium 7m examples/erp ^(TestWhatIsOfferedForALineIsSaved)$"}
+	offered := []string{"chromium 7m contrib/ui ^(TestWhatIsOfferedForALineIsSaved|TestWhatIsCountedIsWhatIsDrawn)$", "chromium 7m examples/orders ^(TestWhatIsOfferedForALineIsSaved)$", "chromium 7m examples/erp ^(TestWhatIsOfferedForALineIsSaved)$"}
 	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie; and WebKit has no authenticator for the passkeys after a move
 	chromium := append(append(slices.Insert(calls("chromium"), 5, "chromium 7m examples/identity ^(TestThePasskeysAfterAMoveInABrowser)$"), offered...), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
 	both := append(append([]string{"node chromium webkit", built}, chromium[2:]...), calls("webkit")[2:]...)

@@ -44,6 +44,8 @@ const SHORT_FORMS: ReadonlyMap<string, string> = new Map(Object.entries(shortFor
 /** A name as words inside a sentence: `purchase_order` is "purchase order", `api_key` "API key". The menu has the same (menu.go). */
 export const spaced = (name: string): string => name.split('_').map((word) => SHORT_FORMS.get(word) ?? word).join(' ')
 
+export const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
+
 /** `purchase_order_id` as "Purchase order id": the words of a name that has no label, a short form as people write it ("API keys"). */
 export function words(name: string): string {
   const text = spaced(name)

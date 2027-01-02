@@ -172,7 +172,7 @@ The rows are never edited: the resource is Immutable. `audit.SQL` takes the list
 - it erases the deleted ones older than `z0.data.erase_after@audit`. Both are 0, never, by default.
 
 **What an erase of a record masks.** The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row.
-Core itself masks `approval_requests.input` and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail.
+Core itself masks `approval_requests.input`, its `reason` and those of its votes, and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail.
 
 ## What it does not record
 

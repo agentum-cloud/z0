@@ -6,6 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- `approval_request.reason`: whoever asks for an approval may say why, in 500 characters, over REST and MCP. It is no part of the `input`, and nothing that judges or runs reads it. z0 UI asks for it, and shows it to who votes with who wrote it, apart from the reason of the version. A yes may have a `reason` there too, as a no.
 - The save of a flow version refuses a reference to a step that never ran when the step that reads it runs, one `when` having a condition and the other its `not`: `step_never_ran`, at the reference. Any other reference to a step that may
   have been skipped is the warning `step_may_be_skipped` ([docs/flow.md](docs/flow.md#if-else-if-else)). A run that meets one stops as an incident, as it did, or its undoing does where what undoes the step reads it.
 - `@agentum-cloud/z0-sdk`: `readBranches` and `writeBranches` read and write "if, else if, else" as the `when` of plain steps. The rename of `inspectFlowDraft` takes every kind of step: `end`, a wait, an `each` and its body, and what undoes a step.
@@ -20,18 +21,28 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- **The screens of z0 UI make no sentence of a rule any more.** A condition, a count, a formula, a table of values, a flow and a run are drawn alike, from the document: a field, a sign and a value, and a frame that says "All of these", "Any of these" or "None of these" around what belongs together ([docs/ui.md](docs/ui.md#rules-and-approvals)).
+  "Who this change could affect", and the flows and modules below it, are tables: who, how they come, what, and the answer now and after.
+  Why a line is there is what a person wrote. The page names no line for them, gives no reason in their place, and says "Look at the name" where a line was changed and its name was not. A new line that refuses or asks for a yes needs a name.
+- `POST /flow_versions/{id}/requirements` says `reason` as a code, with `field` and `from`, where it said an English sentence: `every_record`, `field_changes`, `field_from`, `refused`, `each_record`, `unseen`.
 - **z0 UI has the lines of a permission in a table**, on the page of a rule, of a version, in a difference and in an approval: who, whether they may, what, and when, in short cells. What no cell says for certain stands under "Advanced", which is pressed to read all of it. Press a line, and it is changed under its row ([docs/ui.md](docs/ui.md#how-a-rule-is-changed)).
-  It takes the place of the sentences there, and of the questions of "Add a line", which now puts an open line in the table. To open and to list are one choice, "See", and to edit and to replace are one, "Edit".
-- z0 UI: what a rule has to have beside a step is there by one press: "Let them see these: its amount is 100 or less", and, where a step stands beside "See", the line that parts them, for "Not their own" cannot be said of both.
-- z0 UI says a sum in the sentence of its line: "the invoices that the one who asks wrote add up to more than 500 in amount".
+  It takes the place of the questions of "Add a line", which now puts an open line in the table. To open and to list are one choice, "See", and to edit and to replace are one, "Edit".
+- z0 UI: what a rule has to have beside a step is there by one press: "Let them see these", and, where a step stands beside "See", the line that parts them, for "Not their own" cannot be said of both.
 - z0 UI: a line that waits for a yes, or that lets somebody take a step, says when it is taken away which lines were made with it and stay, and takes them along if you say so. Where its limit is changed, the line that opens the same records is changed with one press.
 - z0 UI: whom you chose for a yes stays chosen while other lines are open, and one press makes the line by which whoever is held back does it with a yes.
 
 ### Fixed
 
+- z0 UI: a version that takes out somebody whose account was deleted, or names them, is put in force and approved on the page. The name is said to be found nowhere, and the exact list stands open with the id.
+- z0 UI no longer says "Also through an AI or a program" of a line whose condition under "Advanced" says how they come.
+- An erase of a record takes away the reasons of the votes on a request that names it.
 - z0 UI: a line that refuses for a moment, or waits for a yes, and then allows again shows no field that it did not show before.
 - z0 UI says of a line for a flow that the flow has to see the record, where only people are let see it.
 - z0 UI: "Approve" on a request takes no press before the notes over it have come, as who may write a list of people that the rule lets in.
+
+### Database
+
+- `approval_requests` has a new column, `reason`, which may be empty. Make the migration with `go run . migrate diff` and apply it before the release starts.
 
 ## v0.15.0 - 2027-01-01
 

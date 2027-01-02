@@ -179,6 +179,13 @@ describe('a stopped run', () => {
     expect(rule.getAttribute('href')).toBe(`/app/decisions/${uuid(9)}#row-customer-on-hold`)
   })
 
+  it('shows the condition that it stopped over, as the flow has it', async () => {
+    const when = { any: [{ field: '$input.amount', gt: 10 }, { field: '$input.id', eq: null }] }
+    open(PAGE, { definition: flowOf({ ...approve, when }), run: run({ incident_code: 'when' }), steps: [] })
+    await whole()
+    await waitFor(() => { expect(document.querySelector('.border-destructive\\/40 [data-group]')?.textContent).toMatch(/^Any of these.*Amount.* > 10.*: empty$/) })
+  })
+
   it('does not guess the row when none is named', async () => {
     open(PAGE, { steps: [step('approve', 'failed', refusedBy())] })
     await says('No line is named: none allows it, or the rule could not tell.')
@@ -223,7 +230,7 @@ describe('what this person may not see', () => {
   const refused = [step('approve', 'failed', refusedBy('x'))]
   it.each([
     ['its flow', [`/flows/${FLOW}`], 'A flow you may not see, on quote “Two tables”'],
-    ['its record', ['/quotes'], 'Small quotes, on a quote you may not see'],
+    ['its record', ['/quotes'], 'Small quotes, on quote that you may not see'],
     ['its steps', ['/flow_steps'], 'You may not see the steps of this run.'],
     ['the version it follows', [`/flow_versions/${VERSION}`], 'You may not read the version of the flow that this run follows'],
   ])('is said of %s', async (_, hidden, text) => {
@@ -541,7 +548,7 @@ describe('a request to put a version of a flow in force', () => {
   it('shows what changes, step by step, and then has a yes', async () => {
     asks(flowOf({ ...approve, when: { field: '$input.amount', lte: 10 } }, pay))
     await says('Put “Small quotes, version 2” in force?')
-    await says(/ApprovechangedNowApprove quoteAfterApprove quoteonly when: the amount of the quote is 10 or lesswhich one: the quoteExactly: 1 value changesPaynewNowThere is no such step\.AfterCreate payoutIt is the last step\./)
+    await says(/ApprovechangedNowApprove quoteAfterApprove quoteOnly whenQuote · Amount ≤ 10IdQuoteExactly: 1 value changesPaynewNowThere is no such step\.AfterCreate payoutIt is the last step\./)
     expect(button('Approve')).not.toBeNull()
   })
 
@@ -592,6 +599,14 @@ describe('what a version of a flow needs', () => {
     expect(main()).toMatch(/Denied by the current rule.*denied/)
     expect(main()).toMatch(/Needs review.*unknown.*Needs review.*perhaps/)
     expect(main()).not.toContain(VERSION)
+  })
+
+  it('says why in words of its own for each code, and for one it does not know that it cannot be told', async () => {
+    const row = (operation: string, more: object) => ({ phase: 'run', operation, resource: 'quote', fields: [], verdict: 'denied', ...more })
+    review(() => ({ body: { requirements: [row('list', { reason: 'every_record' }), row('patch', { reason: 'field_changes', field: 'due_at' }), row('approve', { reason: 'field_from', field: 'status', from: ['draft', 'sent'] }), row('delete', { reason: 'refused' }), row('get', { reason: 'each_record' }), row('create', { reason: 'a_new_one' })] } }))
+    await says(/Denied by the current rule/)
+    for (const words of ['The current rule allows this operation on every record.', 'The rule allows this step when “Due at” changes.', 'The rule allows this step when “Status” changes from Draft or Sent.', 'The current rule refuses this operation.', 'Check conditions, membership and field limits for each record.', 'Needs review']) expect(main()).toContain(words)
+    expect(main()).not.toMatch(/a_new_one|every_record/)
   })
 
   it.each([true, false])('says when the report is unavailable, control offered %s', async (offered) => {

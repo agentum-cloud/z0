@@ -8,17 +8,17 @@ import { useId, useMemo, useState } from 'react'
 import { Several } from '../components/choices'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { cn } from '../lib/cn'
-import { calledAction, calledChoice, capital, choicesIn, piecesOf, withDoes } from '../logic/cells'
+import { calledAction, calledChoice, choicesIn, piecesOf, withDoes } from '../logic/cells'
 import { calledName, namesRead } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
-import { textOf } from '../logic/fields'
+import { capital, textOf } from '../logic/fields'
 import { isOfFlow, isRefused } from '../logic/questions'
 import type { Warning } from '../logic/rule'
 import { leftBehind, madeWith, unseenIn, withoutLines } from '../logic/rule-also'
-import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, partsOfLine, rowAt, spotsOf, stillSaid, waitsIn, withFields } from '../logic/rule-edit'
-import { type Place, type RowWords, fieldWord, inputsIn, inputsOf, isNeutral, placeIn, placesOf, quotedNames, rowsIn } from '../logic/words'
+import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, partsOfLine, rowAt, sameTable, waitsIn, withFields } from '../logic/rule-edit'
+import { type Place, type RowWords, fieldWord, inputsIn, inputsOf, placeIn, placesOf, rowsIn } from '../logic/words'
 import { Idle } from './rule'
 import { Advanced, type Changes, LetThemSee, Makes, Missing, Opens, Part, type PartProps, Small } from './rule-parts'
 import { MayPart } from './rule-may'
@@ -39,20 +39,14 @@ interface ChosenProps {
 
 const MOST_OF_A_TITLE = 120
 
-/** Whether the line with this key allows, refuses, or waits for a yes. */
-const mayOf = (table: unknown, key: string): unknown => { const i = rowsIn(table).findIndex((one) => one['key'] === key); return waitsIn(table, i) ? 'yes' : literalAt(table, `${rowAt(i)}/then/effect`) }
-
-/** What a line is called, which whoever is refused reads; and that it still says what the line said before. `earlier`: the tables there were, the last first. */
-export function TitleOf({ row, table, base, earlier = [], onTitle }: Omit<ChosenProps, 'idle' | 'changes'> & { earlier?: readonly unknown[] }) {
+/** What a line is called, which whoever is refused reads; and that it is to be looked at once the line says another thing and is called the same. */
+export function TitleOf({ row, table, base, onTitle }: Omit<ChosenProps, 'idle' | 'changes'>) {
   const id = useId()
   const i = rowsIn(table).findIndex((one) => one['key'] === row.key)
   const title = textOf(rowsIn(table)[i] ?? {}, 'title')
-  // (what it read in the words of its sentence is what its name may still say)
-  const old = stillSaid(title === '' ? row.name : title, spotsOf(row), base, table)
-  // (the first table in which it was called so)
-  const named = title === '' ? undefined : earlier.findLast((of) => rowsIn(of).some((one) => one['key'] === row.key && one['title'] === title))
-  const isTurned = named !== undefined && mayOf(named, row.key) !== mayOf(table, row.key)
-  const about = [row.effect === 'deny' ? t('edit.title-refused') : '', old === undefined ? '' : t('edit.title-old', { value: old }), isTurned ? t('edit.title-turned') : '', title === '' && isNeutral(row.key) ? t('edit.title-none') : ''].filter((one) => one !== '')
+  const was = rowsIn(base).find((one) => one['key'] === row.key)
+  const isSame = title !== '' && was?.['title'] === title && !sameTable(was, rowsIn(table)[i])
+  const about = [t('edit.title-refused'), isSame ? t('edit.title-look') : ''].filter((one) => one !== '')
   const isTooLong = Array.from(title).length > MOST_OF_A_TITLE
   const say = (next: string) => {
     onTitle(`${rowAt(i)}/title`, next === '' ? undefined : next)
@@ -62,12 +56,10 @@ export function TitleOf({ row, table, base, earlier = [], onTitle }: Omit<Chosen
       <label htmlFor={id} className="font-medium">
         {t('edit.line-title')}
       </label>
-      <Input id={id} value={title} placeholder={row.name} autoComplete="off" className="bg-background" aria-invalid={isTooLong} aria-describedby={about.length > 0 || isTooLong ? `${id}-about` : undefined} onChange={(event) => { say(event.currentTarget.value) }} onBlur={() => { if (title !== title.trim()) say(title.trim()) }} />
-      {(about.length > 0 || isTooLong) && (
-        <p id={`${id}-about`} className={cn('text-xs', isTooLong ? 'text-destructive' : 'text-muted-foreground')}>
-          {isTooLong ? t('check.at-most', { max: MOST_OF_A_TITLE }) : about.join(' ')}
-        </p>
-      )}
+      <Input id={id} value={title} placeholder={row.name} autoComplete="off" className="bg-background" aria-invalid={isTooLong} aria-describedby={`${id}-about`} onChange={(event) => { say(event.currentTarget.value) }} onBlur={() => { if (title !== title.trim()) say(title.trim()) }} />
+      <p id={`${id}-about`} className={cn('text-xs', isTooLong ? 'text-destructive' : 'text-muted-foreground')}>
+        {isTooLong ? t('check.at-most', { max: MOST_OF_A_TITLE }) : about.join(' ')}
+      </p>
     </div>
   )
 }
@@ -98,7 +90,7 @@ export function Chosen({ row, table, base, onTitle, idle, changes }: ChosenProps
   return (
     <div className="flex min-w-0 flex-col gap-4 px-4 py-4 text-sm">
       {idle !== undefined && <Idle all={[idle]} table={table} />}
-      <TitleOf row={row} table={table} base={base} earlier={changes.earlier} onTitle={onTitle} />
+      <TitleOf row={row} table={table} base={base} onTitle={onTitle} />
       <WhoPart {...props} />
       <MayPart {...props} isFlow={isFlow} />
       <DoesPart {...props} isFlow={isFlow} />
@@ -242,9 +234,7 @@ function Foot({ changes: { onMore, onTake, nameOf }, table, i, line, name, onDon
           variant="outline"
           size="sm"
           onClick={() => {
-            const copied = t('line.copied', { name })
-            const more = Array.from(copied).length - MOST_OF_A_TITLE
-            const copy = copyLine(table, i, more > 0 ? t('line.copied', { name: `${Array.from(name).slice(0, -more - 1).join('')}…` }) : copied)
+            const copy = copyLine(table, i)
             onMore(copy.table, copy.key)
           }}
         >
@@ -258,7 +248,7 @@ function Foot({ changes: { onMore, onTake, nameOf }, table, i, line, name, onDon
       </Button>
       {asking && made.length > 0 && (
         <fieldset aria-label={t('line.take')} aria-describedby={id} className="flex w-full min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
-          <p id={id} role="alert">{t(waitsIn(table, i) ? 'line.take-held' : 'line.take-sight', { count: made.length, names: quotedNames(made.map(nameOf)) })}</p>
+          <p id={id} role="alert">{t(waitsIn(table, i) ? 'line.take-held' : 'line.take-sight', { count: made.length, names: listText(made.map((key) => `“${nameOf(key)}”`)) })}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(withoutLines(table, [line, ...made]), line, name) }}>{t('line.take-all', { count: made.length + 1 })}</Button>
             <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(withoutLines(table, [line]), line, name) }}>{t('line.take-alone')}</Button>

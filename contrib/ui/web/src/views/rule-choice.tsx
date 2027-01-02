@@ -15,10 +15,12 @@ import { Alert, AlertDescription } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '../components/ui/field'
+import { Input } from '../components/ui/input'
 import { NativeSelect, NativeSelectOption } from '../components/ui/native-select'
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group'
 import { Skeleton } from '../components/ui/skeleton'
-import { t } from '../i18n'
+import { Textarea } from '../components/ui/textarea'
+import { listText, t } from '../i18n'
 import { MeContext } from '../logic/actors'
 import { manyOf, useCatalogue, useResources } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
@@ -270,6 +272,25 @@ function ForAnAI({ resource, many, safe }: { resource: string; many: string; saf
   )
 }
 
+/** What a new rule is called and what it is for, in the words of whoever makes it: the page writes neither. */
+interface Said {
+  readonly title: string
+  readonly description: string
+}
+function WhatItIsCalled({ fields, said, onSay }: { fields: readonly FieldDoc[]; said: Said; onSay: (said: Said) => void }) {
+  const id = useId()
+  return (['title', 'description'] as const).map((name) => {
+    const field = fields.find((one) => one.name === name)
+    const Box = name === 'title' ? Input : Textarea
+    return field === undefined ? null : (
+      <Field key={name}>
+        <FieldLabel htmlFor={`${id}-${name}`}>{t(name === 'title' ? 'choice.name' : 'choice.description')}</FieldLabel>
+        <Box id={`${id}-${name}`} value={said[name]} maxLength={field.maxLength} autoComplete="off" onChange={(event: { currentTarget: { value: string } }) => { onSay({ ...said, [name]: event.currentTarget.value }) }} />
+      </Field>
+    )
+  })
+}
+
 const isTemplate = (value: string | undefined): value is Template => TEMPLATES.some((one) => one === value)
 
 function Choose({ resource, many, page, read }: { resource: string; many: string; page: View; read: ChoiceRead }) {
@@ -287,7 +308,8 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({})
   const [openParts, setOpenParts] = useState<readonly string[]>([])
   const [fault, setFault] = useState<string>()
-  const { busy, trouble, save } = useSave(page, mine, read)
+  const [said, setSaid] = useState<Said>({ title: '', description: '' })
+  const { busy, trouble, save } = useSave(page, mine, read, said)
   const { rule } = read
   const waits = rule !== undefined && waitingOf(rule.rule, (rule.versions ?? []).map(({ doc }) => doc), rule.left ?? new Set()).length > 0
   const handlers = handlersOf(rule?.active === undefined ? undefined : member(rule.active.doc, 'table'))
@@ -325,7 +347,7 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
           </Alert>
         )}
         {rule?.active !== undefined && <p className="text-sm">{t('choice.instead')}</p>}
-        {handlers.length > 0 && <p className="text-sm">{t('choice.handler', { names: handlers.map((name) => `“${name}”`).join(', ') })}</p>}
+        {handlers.length > 0 && <p className="text-sm">{t('choice.handler', { names: listText(handlers.map((name) => `“${name}”`)) })}</p>}
         {!mayWrite && <p className="text-sm">{t('choice.may-not')}</p>}
         {page.templates.length === 0 && page.left_out?.why !== undefined
           ? <p className="text-sm">{page.left_out.why}</p>
@@ -357,10 +379,11 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
             ))}
             {page.parts.filter(({ within = [] }) => within.length > 0).map(({ edge, whole, within = [] }) => (
               <p key={edge} className="text-sm">
-                {t('choice.part-within', { whole: oneOf(facts, whole), outer: within.map((one) => oneOf(facts, one)).join(', ') })}
+                {t('choice.part-within', { whole: oneOf(facts, whole), outer: listText(within.map((one) => oneOf(facts, one))) })}
               </p>
             ))}
             <PartsApart resource={resource} />
+            {rule === undefined && <WhatItIsCalled fields={read.fields} said={said} onSay={change(setSaid)} />}
             {step !== undefined && loose === undefined && <p className="text-sm text-muted-foreground">{t('choice.no-ai')}</p>}
             {loose !== undefined && <p className="text-sm">{t('choice.ai-by-hand', { step: spaced(loose.name) })}</p>}
           </>
@@ -380,7 +403,7 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
 }
 
 /** Saves what was chosen as a version of the rule, which it makes first where there is none, and leads to its page. A rule that was made is not made again by a second press. */
-function useSave(page: View, mine: Own | undefined, { rule, makeRule, makeVersion }: ChoiceRead) {
+function useSave(page: View, mine: Own | undefined, { rule, makeRule, makeVersion }: ChoiceRead, said: Said) {
   const runner = runnerOf(useHypermedia())
   const prefix = use(PrefixContext)
   const { resource } = page
@@ -392,12 +415,12 @@ function useSave(page: View, mine: Own | undefined, { rule, makeRule, makeVersio
     setBusy(true)
     setTrouble(undefined)
     if (id.current === '' && makeRule !== undefined) {
-      const made = await runner.write({ control: makeRule, body: { name: `who-may-use-${(mine?.path.slice(1) ?? resource).replaceAll('_', '-')}`, resource }, sent: ofRule, confirmed: false })
+      const made = await runner.write({ control: makeRule, body: { name: `who-may-use-${(mine?.path.slice(1) ?? resource).replaceAll('_', '-')}`, resource, ...(said.title.trim() === '' ? {} : { title: said.title.trim() }), ...(said.description.trim() === '' ? {} : { description: said.description.trim() }) }, sent: ofRule, confirmed: false })
       if (made.done) id.current = textOf(made.now ?? {}, 'id')
       else setTrouble(made.trouble)
     }
     if (id.current !== '') {
-      const body = { decision_id: id.current, table: answersTo(page, choice), reason: t('choice.reason', { name: t(`choice.name-${choice.template}`) }) }
+      const body = { decision_id: id.current, table: answersTo(page, choice) }
       const saved = await runner.write({ control: makeVersion, body, sent: ofVersion, confirmed: false })
       const href = saved.done ? toHref(prefix, `${RULE_VERSIONS}/${textOf(saved.now ?? {}, 'id')}`) : undefined
       if (href !== undefined) navigate(href)

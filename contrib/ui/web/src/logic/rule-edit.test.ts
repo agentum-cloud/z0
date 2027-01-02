@@ -1,14 +1,14 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Each value of a sentence knows its place in the table, whatever the shape of the condition; and one that is changed there leaves every other byte as it was.
+// Each value that is drawn knows its place in the table, whatever the shape of the condition; and one that is changed there leaves every other byte as it was.
 import { describe, expect, it } from 'vitest'
 import { INPUTS, type Json, generator } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import { numberText, spaced, words } from './fields'
-import { BLANK, UNSAID, addCondition, addLine, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, saysWho, settled, spotsIn, spotsOf, stillSaid, takeAt, taken, unfinishedIn, withActions, withEffect, withFields, withInput, withoutBlanks, wrapAt } from './rule-edit'
-import { type Phrase, type Spot, type Terms, placesOf, seconds, duration, tableWords } from './words'
+import { BLANK, UNSAID, addCondition, addLine, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, saysWho, settled, spotsOf, takeAt, taken, unfinishedIn, withActions, withEffect, withFields, withInput, withoutBlanks, wrapAt } from './rule-edit'
+import { type Drawn, type Spot, type Terms, placesOf, seconds, duration, tableWords, wordsIn } from './words'
 
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved'] }, { name: 'amount', type: 'decimal' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'day', type: 'date' }, { name: 'text', type: 'string' }, { name: 'open', type: 'bool' }]
 const terms: Terms = { one: 'invoice', oneOf: spaced, fieldsOf: (name) => (name === 'invoice' ? FIELDS : []), many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, at: (path) => path.slice(1, -1), acts: (name) => name === 'user' }
@@ -18,11 +18,11 @@ const table = (rows: readonly object[], inputs: readonly object[] = []): unknown
 const VALUES = '' // (a table that rules no resource)
 const said = (of: unknown, resource = 'invoice') => tableWords(of, resource === VALUES ? undefined : resource, terms, placesOf(of))
 
-/** The pieces of these sentences that can be changed, each with what it says. */
-const pieces = (phrases: readonly Phrase[]) => phrases.flat().flatMap((part) => (typeof part === 'string' || part.kind === 'input' || part.spot === undefined ? [] : [{ text: part.text, spot: part.spot }]))
-const phrasesOf = (of: unknown, resource?: string) => {
-  const { rows, otherwise = [] } = said(of, resource)
-  return [...rows.flatMap((one) => [one.words, ...one.notes.map((note) => note.words)]), otherwise]
+/** The pieces of what is drawn that can be changed, each with what it says. */
+const pieces = (drawn: readonly (Drawn | undefined)[]) => drawn.flatMap(wordsIn).flatMap((part) => (typeof part === 'string' || part.kind === 'input' || part.spot === undefined ? [] : [{ text: part.text, spot: part.spot }]))
+const drawnIn = (of: unknown, resource?: string) => {
+  const { rows, otherwise } = said(of, resource)
+  return [...rows.flatMap((one) => [one.gives, one.when, ...one.notes.map((note) => note.drawn)]), otherwise]
 }
 
 /** Whether a piece shows the literal that is at its place. */
@@ -39,7 +39,7 @@ function shows(of: unknown, { text, spot: { at, is } }: { readonly text: string;
     case 'seconds':
       return text === seconds(JSON.stringify(literal))
     case 'span':
-      return text === duration(String(literal))
+      return [`${duration(String(literal)) ?? ''} ago`, `${duration(String(literal)) ?? ''} from now`].includes(text)
     case 'choice':
       return [words(String(literal)), `“${String(literal)}”`].includes(text)
     case 'text':
@@ -64,7 +64,7 @@ describe('the place of a value', () => {
     for (let seed = 1; seed <= 400; seed++) {
       const when = generator(seed).condition(3)
       for (const of of [table([row('a', when)], INPUTS), ...['approval', 'staff_member'].map((resource) => table([row('a', { field: '$input.kept', gte: 1 })], [...INPUTS, { name: 'kept', value: { count: { resource, where: when } } }]))]) {
-        const found = pieces(phrasesOf(of))
+        const found = pieces(drawnIn(of))
         for (const one of found) expect(shows(of, one), `${JSON.stringify(one)} in ${JSON.stringify(when)}`).toBe(true)
         const shown = new Set(found.map(({ spot }) => String(literalAt(of, spot.at))))
         // (somebody who is no UUID is known by no list)
@@ -80,13 +80,13 @@ describe('the place of a value', () => {
     expect(all.length).toBeGreaterThan(50)
     for (const shipped of all) {
       const of = parseJson(JSON.stringify(shipped))
-      for (const one of pieces(phrasesOf(of, JSON.stringify(shipped['outputs']).includes('"effect"') ? 'invoice' : VALUES))) expect(shows(of, one), JSON.stringify(one)).toBe(true)
+      for (const one of pieces(drawnIn(of, JSON.stringify(shipped['outputs']).includes('"effect"') ? 'invoice' : VALUES))) expect(shows(of, one), JSON.stringify(one)).toBe(true)
     }
   })
 
-  it('tells two equal numbers of one sentence apart, and one that a not is over', () => {
+  it('tells two equal numbers of one line apart, and one that a not is over', () => {
     const of = table([row('a', { all: [{ field: 'amount', gte: 100 }, { not: { field: '$old.amount', gt: 100 } }] })])
-    const [first, second] = pieces(phrasesOf(of))
+    const [first, second] = pieces(drawnIn(of))
     expect([first?.spot.at, second?.spot.at]).toEqual(['/rows/0/when/all/0/gte', '/rows/0/when/all/1/not/gt'])
     const next = putAt(of, second?.spot.at ?? '', 200)
     expect(canonicalJson(next)).toBe(canonicalJson(of).replace('"gt":100', '"gt":200'))
@@ -94,26 +94,26 @@ describe('the place of a value', () => {
 
   it('says of what kind a value is, and of what', () => {
     const of = table([row('a', { all: [{ field: 'status', in: ['draft', 'approved'] }, { field: 'customer_id', eq: ID }, { field: 'created_by', ne: ID }, { field: 'due_at', lt: { now: '-72h' } }, { field: 'due_at', gt: '2026-12-25T07:00:00Z' }, { field: 'day', eq: '2026-12-25' }, { field: '$request.auth_age', lte: 300 }, { field: '$request.scopes', has: 'invoices:read' }, { field: '$request.amr', intersects: { set: ['otp', 'pwd'] } }] })])
-    expect(pieces(phrasesOf(of)).map(({ spot: { is, at, of: what = '' } }) => [is, at.replace('/rows/0/when/all/', ''), what]).toSorted()).toEqual([
-      ['choice', '0/in/0', 'status'],
-      ['choice', '0/in/1', 'status'],
-      ['date', '5/eq', 'day'],
-      ['record', '1/eq', 'customer'],
+    expect(pieces(drawnIn(of)).map(({ spot: { is, at, of: what = '' } }) => [is, at.replace('/rows/0/when/all/', ''), what]).toSorted()).toEqual([
+      ['choice', '0/in/0', 'Status'],
+      ['choice', '0/in/1', 'Status'],
+      ['date', '5/eq', 'Day'],
+      ['record', '1/eq', 'Customer'],
       ['seconds', '6/lte', ''],
-      ['span', '3/lt/now', 'due at'],
+      ['span', '3/lt/now', 'Due at'],
       ['text', '7/has', ''],
       ['text', '8/intersects/set/0', ''],
       ['text', '8/intersects/set/1', ''],
-      ['time', '4/gt', 'due at'],
-      ['who', '2/ne', ''],
+      ['time', '4/gt', 'Due at'],
+      ['who', '2/ne', 'Maker'],
     ].toSorted())
   })
 
   it('is none of a word that stands for no value, of a text of a formula, of an id that no list has, and of a text of two lines', () => {
     const inputs = [{ name: 'staff', value: { count: { resource: 'staff_member', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }]
-    for (const when of [{ field: '$actor.owner', eq: true }, { field: '$input.staff', gte: 1 }, { field: 'open', eq: true }, { field: '$request.kind', eq: 'person' }, { field: '$request.action', in: ['approve'] }, { field: 'text', eq: { concat: [{ ref: '$old.text' }, 'x'] } }, { field: '$actor.via', has: 'my-assistant' }, { field: 'text', eq: 'a\nb' }, { field: 'text', sounds_like: 'x' }])
-      expect(pieces(phrasesOf(table([row('a', when)], inputs))), JSON.stringify(when)).toEqual([])
-    expect(spotsIn(tableWords(table([row('a', { field: 'amount', gt: 1 })]), 'invoice', terms).rows.map((one) => one.words))).toEqual([]) // (a page that changes nothing asks for no places)
+    for (const when of [{ field: '$request.kind', eq: 'person' }, { field: '$request.action', in: ['approve'] }, { field: 'text', eq: { concat: [{ ref: '$old.text' }, 'x'] } }, { field: '$actor.via', has: 'my-assistant' }, { field: 'text', eq: 'a\nb' }, { field: 'text', sounds_like: 'x' }])
+      expect(pieces(drawnIn(table([row('a', when)], inputs))), JSON.stringify(when)).toEqual([])
+    expect(tableWords(table([row('a', { field: 'amount', gt: 1 })]), 'invoice', terms).rows.flatMap(spotsOf)).toEqual([]) // (a page that changes nothing asks for no places)
   })
 
   it('is told of an input under the line that names it, and it counts in every line that reads it', () => {
@@ -121,7 +121,7 @@ describe('the place of a value', () => {
     const over = (key: string, field: string, input: string) => row(key, { field, gt: { ref: `$input.${input}` } })
     const of = table([over('a', 'amount', 'limit'), over('b', '$old.amount', 'twice'), row('c', { all: [{ field: 'amount', lt: { ref: '$input.limit' } }, { field: '$input.lines', gt: 3 }] }), row('d', { field: 'amount', gt: 100 })], inputs)
     const rows = said(of).rows.map((one) => spotsOf(one).map(({ at }) => at))
-    expect(rows).toEqual([['/inputs/0/value'], ['/inputs/1/value/*/1', '/inputs/0/value'], ['/rows/2/when/all/1/gt', '/inputs/2/value/count/where/all/1/gt', '/inputs/0/value'], ['/rows/3/when/gt']])
+    expect(rows).toEqual([['/inputs/0/value'], ['/inputs/1/value/*/1', '/inputs/0/value'], ['/rows/2/when/all/1/gt', '/inputs/0/value', '/inputs/2/value/count/where/all/1/gt'], ['/rows/3/when/gt']])
     expect(linesAt(of, '/inputs/0/value')).toEqual(['a', 'b', 'c'])
     expect(linesAt(of, '/inputs/2/value/count/where/all/1/gt')).toEqual(['c'])
     expect(linesAt(of, '/rows/3/when/gt')).toEqual(['d'])
@@ -130,7 +130,7 @@ describe('the place of a value', () => {
 
   it('is told of a table of values: a text, a number, one of a closed list, a yes, and what there is when no line fits', () => {
     const values = parseJson(JSON.stringify({ hit: 'FIRST', inputs: [{ name: 'n', type: 'int' }], outputs: [{ name: 'risk', values: ['high', 'low'] }, { name: 'fee', type: 'decimal' }, { name: 'note', type: 'string' }, { name: 'ask', type: 'bool' }], default: { risk: 'low', fee: 1, note: 'x', ask: false }, rows: [{ key: 'a', when: { field: '$input.n', gte: 10 }, then: { risk: 'high', fee: { '*': [{ ref: '$input.n' }, 2] }, note: 'y', ask: true } }] }))
-    expect(pieces(phrasesOf(values, VALUES)).map(({ spot: { at, is, among } }) => [at, is, among])).toEqual([
+    expect(pieces(drawnIn(values, VALUES)).map(({ spot: { at, is, among } }) => [at, is, among])).toEqual([
       ['/rows/0/then/risk', 'choice', ['high', 'low']],
       ['/rows/0/then/fee/*/1', 'number', undefined], // (a number of a formula)
       ['/rows/0/then/note', 'text', undefined],
@@ -326,7 +326,7 @@ describe('a line', () => {
   })
 
   it('of which something is open is not finished, and says what: who, what they do, which records, and the rest', () => {
-    const line = (...all: readonly unknown[]) => addLine(of, { title: 'New line', when: { all }, then: { effect: 'allow' } })
+    const line = (...all: readonly unknown[]) => addLine(of, { when: { all }, then: { effect: 'allow' } })
     const { table: next, key } = line({ field: '$request.action', in: [] }, { field: '$actor.id', eq: UNSAID })
     expect(unfinishedIn(next)).toEqual([{ key, needs: ['who', 'does'] }])
     expect(partsOfLine(next, 2)).toMatchObject({ acts: { names: [] }, conditions: ['/rows/2/when/all/1'] })
@@ -360,11 +360,13 @@ describe('a line', () => {
     for (const when of [undefined, { field: '$request.kind', eq: 'person' }, { field: '$actor.present', eq: true }, { any: [{ field: 'amount', eq: 5 }, { field: '$actor.owner', eq: true }] }, { not: { all: [{ field: 'amount', eq: 5 }, { field: '$actor.id', eq: ID }] } }, { field: '$request.action', eq: 'get' }, { field: 'amount', gt: 1 }, { field: '$request.at', gt: { now: '-1h' } }]) expect(says(when), JSON.stringify(when)).toBe(false)
   })
 
-  it('is copied behind itself under a key that says nothing, and the key of the first stays', () => {
-    const { table: next, key } = copyLine(of, 0, 'A (copy)')
+  it('is copied behind itself under a key that says nothing and with no name, and the key and the name of the first stay', () => {
+    const titled = putAt(of, '/rows/0/title', 'A')
+    const { table: next, key } = copyLine(titled, 0)
+    expect(literalAt(next, '/rows/0/title')).toBe('A')
     expect(key).toMatch(/^line-[bcdfghjkmnpqrstvwxz]{6}$/)
     expect((literalAt(next, '/rows') as Json[]).map((one) => one['key'])).toEqual(['a', key, 'b'])
-    expect(literalAt(next, '/rows/1')).toEqual({ ...(literalAt(of, '/rows/0') as Json), key, title: 'A (copy)' })
+    expect(literalAt(next, '/rows/1')).toEqual({ ...(literalAt(of, '/rows/0') as Json), key, title: undefined })
     expect(literalAt(next, '/rows/1/when')).not.toBe(literalAt(next, '/rows/0/when'))
     expect([...changedLines(of, takeAt(of, '/rows/0'))]).toEqual(['a'])
   })
@@ -376,17 +378,6 @@ describe('a line', () => {
     expect(mayNest(deep, wrapAt(deep, '/rows/0/when/all/0/any/0'), 0)).toBe(false)
     const deeper = wrapAt(deep, '/rows/0/when/all/0/any/0')
     expect(mayNest(deeper, takeAt(deeper, '/rows/0/when/all/0/any/1'), 0)).toBe(true) // (one that is there already is not made worse)
-  })
-})
-
-describe('a name that says the old number', () => {
-  const was = table([row('up-to-100', { all: [{ field: 'amount', lte: 1000 }, { field: '$old.amount', gt: 5 }] })])
-  const now = putAt(was, '/rows/0/when/all/0/lte', 2000)
-  const spots = said(now).rows.flatMap(spotsOf)
-  it('is found by its digits, with or without the mark of its thousands, and never inside another number', () => {
-    for (const name of ['Up to 1000', 'Up to 1,000', 'Đến 1.000 đồng', '1000']) expect(stillSaid(name, spots, was, now), name).toBe('1000')
-    for (const name of ['Up to 2000', 'Up to 11000', 'Up to 1000.5', 'Up to 10000', 'Over 5']) expect(stillSaid(name, spots, was, now), name).toBeUndefined()
-    expect(stillSaid('Up to 1000', spots, was, was)).toBeUndefined()
   })
 })
 

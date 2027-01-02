@@ -1,21 +1,20 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// "What it counts", on the page on which a rule is changed: each number that the rule works out before it looks at its lines, as a sentence, with what reads it. One is changed
+// "What it counts", on the page on which a rule is changed: each number that the rule works out before it looks at its lines, with what reads it. One is changed
 // in its box (count-box.tsx), or its numbers by a press where it has none; one that nothing reads is taken away.
 import { Pencil, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Actors } from '../components/actor'
-import { Line } from '../components/sentence'
+import { Draw } from '../components/drawn'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import type { Counting } from '../logic/count'
-import { listedIn, readersOf, takeInput, wordsOfInput } from '../logic/count'
+import { drawnInput, listedIn, readersOf, takeInput } from '../logic/count'
 import { spaced } from '../logic/fields'
-import { idsOfNotes } from '../logic/rule'
-import { quotedNames } from '../logic/words'
+import { idsIn } from '../logic/rule'
 import { useCountables } from './count-box'
 import { Small } from './rule-parts'
 
@@ -34,8 +33,8 @@ const NONE: readonly string[] = []
 
 function Counts({ resource, table, nameOf, onTable, onOpen }: CountsProps) {
   const all = useCountables(resource, table, NONE)
-  const listed = useMemo(() => (all === undefined ? undefined : listedIn(table).map((name) => ({ name, ...wordsOfInput(all.place, name, all.lists), ...readersOf(table, name) }))), [all, table])
-  const ids = useMemo(() => idsOfNotes((listed ?? []).map(({ name, words }) => ({ name, said: name, words, is: name }))), [listed])
+  const listed = useMemo(() => (all === undefined ? undefined : listedIn(table).map((name) => ({ name, ...drawnInput(all.place, name, all.lists), ...readersOf(table, name) }))), [all, table])
+  const ids = useMemo(() => idsIn(...(listed ?? []).map(({ drawn }) => drawn)), [listed])
   return (
     <Actors ids={ids}>
       <Card className="min-w-0">
@@ -47,16 +46,16 @@ function Counts({ resource, table, nameOf, onTable, onOpen }: CountsProps) {
             <Small>{t('count.part-about')}</Small>
             {listed === undefined ? <Skeleton className="h-16 w-full" /> : (
               <ul aria-label={t('count.part')} className="flex flex-col divide-y rounded-lg border">
-                {listed.map(({ name, words, opened, lines, inputs }) => {
+                {listed.map(({ name, drawn, opened, lines, inputs }) => {
                   const said = spaced(name)
                   const readers = [...lines.map(nameOf), ...inputs.map(spaced)]
                   const isRead = readers.length > 0
                   return (
                     <li key={name} className="flex min-w-0 flex-wrap items-start justify-between gap-2 px-3 py-2">
                       <div className="flex min-w-40 flex-1 flex-col gap-1 wrap-anywhere">
-                        <span className="text-xs text-muted-foreground"><bdi>{said}</bdi></span>
-                        <div className="leading-7"><Line of={words} /></div>
-                        <Small id={`count-${name}`}>{isRead ? `${t('count.read-by', { names: quotedNames(readers) })} ${t('count.keeps')}` : t('count.read-by-none')}</Small>
+                        <span className="font-medium"><bdi>{said}</bdi></span>
+                        <div><Draw of={drawn} /></div>
+                        <Small id={`count-${name}`}>{isRead ? `${t('count.read-by', { names: listText(readers.map((one) => `“${one}”`)) })} ${t('count.keeps')}` : t('count.read-by-none')}</Small>
                         {opened === undefined && <Small>{t('count.no-box')}</Small>}
                       </div>
                       <div className="flex gap-1">

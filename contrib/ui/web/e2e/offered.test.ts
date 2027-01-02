@@ -143,7 +143,7 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
         table = changed
         done.push(word)
       }
-      table = withoutBlanks(copyLine(table, 0, 'One (copy)').table, 0)
+      table = withoutBlanks(copyLine(table, 0).table, 0)
       const { status, body } = await dryRun(decision, table)
       expect(status, `${done.join(', ')}: ${JSON.stringify(table)} ${JSON.stringify(body)}`).toBe(200)
     }

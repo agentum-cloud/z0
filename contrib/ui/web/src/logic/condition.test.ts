@@ -12,7 +12,7 @@ import { type Name, atomWith, beginWith, calledName, comparedIn, emptiesIn, name
 import { spaced } from './fields'
 import { WHOLE, questionOf, soOf, unseenIn } from './is-it-so'
 import { isUnsaid, literalAt, piecesIn } from './rule-edit'
-import { type Terms, OPPOSITE, conditionWords, placeIn, plain } from './words'
+import { type Terms, OPPOSITE, calledDrawn, placeIn, treeOf } from './words'
 
 const ID = '1a2b3c4d-0000-4000-8000-000000000000'
 const FIELDS = [{ name: 'verdict', type: 'string', options: ['approve', 'reject'] }, { name: 'discount_pct', type: 'decimal', scale: 2 }, { name: 'text', type: 'string' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'open', type: 'bool', label: 'Open' }]
@@ -47,7 +47,7 @@ const PEOPLE = { name: 'people', value: { values: { resource: 'member', field: '
 const table = (when: unknown, more: object = {}): unknown => parseJson(JSON.stringify({ hit: 'PRIORITY', inputs: [...INPUTS, PEOPLE], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [{ key: 'a', when, then: { effect: 'allow', ...more } }] }))
 const names = namesIn(READABLES, table({ field: 'text', eq: 'x' }), terms)
 const place = placeIn(table({ field: 'text', eq: 'x' }), 'invoice', terms)
-const said = (node: unknown) => plain(conditionWords(table(node), node, 'invoice', terms))
+const said = (node: unknown) => calledDrawn(treeOf(placeIn(table(node), 'invoice', terms), node))
 const name = (of: string): Name => nameOf(names, of) ?? expect.fail(of)
 
 /** More comparisons, which the box has boxes for. */
@@ -73,10 +73,6 @@ describe('a condition of whatever shape', () => {
         // (a `not` over a comparison is opened as its opposite, which is unknown where it is)
         if (!(isObject(node) && 'not' in node)) expect(canonicalJson(back)).toBe(canonicalJson(node))
         expect(said(back), JSON.stringify(node)).toBe(said(node))
-        // what the choice of comparisons says is in the sentence of it
-        const words = wayWords(place, one.name, one.way).split('…').map((text) => text.trim())
-        const isOwn = /created_by|\$actor|\$request|\$input|open/.test(one.name.field) || (Array.isArray(one.right) && one.right.length === 1)
-        if (!isOwn) for (const text of words) expect(said(node)).toContain(text)
       }
     }
     expect(opened).toBeGreaterThan(400)
@@ -109,8 +105,10 @@ describe('what the box offers', () => {
       expect(calledName(place, one), one.field).not.toMatch(/^\$|read\.|_/)
       const node = nameTurned({}, one, names, place)
       expect(openedOf(node, names, place)?.name.field, one.field).toBe(one.field)
+      const ways = waysOf(one, names, place).map((way) => wayWords(one, way))
+      expect(new Set(ways).size, one.field).toBe(ways.length)
       for (const way of waysOf(one, names, place)) {
-        expect(wayWords(place, one, way), `${one.field} ${way.op}`).not.toMatch(/words\.|[{}]/)
+        expect(wayWords(one, way), `${one.field} ${way.op}`).not.toMatch(/way\.|[{}]/)
         const turned = wayTurned({ name: one, way: { op: 'eq' }, right: {} }, way, names, place)
         expect(openedOf(turned, names, place)?.way.op, `${one.field} ${way.op}`).toBe(way.op)
         for (const other of 'whole' in way ? [] : othersOf(one, way.op, names, place)) expect(openedOf(atomWith(one.field, way.op, beginWith(one, way.op, other, names, place)), names, place)?.way.op).toBe(way.op)

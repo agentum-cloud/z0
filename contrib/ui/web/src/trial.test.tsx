@@ -121,11 +121,11 @@ afterEach(cleanup)
 it('says of a change that is not saved what it does beside the rule in force, and leads back to the line that was open', async () => {
   const service = world()
   show(service, `/decision_versions/new?decision_id=${RULE}#row-small`)
-  fireEvent.click(await screen.findByRole('button', { name: 'Change 100, the amount' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Change Amount: 100' }))
   const box = await screen.findByRole('textbox', { name: 'Instead of 100' })
   fireEvent.change(box, { target: { value: '200' } })
   fireEvent.submit(box)
-  await screen.findByRole('button', { name: 'Change 200, the amount' })
+  await screen.findByRole('button', { name: 'Change Amount: 200' })
   fireEvent.click(screen.getByRole('link', { name: 'Try it as…' }))
   await screen.findByRole('heading', { level: 1, name: 'Try “Invoice” as somebody' }) // (and nobody is asked whether they want to leave: the change is kept)
   await screen.findByRole('option', { name: 'INV-7 · made by Bob' })
@@ -140,7 +140,7 @@ it('says of a change that is not saved what it does beside the rule in force, an
   const [now, mine] = [await side('In force'), await side('Your change')]
   expect(now.textContent).toContain('Refused')
   expect(now.textContent).toContain('No line allows it.')
-  expect(now.textContent).toMatch(/The line that comes nearest: Small bills.*What is not so here:.*amount is 100 or less/i)
+  expect(now.textContent).toMatch(/The line that comes nearest: Small bills.*What is not so here:.*amount ≤ 100/i)
   expect(mine.textContent).toContain('AllowedBy the line Small bills')
   expect(mine.textContent).toMatch(/Bob would see: Number, Amount\./)
   expect(said().textContent).toContain('A check of the app itself, a value that is taken')
@@ -149,7 +149,7 @@ it('says of a change that is not saved what it does beside the rule in force, an
   expect(trialOf(config.user.mark, RULE)).toContain(BOB)
 
   fireEvent.click(screen.getByRole('link', { name: 'Back' }))
-  await screen.findByRole('button', { name: 'Change 200, the amount' }) // the draft as it was
+  await screen.findByRole('button', { name: 'Change Amount: 200' }) // the draft as it was
   expect(window.location.hash).toBe('#row-small')
   expect(ruleDraftOf(config.user.mark, RULE)?.table).toContain('200')
   dropDraftForGood()
@@ -184,7 +184,7 @@ it('says what a condition reads that this person may not see, and offers to make
     return side('In force')
   }
   const hidden = await answer(refusal(422, 'not_shown', { field: '/rows/0/when/all/2' }))
-  expect(hidden.textContent).toMatch(/This reads something that you may not see.*amount is 100 or less/i)
+  expect(hidden.textContent).toMatch(/This reads something that you may not see.*amount ≤ 100/i)
   fireEvent.click(within(hidden).getByRole('button', { name: 'Make a record up' }))
   await waitFor(() => { expect(screen.getByRole('button', { name: 'One that I make up' }).getAttribute('aria-pressed')).toBe('true') })
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One that I make up' })) // (the button that was pressed is gone)
@@ -200,7 +200,7 @@ it('says what a condition reads that this person may not see, and offers to make
   expect(stuck.textContent).not.toContain('Allowed')
   expect(said().textContent).not.toContain('A check of the app itself')
   const list = await answer(refusal(422, 'list_not_shown', { field: '/rows/0/when/all/2' }))
-  expect(list.textContent).toMatch(/Nobody can tell you this.*amount is 100 or less.*It reads a list that you may not see whole/i)
+  expect(list.textContent).toMatch(/Nobody can tell you this.*amount ≤ 100.*It reads a list that you may not see whole/i)
   expect(within(list).queryByRole('button')).toBeNull()
   expect((await answer(refusal(422, 'not_shown', { field: '/new' }))).textContent).toContain('The request leaves a field out that you may not see.')
   expect((await answer(refusal(404, 'not_found', { field: '/facts/$actor.id' }))).textContent).toContain('nobody here with this id whom you may see')
@@ -308,9 +308,9 @@ it('reads the rule again when another version answers, and says so; and says tha
   show(service, `/decisions/${RULE}/try?record=${BILL}&draft=1`)
   expect((await screen.findByRole('note')).textContent).toContain('Your change is not in this tab any more')
   expect(within(screen.getByRole('note')).getByRole('link', { name: 'Edit the rule' }).getAttribute('href')).toContain('/decision_versions/new?decision_id=')
-  expect((await side('In force')).textContent).toMatch(/amount is 120 or less/i)
+  expect((await side('In force')).textContent).toMatch(/amount ≤ 120/i)
   expect(said().textContent).toContain('Somebody has put another version in force meanwhile.')
-  expect(said().textContent).not.toContain('100 or less')
+  expect(said().textContent).not.toContain('≤ 100')
 })
 
 it('offers to try a changed table of values before it is saved', async () => {
@@ -401,6 +401,6 @@ it('asks again when a third version is in force by the time the rule is read', a
     return a.path === `/decision_versions/${THIRD}` ? document(version(THIRD, RULE, table(130))) : undefined
   })
   show(service, `/decisions/${RULE}/try?record=${BILL}`)
-  expect((await side('In force')).textContent).toMatch(/This reads something that you may not see.*amount is 130 or less/i)
+  expect((await side('In force')).textContent).toMatch(/This reads something that you may not see.*amount ≤ 130/i)
   expect(answers).toBe(2)
 })

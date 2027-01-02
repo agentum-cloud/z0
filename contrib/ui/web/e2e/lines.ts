@@ -108,6 +108,16 @@ export async function nameIt(page: Page, name: string) {
   await expect(line(page, name)).toBeVisible()
   return line(page, name)
 }
+/** The same of the line that was made beside the one that is open, and that has no name yet; the one that was open is open again. */
+export async function nameOther(page: Page, name: string) {
+  const was = (await opened(page).getAttribute('aria-label')) ?? ''
+  const other = lines(page).locator('[data-line][aria-expanded="false"]').filter({ hasText: /^Line \d/ })
+  await expect(other).toHaveCount(1)
+  await other.press('Enter')
+  await expect(opened(page)).toHaveAttribute('aria-label', /^Line \d/)
+  await nameIt(page, name)
+  await choose(page, was)
+}
 export const edit = async (page: Page, rule: string) => {
   await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
   await expect(lines(page)).toBeVisible()
@@ -115,7 +125,7 @@ export const edit = async (page: Page, rule: string) => {
 export async function save(page: Page) {
   await main(page).getByRole('button', { name: 'Check', exact: true }).press('Enter')
   await expect(main(page)).toContainText('It can be saved.')
-  await expect(main(page)).not.toContainText('opens nothing')
+  await expect(main(page)).not.toContainText('A line that opens nothing')
   await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
   await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
   await expect(main(page)).toContainText('What changes')

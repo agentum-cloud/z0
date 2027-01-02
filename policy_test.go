@@ -4459,7 +4459,7 @@ func knownDDL(t *testing.T) string {
 	t.Helper()
 	ddl := crewDDL(t)
 	from := strings.Index(ddl, `CREATE TABLE "z0_known"`)
-	return ddl[from:from+strings.Index(ddl[from:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";\nALTER TABLE decision_versions ADD COLUMN template jsonb;"
+	return ddl[from:from+strings.Index(ddl[from:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";\nALTER TABLE decision_versions ADD COLUMN template jsonb;\nALTER TABLE approval_requests ADD COLUMN reason text;"
 }
 
 // sealedApprovals is the check of the seals of core's approval_requests in the DDL.

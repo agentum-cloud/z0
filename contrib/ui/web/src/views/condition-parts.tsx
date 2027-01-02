@@ -7,19 +7,19 @@ import { Check, CircleHelp, Copy, FolderPlus, Lock, Minus, Pencil, Plus, Search,
 import { type ReactNode, createContext, use, useId, useState } from 'react'
 import { useNamed } from '../components/actor'
 import { OpenCondition } from '../components/condition'
-import { Line } from '../components/sentence'
+import { Draw, Notes } from '../components/drawn'
 import { ChangingContext } from '../components/rule-value'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { NativeSelect, NativeSelectOption } from '../components/ui/native-select'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { ResourcePage } from '../logic/catalogue'
 import { type Name, calledName, neverIn, openedOf, sectionsOf } from '../logic/condition'
 import type { So } from '../logic/is-it-so'
 import { BLANK, type Together, copyCondition, groupIn, insertAt, isBlank, isUnsaid, literalAt, mayNest, putAt, regroupAt, takeAt, wrapAt } from '../logic/rule-edit'
-import { type Place, actionWords, joined, plain, sentence } from '../logic/words'
+import { type Place, actionNames, calledDrawn, notesOf, treeOf } from '../logic/words'
 import { Empties } from './rule-parts'
 import { NeverSo, isOfChange } from './rule-when'
 
@@ -93,8 +93,8 @@ function Condition({ at, node, isInNone }: { at: string; node: unknown; isInNone
   const isOpen = open === at
   const opened = openedOf(node, names, place)
   const mayOpen = isBlank(node) || opened !== undefined
-  const of = isUnsaid(node) ? undefined : sentence(place, node)
-  const said = of === undefined ? t('box.unsaid') : plain(of, (id) => called(id).text)
+  const of = isUnsaid(node) ? undefined : treeOf(place, node)
+  const said = of === undefined ? t('box.unsaid') : calledDrawn(of, (id) => called(id).text)
   const wrapped = wrapAt(table, at)
   return (
     <li data-piece={at} className={cn('flex min-w-0 flex-col gap-2 rounded-md border bg-card p-3', isOpen && 'border-primary ring-1 ring-primary')}>
@@ -102,7 +102,8 @@ function Condition({ at, node, isInNone }: { at: string; node: unknown; isInNone
         <div className="min-w-40 flex-1 leading-7 wrap-anywhere">{of === undefined ? <p className="text-muted-foreground">{t(isBlank(node) ? 'box.choose-name' : 'box.unsaid')}</p> : (
           // (while it is open its values are changed in its boxes alone)
           <ChangingContext value={isOpen ? undefined : changing}>
-            <Line of={of} />
+            <div><Draw of={of} /></div>
+            <Notes of={notesOf(place, of)} className="border-l pl-3 text-xs" />
           </ChangingContext>
         )}</div>
         <Buttons at={at} said={said}>
@@ -162,7 +163,7 @@ function GroupOf({ at, isInNone }: { at: string; isInNone: boolean }) {
   const group = groupIn(literalAt(table, at))
   if (group === undefined) return null
   const list = `${at}${group.list}`
-  const said = t(`box.${group.how}`)
+  const said = t('box.group-of', { how: t(`box.${group.how}`), n: group.of.length })
   return (
     <li data-piece={at} className="min-w-0">
       <fieldset aria-labelledby={id} className={cn('flex min-w-0 flex-col gap-3 rounded-lg border-l-4 bg-muted/50 p-3', group.how === 'any' ? 'border-info' : 'border-border')}>
@@ -219,7 +220,7 @@ export function Names({ onPick }: { onPick: (name: Name) => void }) {
               <button key={name.field} type="button" aria-disabled={!may} className="flex w-full min-w-0 cursor-pointer flex-col rounded-md px-2 py-1.5 text-left wrap-anywhere hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-disabled:cursor-default" onClick={() => { if (may) onPick(name) }}>
                 <span className={cn('font-medium', !may && 'text-muted-foreground')}>{calledName(place, name)}</span>
                 <span className="font-mono text-xs text-muted-foreground">{name.field}</span>
-                {!may && <span className="text-xs text-muted-foreground">{t('read.not-for', { actions: plain(joined(actionWords(name.refused), 'or')) })}</span>}
+                {!may && <span className="text-xs text-muted-foreground">{t('read.not-for', { actions: listText(actionNames(name.refused), 'or') })}</span>}
               </button>
             )
           })}

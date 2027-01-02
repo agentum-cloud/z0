@@ -129,11 +129,11 @@ func TestReadBindsOnlyAVerifiedCitation(t *testing.T) {
 
 // ---- approval_erase ----
 
-// approvedBale makes Bob's request for the create of a bale of weight 5, has Alice approve it, and has Bob create the bale citing it: the id of
+// approvedBale makes Bob's request for the create of a bale of weight 5, with why he asks, has Alice approve it, and has Bob create the bale citing it: the id of
 // the request and of the bale.
 func approvedBale(t *testing.T, f *apFix) (request, bale string) {
 	t.Helper()
-	request = f.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},"expires_at":"`+inAnHour()+`"}`)
+	request = f.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},"reason":"Bale for Lan","expires_at":"`+inAnHour()+`"}`)
 	if code, b := f.vote(apAlice, request); code != 201 {
 		t.Fatalf("Alice's vote: %d %s", code, b)
 	}
@@ -147,7 +147,7 @@ func approvedBale(t *testing.T, f *apFix) (request, bale string) {
 
 // Law: Audit.erase_scrubs. The request of a create names no record until the create has made one, so the run
 // stamps the id of the record it made into the request's record_id (in its own transaction), and the erase of that record masks the input
-// the request holds; a record not erased leaves its request as it is.
+// the request holds and takes its reason away; a record not erased leaves its request as it is.
 func TestAnApprovedCreateIsMaskedByTheEraseOfItsRecord(t *testing.T) {
 	t.Parallel()
 	f := feAppWith(t, apVerify, map[string]string{"bale": createNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
@@ -169,6 +169,9 @@ func TestAnApprovedCreateIsMaskedByTheEraseOfItsRecord(t *testing.T) {
 	}
 	if got := f.stored(kept)["input"]; !jsonEq(got, `{"weight":5}`) {
 		t.Errorf("the input of the request of a bale that was not erased is %v, want it as it was", got)
+	}
+	if got, other := f.stored(gone)["reason"], f.stored(kept)["reason"]; got != nil || other != "Bale for Lan" {
+		t.Errorf("the reasons are %v and %v, want none of the erased bale's and the other as it was", got, other)
 	}
 }
 
@@ -649,6 +652,42 @@ func TestApprovalRequestStamps(t *testing.T) {
 	if rec := f.get(apBob, "/approval_requests/"+r2); rec["record_version"] != nil || rec["resource"] != "decision" {
 		t.Errorf("a create has no record_version: %v", rec)
 	}
+}
+
+// The reason of a request is its requester's own: kept as it was sent, of 500 characters at most, never changed, and in nothing that a run is held
+// against, so the same run passes with one, with another and with none.
+func TestTheReasonOfARequestDecidesNothing(t *testing.T) {
+	t.Parallel()
+	f := apApp(t, openTables()...)
+	d, v := f.setup()
+	with := func(reason string) string {
+		return strings.Replace(activateRequest(d, v, inAnHour()), `{"operation"`, `{"reason":`+reason+`,"operation"`, 1)
+	}
+	code, b := f.do(apBob, "POST", "/approval_requests", with(`"`+strings.Repeat("x", 501)+`"`))
+	mustHave(t, "a reason of 501 characters", code, b, 400, "/reason", "too_long")
+	r := f.make(apBob, "/approval_requests", with(`"Early, to keep the price"`))
+	rec := f.get(apAlice, "/approval_requests/"+r)
+	if rec["reason"] != "Early, to keep the price" || rec["created_by"] != "n-bob" {
+		t.Errorf("whoever votes reads %v", rec)
+	}
+	if in, _ := rec["input"].(map[string]any); len(in) != 1 {
+		t.Errorf("the reason is in the input: %v", rec["input"])
+	}
+	code, b = f.do(apBob, "PATCH", "/approval_requests/"+r, `{"reason":"another"}`, "If-Match", `"1.z0"`)
+	mustHave(t, "a reason changed", code, b, 400, "immutable")
+	for i, reason := range []string{`"Early, to keep the price"`, `"Nobody should"`, `null`} {
+		d := f.make(apAlice, "/decisions", fmt.Sprintf(`{"name":"own-%d"}`, i))
+		v := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
+		r := f.make(apBob, "/approval_requests", strings.Replace(activateRequest(d, v, inAnHour()), `{"operation"`, `{"reason":`+reason+`,"operation"`, 1))
+		code, b := f.do(apBob, "POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", `"1.z0"`, "Approval-Request", r)
+		mustHave(t, "the run of a request with the reason "+reason, code, b, 200, v)
+		if got := f.get(apBob, "/approval_requests/"+r)["status"]; got != "used" {
+			t.Errorf("the request with the reason %s is %v after its run", reason, got)
+		}
+	}
+	// a yes has a reason of its own, as a no has
+	code, b = f.do(apAlice, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve","reason":"As we said"}`)
+	mustHave(t, "a yes with a reason", code, b, 201, "As we said")
 }
 
 // The requests that could never run are refused when they are made.

@@ -6,11 +6,20 @@ package decision
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
+)
+
+// Why a line of the report has its verdict. A client has its own words for each, and takes one it does not know as whyUnseen.
+const (
+	whyEvery   = "every_record"  // the rule allows it on every record
+	whyChanges = "field_changes" // it allows it where the field named in "field" changes
+	whyFrom    = "field_from"    // the same where that field starts at one of "from"
+	whyRefused = "refused"       // the rule refuses it
+	whyEach    = "each_record"   // it depends on the record, on who is in a list or on a limit of the fields
+	whyUnseen  = "unseen"        // the caller may not see enough to be told
 )
 
 const (
@@ -192,7 +201,7 @@ func (r review) requirements(v model.Record, needs []model.Requirement) model.Re
 	out := []model.Record{}
 	hidden := false
 	for _, n := range needs {
-		row := model.Record{"phase": n.Phase, "verdict": uncertain, "reason": "Needs review", "fields": []string{}}
+		row := model.Record{"phase": n.Phase, "verdict": uncertain, "reason": whyUnseen, "fields": []string{}}
 		if parent == nil || n.Resource == "" {
 			hidden = true
 			continue
@@ -208,21 +217,21 @@ func (r review) requirements(v model.Record, needs []model.Requirement) model.Re
 		row["verdict"] = verdict
 		switch verdict {
 		case certainYes:
-			row["reason"] = "The current rule allows this operation on every record."
+			row["reason"] = whyEvery
 			if move, ok := p.res.ActionByName(n.Operation); ok && move.Field != "" {
-				row["reason"] = "The rule allows this step when " + move.Field + " changes."
+				row["reason"], row["field"] = whyChanges, move.Field
 				if len(move.From) > 0 {
-					row["reason"] = "The rule allows this step when " + move.Field + " starts at " + strings.Join(move.From, " or ") + "."
+					row["reason"], row["from"] = whyFrom, slices.Clone(move.From)
 				}
 			}
 		case certainNo:
-			row["reason"] = "The current rule refuses this operation."
+			row["reason"] = whyRefused
 		default:
-			row["reason"] = "Check conditions, membership and field limits for each record."
+			row["reason"] = whyEach
 		}
 	}
 	if hidden {
-		out = append(out, model.Record{"phase": uncertain, "verdict": uncertain, "reason": "Needs review", "fields": []string{}})
+		out = append(out, model.Record{"phase": uncertain, "verdict": uncertain, "reason": whyUnseen, "fields": []string{}})
 	}
 	return model.Record{"requirements": out}
 }
@@ -233,7 +242,8 @@ func (j *Judge) Requirements(walk func(any) []model.Requirement, next func(any, 
 	text := model.Record{"type": "string"}
 	item := model.Record{"type": "object", "required": []string{"phase", "fields", "reason", "verdict"}, "properties": model.Record{
 		"resource": text, "phase": text, "operation": text, "rule_version_id": text, "fields": model.Record{"type": "array", "items": text},
-		"verdict": model.Record{"type": "string", "enum": []string{certainYes, certainNo, uncertain}}, "reason": text}}
+		"verdict": model.Record{"type": "string", "enum": []string{certainYes, certainNo, uncertain}}, "reason": model.Record{"type": "string", "enum": []string{whyEvery, whyChanges, whyFrom, whyRefused, whyEach, whyUnseen}},
+		"field": text, "from": model.Record{"type": "array", "items": text}}}
 	return model.ReadOp{Name: "requirements", Summary: "Check what the account of this flow needs", Comment: "Send {}. Checks the rules now. An unknown answer needs review. Nothing is saved or started.", Required: []string{"definition", "flow_id"},
 		Body:   model.Record{"type": "object", "additionalProperties": false, "properties": model.Record{}},
 		Answer: model.Record{"type": "object", "required": []string{"requirements"}, "properties": model.Record{"requirements": model.Record{"type": "array", "items": item}, "next": model.Record{"type": "string", "format": "date-time"}}},

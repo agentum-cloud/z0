@@ -5,18 +5,16 @@
 import { ChevronRight, Eye, type LucideIcon, Pencil, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { useNamed } from '../components/actor'
-import { Line } from '../components/sentence'
+import { Draw, Notes } from '../components/drawn'
 import { Button } from '../components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import type { ResourcePage } from '../logic/catalogue'
 import type { Piece } from '../logic/cells'
 import { type Name, emptiesIn, saidName } from '../logic/condition'
-import { who } from '../logic/actors'
-import { type Naming, statesOf } from '../logic/line-names'
 import { type Asked, sameFor, sightBeside } from '../logic/questions'
 import { isUnsaid, literalAt, rowAt, takeAt } from '../logic/rule-edit'
-import { type Place, type Terms, actionWords, joined, plain, rowsIn, sentence } from '../logic/words'
+import { type Place, type Terms, actionNames, calledDrawn, notesOf, rowsIn, treeOf } from '../logic/words'
 
 export function Opens({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -108,19 +106,19 @@ export const AddALine = ({ changes: { names }, onPress }: Pick<PartProps, 'chang
     </Button>
   )
 
-/** What no card says of a cell, each a whole sentence with the box that changes it. */
+/** What no card says of a cell, each whole, with the box that changes it. */
 export function Advanced({ changes: { names, onBox, onTable }, table, line, pieces, place, children }: { changes: Changes; table: unknown; line: string; pieces: readonly Piece[]; place: Place; children?: (piece: Piece) => ReactNode }) {
   const called = useNamed()
   if (pieces.length === 0) return null
   return (
     <ul aria-label={t('cell.advanced')} className="flex min-w-0 flex-col gap-2">
       {pieces.map((piece) => {
-        const of = sentence(place, piece.node)
-        const said = plain(of, (id) => called(id).text)
+        const of = treeOf(place, piece.node)
+        const said = calledDrawn(of, (id) => called(id).text)
         return (
           <li key={piece.at} data-piece={piece.at} className="flex min-w-0 flex-col gap-2 rounded-md border border-dashed bg-card px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <div className="min-w-40 flex-1 leading-7 wrap-anywhere"><Line of={of} /></div>
+              <div className="flex min-w-40 flex-1 flex-col gap-2 leading-7 wrap-anywhere"><div><Draw of={of} /></div><Notes of={notesOf(place, of)} className="border-t pt-2" /></div>
               <div className="flex gap-1">
                 {names !== undefined && (
                   <Button type="button" variant="ghost" size="sm" data-condition={piece.at} aria-label={`${t('line.change')}: ${said}`} onClick={() => { onBox(line, piece.at) }}>
@@ -149,7 +147,7 @@ export const TakeIt = ({ said, onPress }: { said: string; onPress: () => void })
 export function Empties({ node, names, place, effect, isInNone = false }: { node: unknown; names: readonly Name[]; place: Place; effect: unknown; isInNone?: boolean }) {
   const empty = effect === undefined ? [] : emptiesIn(node, names)
   if (empty.length === 0) return null
-  const said = plain(joined(empty.map((name) => [saidName(place, name)]), 'or'))
+  const said = listText(empty.map((name) => saidName(place, name)), 'or')
   return <p className="text-xs text-muted-foreground">{t(effect === 'deny' ? 'box.empty-deny' : isInNone ? 'box.empty-none' : 'box.empty', { name: said })}</p>
 }
 
@@ -176,7 +174,7 @@ export function LetThemSee({ changes: { names, actions, fields, onMore }, table,
   const same = names === undefined ? undefined : sameFor(table, i, names, whom !== undefined)
   const made = same === undefined ? undefined : sightBeside(table, i, actions, fields, whom, same)
   const isReady = made !== undefined && !isUnsaid(literalAt(made.table, `${rowAt(rowsIn(made.table).length - 1)}/when`))
-  const which = (same ?? []).map((node) => plain(sentence(place, node), (id) => called(id).text)).join(', ')
+  const which = (same ?? []).map((node) => calledDrawn(treeOf(place, node), (id) => called(id).text)).join(', ')
   return (
     <Missing says={says}>
       {isReady && <Makes icon={Eye} onPress={() => { onMore(made.table, made.key, 'ready') }}>{which === '' ? t('line.see-all') : t('line.see-these', { which })}</Makes>}
@@ -185,11 +183,5 @@ export function LetThemSee({ changes: { names, actions, fields, onMore }, table,
   )
 }
 
-/** Actions inside a sentence: "approve or cancel". */
-export const doing = (names: readonly string[]): string => plain(joined(actionWords(names, true), 'or'))
-
-/** What a line is named with on this page. */
-export function useNaming({ terms, page }: Pick<Changes, 'terms' | 'page'>): Naming {
-  const names = useNamed()
-  return { terms, states: statesOf(page), called: (id) => { const { state, text, start, isFlow } = names(who(id)); return state !== 'known' ? undefined : isFlow === true ? start : text } }
-}
+/** Several actions: "approve or cancel". */
+export const doing = (names: readonly string[]): string => listText(actionNames(names, true), 'or')

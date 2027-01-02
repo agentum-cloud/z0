@@ -69,7 +69,7 @@ export function RefPicker({ field, value, onChange, empty, ...button }: RefPicke
           align="start"
           aria-label={fieldLabel(field)}
           // (not as wide as the button, which becomes narrower when a choice is made: Safari then has one size follow the other)
-          className="w-96 max-w-[calc(100vw-2rem)] p-0"
+          className="max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-2rem)] overflow-y-auto p-0"
           onOpenAutoFocus={(event) => {
             event.preventDefault() // which would mark the letter that opened it, and the next one would take its place
             const input = event.currentTarget instanceof HTMLElement ? event.currentTarget.querySelector('input') : null

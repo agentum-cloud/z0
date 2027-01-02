@@ -96,7 +96,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(main(page)).toContainText('The rule “Who may use invoices”')
   await expect(main(page).getByRole('note')).toContainText('Version 2 is newer, and not in force')
   // a new description of the rule is no word on the version, which waits on; the first is the one that was chosen
-  await expect(main(page).getByRole('list', { name: 'Versions' }).getByRole('listitem').last()).toContainText('Each their own')
+  await expect(main(page).getByRole('list', { name: 'Versions' }).getByRole('listitem').last()).toContainText('Version 1')
   await main(page).getByRole('link', { name: 'Name and description' }).click()
   await field(page, 'Description').fill('Who may do what with an invoice of the shop')
   await send(page, 'Save')
@@ -106,7 +106,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(page).toHaveURL(new RegExp(`/decision_versions/${version}$`))
   await expect(main(page)).toContainText('Written by you, ')
   await expect(main(page)).toContainText('Not in force')
-  await expect(main(page)).toContainText('Everybody who signs in, in person, not an owner: approve. Before: never. Now: maybe.')
+  await expect(main(page)).toContainText(/Everybody who signs in.*In person.*Not an owner.*Approve.*Never.*Maybe/)
   await onPhone(page)
   await main(page).getByRole('button', { name: 'Put in force…' }).click()
   const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Put in force' })

@@ -100,8 +100,9 @@ GRANT EXECUTE ON FUNCTION "public"."z0_mask"(uuid[]) TO $biz,$ctl;
 }
 
 const maskRequests = ` UPDATE "public"."approval_requests" SET input = CASE WHEN jsonb_typeof(input) = 'object' THEN
- (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
- WHERE id = ANY(ids)`
+ (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END, reason = NULL
+ WHERE id = ANY(ids);
+ UPDATE "public"."approvals" SET reason = NULL WHERE reason IS NOT NULL AND approval_request_id = ANY(ids)`
 
 // Law: Duties.closed_trail
 func auditPolicies(b, c, m string) string {

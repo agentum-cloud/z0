@@ -39,13 +39,14 @@ function One({ of: { at, before, after, order, sealed, unsure } }: { of: Leaf })
   )
 }
 
-/** `open`: the words over it do not say what changes. */
-export function Exactly({ of, open }: { of: readonly Leaf[]; open: boolean }) {
+/** `open`: what is drawn over it does not say what changes. `unfound`: a name in it is not found, which is said, for the id alone stands there. */
+export function Exactly({ of, open, unfound = false }: { of: readonly Leaf[]; open: boolean; unfound?: boolean }) {
   const [wanted, want] = useState<boolean>()
   if (of.length === 0) return null
   const whole = of.some(({ at, before, after }) => at.length === 0 && (before === undefined || after === undefined))
   return (
     <Collapsible open={wanted ?? open} onOpenChange={want} className="flex min-w-0 flex-col items-start gap-1 text-xs text-muted-foreground" data-exact>
+      {unfound && <p>{t('exact.unfound')}</p>}
       <CollapsibleTrigger asChild>
         <Button variant="link" size="xs" className="group/exact px-0 font-normal text-muted-foreground has-[>svg]:px-0">
           {whole ? t('exact.whole') : t('exact.count', { count: of.length })}

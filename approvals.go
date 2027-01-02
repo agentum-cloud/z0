@@ -25,6 +25,7 @@ func (approvalRequest) Fields() []Field {
 		String("record_id").MaxLen(36).Optional().Immutable().Filter().NotEdge().Comment("The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record."),
 		Int("record_version").Optional().HookSet().Comment("The version of the record when the request was made: any write of it after this voids the request; stamped by core."),
 		JSON("input").Immutable().Comment("The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true."),
+		String("reason").MaxLen(500).Optional().Immutable().Comment("Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away."),
 		JSON("secrets").Secret().HookSet().Optional().Comment("The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer."),
 		JSON("authors").HookSet().Comment("The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core."),
 		Time("expires_at").Immutable().Comment("The instant after which the request cannot be voted on or run, by the database's clock."),

@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// A value of a rule as a button in its sentence, and the small box it is changed in. The page that changes a rule says what the box holds and takes the value
-// (`Changing`); with no such page around it a sentence is text alone.
+// A value of a rule as a button where it is drawn, and the small box it is changed in. The page that changes a rule says what the box holds and takes the value
+// (`Changing`); with no such page around it it is text alone.
 import { type ReactNode, createContext, use, useEffect, useEffectEvent, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
@@ -235,7 +235,7 @@ function Box({ spot, held, literal, label, onHold, onTake, onLeave }: BoxProps &
   )
 }
 
-/** A value, somebody or a record of a sentence, which opens its box when the page changes the rule. */
+/** A value, somebody or a record, which opens its box when the page changes the rule. */
 export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it says; of an id the page has the name. */ text: string; id?: IdPart; children: ReactNode }) {
   const names = useNamed()
   const changing = use(ChangingContext)
@@ -277,7 +277,7 @@ export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it 
         collisionPadding={16}
         aria-label={label}
         aria-describedby={`${by}-about`}
-        className="w-80 max-w-[calc(100vw-2rem)] p-0"
+        className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-y-auto p-0"
         // (a press beside it does not take away what was typed: Esc does)
         onInteractOutside={(event) => { if (held !== heldOf(spot, now)) event.preventDefault() }}
       >

@@ -13,7 +13,7 @@ import { type Doc, type Problem, link } from '../sdk'
 import { Link } from './link'
 import { ProblemPanel } from './problem'
 import { RelatedLinks } from './related-links'
-import { rowId } from './sentence'
+import { rowId } from './drawn'
 import { Alert, AlertDescription, AlertTitle } from './ui/alert'
 
 /** The way to a rule, and in it to the row that refused, for whoever may read the rules; nothing for anybody else, and while that is not known. */

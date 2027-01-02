@@ -1,17 +1,17 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the box of a count offers is saved, and counts the records that its sentence names: asked of a real service, for every list of an application beside every resource with a rule
-// (TestWhatIsCountedIsWhatItsSentenceSays of contrib/ui, and the tests of examples/orders and examples/erp beside offered.test.ts). Of the service the save and the trial are asked,
-// and the sentence is read here as a person reads it: whose they are, by the words alone.
+// What the box of a count offers is saved, and counts the records that are drawn for it: asked of a real service, for every list of an application beside every resource with a rule
+// (TestWhatIsCountedIsWhatIsDrawn of contrib/ui, and the tests of examples/orders and examples/erp beside offered.test.ts). Of the service the save and the trial are asked,
+// and what is drawn is read here as a person reads it: whose they are, by that alone.
 import { describe, expect, it } from 'vitest'
 import type { Json } from '../src/__fixtures__/grammar'
 import { type Catalogue, type Readable, catalogueOf, fieldsOf, manyOf, readablesOf } from '../src/logic/catalogue'
-import { ANYBODY, type Countable, type Counting, NO_COUNT, countableOf, isOfEach, openedCount, questionOfNumber, readOf, valueOfCounting, withCounting, wordsOfCounting } from '../src/logic/count'
+import { ANYBODY, type Countable, type Counting, NO_COUNT, countableOf, isOfEach, openedCount, questionOfNumber, readOf, drawnCounting, valueOfCounting, withCounting } from '../src/logic/count'
 import { comparedIn } from '../src/logic/condition'
 import { fieldLabel, spaced } from '../src/logic/fields'
 import { addCondition } from '../src/logic/rule-edit'
-import { type Place, type Terms, inputsIn, placeIn, plain } from '../src/logic/words'
+import { type Place, type Terms, inputsIn, placeIn, plain, wordsIn } from '../src/logic/words'
 import { type FieldDoc, parseJson } from '../src/sdk'
 import { made } from './offer'
 
@@ -134,32 +134,24 @@ describe.skipIf(url === '')('each choice of whose', async () => {
   })
 })
 
-/** The records that a sentence names, read as a person reads it: of `all`, those of whom it says, for somebody who asks and a record. */
-function namedBy(sentence: string, all: readonly Json[], asker: string, record: Json, ruled: string, { fields, all: catalogue }: Service, counted: string): readonly Json[] {
-  const docs = (resource: string) => fields.get(resource) ?? []
-  const called = (resource: string, label: string) => docs(resource).find((field) => fieldLabel(field).toLocaleLowerCase() === label)?.name ?? expect.fail(`no field of ${resource} is called ${label}`)
-  const edgesTo = (resource: string) => docs(counted).filter(({ options }) => typeof options === 'object' && 'href' in options && options.href.endsWith(catalogue.resources.get(resource)?.path ?? '?')).map(({ name }) => name)
-  const [people] = [...catalogue.resources].find(([, { actor }]) => actor) ?? ['']
-  const one = spaced(ruled)
-  const whoOf = (text: string): unknown => (text === 'the one who asks' ? asker : text === `the one who made this ${one}` ? record['created_by'] : text === `this ${one}` ? record['id'] : record[called(ruled, /^the (.+) of this /.exec(text)?.[1] ?? '')])
-  const is = (field: string, id: unknown) => all.filter((each) => typeof each[field] === 'string' && typeof id === 'string' && each[field].toLowerCase() === id.toLowerCase())
-  const only = (names: readonly string[]): string => { expect(names, sentence).toHaveLength(1); return names[0] ?? '' }
-  const many = `how many ${manyOf(catalogue, counted)}`
-  expect(sentence.startsWith(many), sentence).toBe(true)
-  const tail = sentence.slice(many.length)
-  if (/^, whoever (they are about|wrote them)$/.test(tail)) return all
-  const person = /^ (the one who asks|the one who made this .+?) (has|wrote|changed last)$/.exec(tail)
-  if (person !== null) return is(person[2] === 'has' ? only(edgesTo(people)) : person[2] === 'wrote' ? 'created_by' : 'updated_by', whoOf(person[1] ?? ''))
-  if (tail === ` of this ${one}`) return is(only(edgesTo(ruled)), record['id'])
-  const same = /^ for the same (.+) as this /.exec(tail)?.[1]
-  if (same !== undefined) return is(called(counted, same), record[called(ruled, same)])
-  const [, field = '', whom = ''] = /^ whose (.+?) is (the one who .+|this .+|the .+ of this .+)$/.exec(tail) ?? expect.fail(`nobody can read “${sentence}”`)
-  return is(called(counted, field), whoOf(whom))
+/** The records that are counted, by what is drawn and as a person reads it: of `all`, those of whom it says, for somebody who asks and a record. */
+function countedBy(drawn: string, all: readonly Json[], asker: string, record: Json, ruled: string, { fields, all: catalogue }: Service, counted: string): readonly Json[] {
+  const STAMPS: Readonly<Record<string, string>> = { Maker: 'created_by', 'Last writer': 'updated_by', Id: 'id' }
+  const called = (resource: string, label: string) => STAMPS[label] ?? (fields.get(resource) ?? []).find((field) => fieldLabel(field) === label)?.name ?? expect.fail(`no field of ${resource} is called ${label}`)
+  const head = `Works out: Count; List: ${manyOf(catalogue, counted)}`
+  expect(drawn.startsWith(head), drawn).toBe(true)
+  if (drawn === head) return all
+  const [field = '', whom = '', ...more] = drawn.slice(`${head}; Only those: `.length).replace(/^All of these \((.*)\)$/, '$1').split('; ').filter((one) => !one.endsWith(': not empty')).flatMap((one) => one.split(': '))
+  expect(more, drawn).toEqual([])
+  const one = `This ${spaced(ruled)}`
+  const id = whom === 'The one who asks' ? asker : whom === one ? record['id'] : whom.startsWith(`${one} · `) ? record[called(ruled, whom.slice(`${one} · `.length))] : expect.fail(`nobody can read “${drawn}”`)
+  const name = called(counted, field)
+  return all.filter((each) => typeof each[name] === 'string' && typeof id === 'string' && each[name].toLowerCase() === id.toLowerCase())
 }
 
 const isShop = process.env['Z0_E2E_COUNTED'] !== undefined
 describe.skipIf(!isShop)('the number of a count', () => {
-  it('is that of the records which its sentence names, and a sum is theirs', { timeout: 180_000 }, async () => {
+  it('is that of the records which are drawn for it, and a sum is theirs', { timeout: 180_000 }, async () => {
     const people = Object.fromEntries(((await got('/accounts'))['items'] as { id: string; name: string }[]).map(({ id, name }) => [name, id])) as Record<'Bob' | 'Cara' | 'Dave', string>
     const make = async (path: string, body: Json, by = TOKEN): Promise<string> => { const answer = await call('POST', path, body, by); expect(answer.status, `${path} ${JSON.stringify(answer.body)}`).toBe(201); return String(answer.body['id']) }
     const bill = (customer: string, by: string) => make('/invoices', { customer, amount: '10.00', issued: '2026-12-01' }, by)
@@ -186,14 +178,14 @@ describe.skipIf(!isShop)('the number of a count', () => {
         for (let at = 0; at < cases.length; at += 12) await Promise.all(cases.slice(at, at + 12).map(async ({ whose, field, record, asker }) => {
           const isHole = list.numbers.some((one) => one.field === field && one.empty)
           const of: Counting = { ...NO_COUNT, resource: counted, whose, field, ...(isHole ? { only: addCondition(NO_COUNT.only, 0, { field, ne: null }) } : {}) }
-          const sentence = plain(wordsOfCounting({ ...of, field: '', only: NO_COUNT.only }, list))
-          const named = namedBy(sentence, all, asker, record, name, service, counted)
+          const drawn = plain(wordsIn(drawnCounting({ ...of, field: '', only: NO_COUNT.only }, list)))
+          const named = countedBy(drawn, all, asker, record, name, service, counted)
           const number = field === '' ? BigInt(named.length * 100) : named.reduce((sum, one) => sum + BigInt(Math.round(Number(one[field] ?? 0) * 100)), 0n)
           // (beside a record that has nothing there nobody can tell, where there is one to compare it with, and the box says so)
           const by = list.whoses.find(({ key }) => key === whose)
           const isUntold = by !== undefined && isOfEach(by) && (record[by.ref.replace('$record.', '')] ?? null) === null && all.some((one) => (one[by.field] ?? null) !== null && (!isHole || (one[field] ?? null) !== null))
           const { status, body } = await call('POST', `/decisions/${rule}/evaluate`, { table: questionOfNumber({}, valueOfCounting(of, list, {}), [number, number + 1n], 2), action: 'get', record_id: record['id'], facts: { '$actor.id': asker } })
-          expect([status, body['row']], `${sentence} ${field} of ${name} ${JSON.stringify(record)} for ${asker}: ${String(number)} ${JSON.stringify(body)}`).toEqual(isUntold ? [422, 'from-1'] : [200, 'from-0'])
+          expect([status, body['row']], `${drawn} ${field} of ${name} ${JSON.stringify(record)} for ${asker}: ${String(number)} ${JSON.stringify(body)}`).toEqual(isUntold ? [422, 'from-1'] : [200, 'from-0'])
           seen[isUntold ? 'untold' : field !== '' ? 'sums' : named.length > 0 ? 'some' : 'none']++
         }))
       }

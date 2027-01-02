@@ -3,13 +3,23 @@
 
 // The owner changes the lines of a rule on its page, by the keyboard: what they do, which fields, and when, in the box of the conditions. She saves it and puts it in force,
 // and those whom she lets in may then what the page said, and nothing else. Each test puts a rule of its own in force, one after the other (TestALineIsChangedInABrowser).
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { go, looksRight, main, putInForce } from './choose'
-import { OWNERS, activeOf, as, asks, begin, box, choose, is, line, lines, look, pick, people, press, row, said, take, turn } from './lines'
+import { OWNERS, activeOf, as, asks, begin, box, choose, is, line, lines, look, nameIt, opened, pick, people, press, row, said, take, turn } from './lines'
 import { call, expect, test } from './page'
 
 test.describe.configure({ mode: 'serial' })
 test.use({ actionTimeout: 10_000 })
+
+/** Opens the group that stands behind a card, which is in the window first: WebKit scrolls to what has the focus a moment later, and the box opens beside its card wherever that is. */
+async function openCard(page: Page, within: Locator) {
+  const card = within.getByRole('button', { name: /^Any of \d/ })
+  await card.focus()
+  await expect(card).toBeInViewport()
+  await card.press('Enter')
+  await expect(page.getByRole('dialog', { name: /^Any of \d/ })).toBeVisible()
+  return card
+}
 
 for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % zoom', { width: 640, height: 400 }]] as const) {
   test(`the owner changes, copies and takes away lines, and their conditions, by the keyboard at ${where}, and the others may then what they say`, async ({ page, browser, watch }) => {
@@ -34,8 +44,9 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await look(page, 'line')
     await looksRight(page)
     await main(page).getByRole('button', { name: 'Copy this line' }).press('Enter')
-    const copy = line(page, 'Their own (copy)')
+    const copy = opened(page)
     await expect(copy).toBeFocused()
+    await expect(copy).toHaveAttribute('aria-label', /^Line \d$/) // (it has no name before somebody gives it one)
     await copy.getByRole('textbox', { name: 'What this line is called' }).fill('Cara sees all')
     const hers = line(page, 'Cara sees all')
     for (const name of ['Create', 'Delete']) await turn(page, 'What', name, false)
@@ -63,7 +74,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(box(page).getByRole('alert')).toHaveText('This condition is not finished. Finish it, or take it away.')
     await box(page).getByRole('combobox', { name: 'The value', exact: true }).press('ArrowDown')
     await take(page, 'Cara')
-    await expect(box(page)).toContainText('the one who asks is Cara')
+    await expect(box(page)).toContainText('The one who asks: Cara')
     // is it so? for Bob it is not, and for Cara it is
     const answer = box(page).getByRole('region', { name: 'Is it so?' })
     await answer.getByRole('combobox', { name: 'The record' }).selectOption(large.id)
@@ -80,7 +91,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     const question = page.getByRole('alertdialog')
     await expect(question).toContainText('Leave what you have changed here?')
     await question.getByRole('button', { name: 'Keep editing' }).press('Enter')
-    await expect(box(page)).toContainText('the one who asks is Cara')
+    await expect(box(page)).toContainText('The one who asks: Cara')
     await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
     await expect(box(page)).toHaveCount(0)
     await expect(hers.getByRole('button', { name: 'Advanced…' })).toBeFocused()
@@ -91,13 +102,13 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await turn(page, 'What', 'Approve', false)
     await expect(said(page, 'Small ones')).toContainText(/Bob.*See.*Amount ≤ 100/)
     await small.getByRole('button', { name: 'Advanced…' }).press('Enter')
-    await box(page).getByRole('button', { name: /^Or another: its amount/ }).press('Enter')
+    await box(page).getByRole('button', { name: /^Or another: Amount/ }).press('Enter')
     await box(page).getByRole('combobox', { name: 'What is compared' }).selectOption({ label: 'Whether they are an owner' })
-    await expect(box(page).getByRole('combobox', { name: 'How it is compared' }).locator('option:checked')).toHaveText('is an owner of the app')
-    await box(page).getByRole('button', { name: 'Change 100, the amount' }).press('Enter')
+    await expect(box(page).getByRole('combobox', { name: 'How it is compared' }).locator('option:checked')).toHaveText('Yes')
+    await box(page).getByRole('button', { name: 'Change Amount: 100' }).press('Enter')
     await page.getByRole('textbox', { name: 'Instead of 100' }).fill('500')
     await page.keyboard.press('Enter')
-    await expect(box(page).getByRole('group', { name: 'Any of these' })).toContainText(/its amount is 500 or less.*the one who asks is an owner of the app/i)
+    await expect(box(page).getByRole('group', { name: 'Any of these' })).toContainText(/Amount ≤ 500.*Owner of the app: yes/)
     await answer.getByRole('combobox', { name: 'The record' }).selectOption(middle.id)
     await answer.getByRole('group', { name: 'Suppose that Cara is an owner of the app?' }).getByRole('button', { name: 'No' }).press('Enter')
     const group = box(page).locator('li[data-piece]', { has: page.getByRole('group', { name: 'Any of these' }) })
@@ -110,13 +121,10 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(box(page).getByRole('heading', { name: 'When “Small ones” counts' })).toBeInViewport({ ratio: 1 })
     await expect(box(page).getByRole('button', { name: 'Put it in the line' })).toBeInViewport({ ratio: 1 })
     await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
-    await expect(small).toContainText(/either its amount is 500 or less or the one who asks is an owner of the app/)
+    await expect(small).toContainText(/Any of these.*Amount ≤ 500.*Owner of the app: yes/)
     // (on the row it is behind a press, which says all of it)
-    const card = said(page, 'Small ones').getByRole('button', { name: /^Advanced: either its amount/ })
-    await card.focus()
-    await expect(card).toBeInViewport() // (WebKit scrolls to what has the focus a moment later, and the box opens beside its card wherever that is)
-    await card.press('Enter')
-    await expect(page.getByRole('dialog', { name: 'Advanced' })).toContainText('either its amount is 500 or less or the one who asks is an owner of the app')
+    const card = await openCard(page, said(page, 'Small ones'))
+    await expect(page.getByRole('dialog', { name: /^Any of \d/ })).toContainText(/Any of these.*Amount ≤ 500.*Owner of the app: yes/)
     await looksRight(page)
     await look(page, 'advanced')
     await page.keyboard.press('Escape')
@@ -124,15 +132,15 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
 
     // the same for Dave: a copy, with somebody else in its condition
     await main(page).getByRole('button', { name: 'Copy this line' }).press('Enter')
-    const daves = line(page, 'Small ones (copy)')
-    await expect(daves).toBeFocused()
+    await expect(opened(page)).toBeFocused()
+    const daves = await nameIt(page, 'Small ones for Dave')
     await press(page, 'Somebody')
     await pick(page, 'Dave')
     const bobs = daves.getByRole('option', { name: 'Bob', exact: true })
     await daves.locator('[data-slot="command-input"]').fill('Bob')
     await expect(bobs).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('Enter') // (who is ticked, and goes)
-    await expect(said(page, 'Small ones (copy)').locator('[data-cell="who"]')).not.toContainText('Bob')
+    await expect(said(page, 'Small ones for Dave').locator('[data-cell="who"]')).not.toContainText('Bob')
 
     // one goes, comes back, and goes
     await choose(page, 'Not needed')
@@ -156,7 +164,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await putInForce(page)
 
     const { rows } = await activeOf(page, rule)
-    expect(rows.map((one) => one['title'])).toEqual(['Owners', 'Their own', 'Cara sees all', 'Small ones', 'Small ones (copy)'])
+    expect(rows.map((one) => one['title'])).toEqual(['Owners', 'Their own', 'Cara sees all', 'Small ones', 'Small ones for Dave'])
     expect(rows.map((one) => one['key']).filter((key) => !/^line-[a-z]{6}$/.test(String(key)))).toEqual(['owners', 'own', 'small'])
     const [bob, cara, dave] = await Promise.all((['bob', 'cara', 'dave'] as const).map((who) => as(browser, who)))
     if (bob === undefined || cara === undefined || dave === undefined) throw new Error('nobody')
@@ -204,7 +212,7 @@ test('Dave approves what is New: the page says that this never holds, and compar
   await line(page, 'Dave approves').getByRole('button', { name: 'Advanced…' }).press('Enter')
   await box(page).getByRole('combobox', { name: 'What is compared' }).selectOption('status')
   await box(page).getByRole('combobox', { name: 'The value' }).selectOption({ label: 'New' })
-  await expect(box(page).getByRole('note')).toContainText('Approve makes the status Approved, and a line has to be so before and after it: this is never so.')
+  await expect(box(page).getByRole('note')).toContainText('Approve sets “Status” to “Approved”, and a line has to be so before and after it: this is never so.')
   await ask()
   await expect(answer).toContainText('So before the change, not after it')
   await expect(box(page).locator('[data-so]')).toHaveText(['So before the change, not after it', 'So here', 'So before the change, not after it'])
@@ -222,7 +230,7 @@ test('Dave approves what is New: the page says that this never holds, and compar
   await line(page, 'Dave approves').getByRole('button', { name: 'Advanced…' }).press('Enter')
   await box(page).getByRole('button', { name: 'Compare it before the change' }).press('Enter')
   await expect(box(page).getByRole('note')).toHaveCount(0)
-  await expect(box(page)).toContainText('its status was New')
+  await expect(box(page)).toContainText('Status before: New')
   await ask()
   await expect(box(page).locator('[data-so]')).toHaveText(['So here', 'So here', 'So here'])
   await save()
@@ -256,14 +264,38 @@ test('a field that a line leaves out is not seen and not changed, and the others
   await bob.context().close()
 })
 
+test('the line of somebody whose account was deleted is taken out on the page, and gone back to: their id stands there, and no name is found', async ({ page }) => {
+  await begin(page, 'invoice', [OWNERS])
+  const gone = (await call(page, 'POST', '/accounts', { name: 'Eve' })).body as { id: string; version: number }
+  const rule = await begin(page, 'invoice', [OWNERS, row('eve', 'Eve approves', 'allow', [asks('approve'), is(gone.id)])])
+  const named = String((await call(page, 'GET', `/decisions/${rule}`)).body['active_version_id'])
+  expect((await call(page, 'DELETE', `/accounts/${gone.id}`, undefined, gone.version)).status).toBe(204)
+  const without = String((await call(page, 'POST', '/decision_versions', { decision_id: rule, table: { hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [OWNERS] } })).body['id'])
+  for (const [version, puts] of [[without, 'Put in force'], [named, 'Go back to this']] as const) {
+    await go(page, 'lan', `/decision_versions/${version}`)
+    const asks_ = main(page).getByRole('button', { name: `${puts}…` })
+    await expect(asks_).toHaveAttribute('aria-disabled', 'false')
+    await asks_.press('Enter')
+    const question = page.getByRole('alertdialog')
+    await expect(question).toContainText('One of these has a name that cannot be found')
+    await expect(question).toContainText(gone.id)
+    await looksRight(page)
+    const yes = question.getByRole('button', { name: puts, exact: true })
+    await expect(yes).toHaveAttribute('aria-disabled', 'false')
+    await yes.press('Enter')
+    await expect(main(page)).toContainText('This version is in force.')
+    expect((await call(page, 'GET', `/decisions/${rule}`)).body['active_version_id']).toBe(version)
+  }
+})
+
 test('what stands under “Advanced” is read to its end in a low window, by the keyboard, however long it is', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 400 })
   const names = Array.from({ length: 24 }, (_, i) => `Customer number ${String(i + 1)}`)
   const rule = await begin(page, 'invoice', [OWNERS, row('some', 'Some of them', 'allow', [asks('get'), { any: names.map((eq) => ({ field: 'customer', eq })) }])])
   for (const path of [`/decisions/${rule}`, `/decision_versions/new?decision_id=${rule}`]) {
     await go(page, 'lan', path)
-    await lines(page).getByRole('button', { name: /^Advanced: either/ }).press('Enter')
-    const whole = page.getByRole('dialog', { name: 'Advanced' })
+    await openCard(page, lines(page))
+    const whole = page.getByRole('dialog', { name: /^Any of \d/ })
     await expect(whole).toBeFocused()
     await looksRight(page)
     await expect(whole).toBeInViewport({ ratio: 1 })
@@ -290,7 +322,7 @@ test('a resource with 27 fields and three steps of its own has all of them to ch
     await expect(does.getByRole('button', { pressed: true })).toHaveCount(2)
     await looksRight(page)
     await look(page, 'wide')
-    await line(page, 'Agents').getByRole('button', { name: /^Change: either/ }).press('Enter')
+    await line(page, 'Agents').getByRole('button', { name: /^Change: Any of these/ }).press('Enter')
     // (a door code is a secret, and no line reads one)
     const names = box(page).getByRole('region', { name: 'What it may read' })
     await expect(names.getByRole('button', { name: /^Asking price/ })).toHaveCount(3)

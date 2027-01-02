@@ -32,7 +32,7 @@ describe('t', () => {
 
   it('keeps the keys of the catalogue in one shape: area.name, with a plural suffix where a count is shown', () => {
     // (the words of a rule and of a flow are looked up by the names of its grammar and by the codes of the engine, which have underscores, and those of a setting by its key)
-    for (const key of Object.keys(en)) expect(key).toMatch(/^((words|flow|run)\.[a-z_-]+(_one|_other)?|setting\.(title|about|zero)-z0(\.[a-z_]+){2}|[a-z]+(\.[a-z-]+){1,2}(_one|_other)?)$/)
+    for (const key of Object.keys(en)) expect(key).toMatch(/^((words|slot|flow|run)\.[a-z_-]+(_one|_other)?|setting\.(title|about|zero)-z0(\.[a-z_]+){2}|[a-z]+(\.[a-z-]+){1,2}(_one|_other)?)$/)
   })
 })
 

@@ -6,9 +6,9 @@
 // under the step it is of, which is known by its `stepId`, and what no step has is said at the end.
 import { t } from '../i18n'
 import { type Leaf, exactly } from './exact'
-import { type FlowTerms, type Step, type StepWords, flat, startWords, startedBy, stepWords, stepsOf, triggerOf } from './flow-words'
+import { type FlowTerms, type Step, type StepWords, flat, startOf, startedBy, stepWords, stepsOf, triggerOf } from './flow-words'
 import { type Changed, type TableChange, inOrder, placesIn } from './rule'
-import { type RowWords, isObject, phrase } from './words'
+import { type RowWords, isObject, says } from './words'
 
 /** What there is before the first version of a flow. */
 const EMPTY = { steps: [] }
@@ -27,7 +27,7 @@ const textOfAt = (at: Leaf['at']): string => JSON.stringify(at)
 
 /** The steps of a flow in the order they are done, those of an each behind it. */
 function rowsOf(definition: unknown, terms: FlowTerms): readonly Row[] {
-  const rowOf = ({ id, name, title, notes }: StepWords, within?: Step): RowWords => ({ key: id, name, effect: 'step', words: within === undefined ? title : phrase('flow.inside', { what: title, of: stepWords(definition, within, terms).title }), notes })
+  const rowOf = ({ id, name, title, notes }: StepWords, within?: Step): RowWords => ({ key: id, name, effect: 'step', gives: says(within === undefined ? title : t('flow.inside', { what: title, of: stepWords(definition, within, terms).title })), notes })
   return flat(stepsOf(definition)).map((step) => ({ at: textOfAt(placeOf(step, step.within)), row: rowOf(stepWords(definition, step, terms, step.within), step.within) }))
 }
 
@@ -76,8 +76,8 @@ export function changeOfFlow(before: unknown, after: unknown, terms: FlowTerms):
   })
 
   const starts = (definition: unknown): RowWords => {
-    const said = startWords(definition, terms)
-    return { key: START, name: t('flow.starts'), effect: 'step', words: said.starts, notes: said.notes }
+    const said = startOf(definition, terms)
+    return { key: START, name: t('flow.starts'), effect: 'step', gives: says(said.starts), notes: said.notes }
   }
   // (what the steps call "$input" is the record that starts it, so they say something else with the same words)
   const isOther = before !== undefined && startedBy(triggerOf(before)) !== startedBy(triggerOf(after)) && /"\$(input|old|new)\./.test(JSON.stringify(isObject(after) ? (after['steps'] ?? null) : null))
@@ -88,7 +88,7 @@ export function changeOfFlow(before: unknown, after: unknown, terms: FlowTerms):
     rows,
     // (steps that have no id each cannot be told apart, and what changes in them is among the rest)
     same: other.some(({ at }) => at[0] === 'steps') ? 0 : keys.length + 1 - rows.length,
-    rest: [...(moved.length === 0 ? [] : [{ what: 'order' as const, before: listed(was), after: listed(will), leaves: moved }]), ...(other.length === 0 ? [] : [{ what: 'other' as const, before: [], after: [], leaves: other }])],
+    rest: [...(moved.length === 0 ? [] : [{ what: 'order' as const, before: listed(was), after: listed(will), leaves: moved }]), ...(other.length === 0 ? [] : [{ what: 'other' as const, before: undefined, after: undefined, leaves: other }])],
     turned: [],
   }
 }

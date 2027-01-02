@@ -8,7 +8,7 @@ import { Fragment, use, useMemo, useState } from 'react'
 import { Actors } from '../components/actor'
 import { useComing } from '../components/coming'
 import { Link } from '../components/link'
-import { rowId } from '../components/sentence'
+import { rowId } from '../components/drawn'
 import { WhoPicker } from '../components/rule-value'
 import { Alert, AlertDescription } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
@@ -20,11 +20,11 @@ import { PersonContext, ruleDraftsBeside } from '../logic/drafts'
 import { FactsContext, oneOf, titleOf } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { REQUEST, type Role, VOTE, blindIn, draftsInto, mayMake, whatIs } from '../logic/rule-also'
+import { REQUEST, type Role, VOTE, blindIn, draftsInto, mayMake } from '../logic/rule-also'
 import { partsOfLine, waitsIn } from '../logic/rule-edit'
 import { RULES, editOfRule, readInForce } from '../logic/rule-read'
-import { type Place, anyOf, plain, rowsIn } from '../logic/words'
-import { LetThemSee, type PartProps, Small, doing, useNaming } from './rule-parts'
+import { type Place, rowsIn } from '../logic/words'
+import { LetThemSee, type PartProps, Small, doing } from './rule-parts'
 
 /** By what name a request calls these actions of a resource: `approve_invoice`. */
 export const operationsOf = (page: ResourcePage, actions: readonly string[] | undefined): readonly string[] => [...page.operations.values()].filter(({ name }) => actions?.includes(name) === true).map(({ id }) => id)
@@ -76,15 +76,11 @@ function Ready({ changes, table, i, place, line: key, does, operations, asker, g
   const person = use(PersonContext)
   const facts = use(FactsContext)
   const { resource, terms, actions, onAway } = changes
-  const { called } = useNaming(changes)
   const [fault, setFault] = useState<string>()
   const [busy, setBusy] = useState(false)
   const one = terms.oneOf(resource)
-  const what = { action: doing(does), one, a: plain(anyOf(one)) }
-  const line = (id: string, role: Role) => {
-    const name = called(id)
-    return id === '' ? [] : [{ role, id, operations, title: name === undefined ? undefined : t(`yes.title-${role}`, { who: name, what: whatIs(operations) }) }]
-  }
+  const what = { what: `${doing(does)} · ${one}`, one }
+  const line = (id: string, role: Role) => (id === '' ? [] : [{ role, id, operations }])
   const rules = [
     { into: REQUEST, lines: [...line(asker, 'asks'), ...line(giver, 'sees')] },
     { into: VOTE, lines: [...line(giver, 'gives'), ...line(asker, 'hears')] },
@@ -158,7 +154,7 @@ function Alone({ actions, resource }: { actions: readonly string[]; resource: st
     <Alert role="note">
       <CircleAlert aria-hidden="true" className="text-warning" />
       <AlertDescription className="text-foreground wrap-anywhere">
-        <p>{t(may.asks !== 'owners' ? 'yes.alone-give' : may.gives !== 'owners' ? 'yes.alone-ask' : 'yes.alone', { action: doing(actions), a: plain(anyOf(oneOf(facts, resource))) })}</p>
+        <p>{t(may.asks !== 'owners' ? 'yes.alone-give' : may.gives !== 'owners' ? 'yes.alone-ask' : 'yes.alone', { what: `${doing(actions)} · ${oneOf(facts, resource)}` })}</p>
         <p>
           {t('yes.alone-asks')} <Link to={may.pages.asks} className="inline-block py-0.5 underline underline-offset-4">{titleOf(facts, REQUEST)}</Link>. {t('yes.alone-gives')} <Link to={may.pages.gives} className="inline-block py-0.5 underline underline-offset-4">{titleOf(facts, VOTE)}</Link>.
         </p>

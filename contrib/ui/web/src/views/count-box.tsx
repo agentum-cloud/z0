@@ -2,32 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The box of a number that a rule works out: of which list, how many or the sum of a number of them, whose, and only which of them (logic/count.ts). Over it stands what it
-// is as a sentence, and beside it the number that comes out for somebody and a record, which the service says. Nothing of it is in the rule until it is put there.
+// is, and beside it the number that comes out for somebody and a record, which the service says. Nothing of it is in the rule until it is put there.
 import { Search } from 'lucide-react'
 import { type ReactNode, use, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Actors } from '../components/actor'
 import { Choices } from '../components/choices'
 import { Fault } from '../components/fault'
 import { useTerms } from '../components/rule'
-import { Line } from '../components/sentence'
+import { Draw } from '../components/drawn'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { NativeSelect, NativeSelectOption } from '../components/ui/native-select'
 import { Skeleton } from '../components/ui/skeleton'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { who } from '../logic/actors'
 import { useCatalogue, useReadablesOf } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { WROTE, bareOf, calledName, isChange } from '../logic/condition'
-import { ANYBODY, type Between, type Countable, type Counting, NO_COUNT, type Whose, betweenAfter, countableOf, foundIn, holesIn, inDigits, inNames, isOfEach, isTaken, neutralName, openInCount, questionOfNumber, readBy, equalTo, readOf, stepsOf, titleOfWhose, valueOfCounting, withCounting, wordsOfCounting } from '../logic/count'
+import { ANYBODY, type Between, type Countable, type Counting, NO_COUNT, type Whose, betweenAfter, countableOf, foundIn, holesIn, inDigits, inNames, isOfEach, isTaken, neutralName, openInCount, questionOfNumber, readBy, equalTo, readOf, stepsOf, titleOfWhose, valueOfCounting, withCounting, drawnCounting } from '../logic/count'
 import { FactsContext, allOf } from '../logic/facts'
 import { numberText } from '../logic/fields'
-import { idsOfNotes } from '../logic/rule'
+import { idsIn } from '../logic/rule'
 import { ACTION, addCondition, isBlank, isUnsaid, literalAt, partsOfLine, piecesIn, putAt, sameTable } from '../logic/rule-edit'
 import { wouldSave } from '../logic/rule-save'
 import { isWhole } from '../logic/trial'
-import { MADE, type Place, inputsIn, label as labelIn, placeIn, placesOf, quotedNames } from '../logic/words'
+import { MADE, type Place, inputsIn, label as labelIn, placeIn, placesOf } from '../logic/words'
 import { type Control, type WriteMethod, canonicalJson } from '../sdk'
 import { Adds, Pieces, type Whole, WholeContext } from './condition-parts'
 import { Asked, Option } from './rule-choice'
@@ -112,11 +112,11 @@ export function CountBox(props: CountProps) {
   const open = openInCount(counting)
   const value = useMemo(() => (list === undefined || openInCount(counting) !== undefined ? undefined : valueOfCounting(counting, list, table)), [counting, list, table])
   const scale = scaleOf(counting, all?.place)
-  const words = list === undefined ? undefined : wordsOfCounting(counting, list)
-  const ids = useMemo(() => (words === undefined ? [] : idsOfNotes([{ name: '', said: '', words, is: '' }])), [words])
-  // (in one column the sentence is under the lists)
+  const drawn = list === undefined ? undefined : drawnCounting(counting, list)
+  const ids = useMemo(() => idsIn(drawn), [drawn])
+  // (in one column what it is stands under the lists)
   useEffect(() => {
-    if (counting.resource !== '') content.current?.querySelector('[data-sentence]')?.scrollIntoView({ block: 'nearest' })
+    if (counting.resource !== '') content.current?.querySelector('[data-drawn]')?.scrollIntoView({ block: 'nearest' })
   }, [counting.resource])
   const point = (to: string) => { content.current?.querySelector<HTMLElement>(`[data-part="${to}"] :is(input, button, select)`)?.focus() }
   async function put() {
@@ -132,7 +132,7 @@ export function CountBox(props: CountProps) {
     if (!said.ok && said.faults) setStopped(said.problem.errors?.map(({ detail }) => detail) ?? [])
     else onPut(withCounting(table, counting, list))
   }
-  // (the sentence stays over what scrolls, and what is reached by the keyboard comes to stand under it)
+  // (what it is stays over what scrolls, and what is reached by the keyboard comes to stand under it)
   const head = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const section = head.current?.closest('section')
@@ -158,10 +158,10 @@ export function CountBox(props: CountProps) {
           body: (
             <div className="flex min-w-0 flex-col gap-5">
               <div ref={head} className="z-10 -mx-4 -mt-4 bg-background px-4 pt-4 pb-2 @4xl:sticky @4xl:-top-4">
-                <div aria-live="polite" data-sentence className="rounded-lg border bg-muted p-3 text-base leading-7 wrap-anywhere">
-                  {words === undefined ? <p className="text-sm text-muted-foreground">{t(counting.resource === '' ? 'count.choose-list' : 'list.loading')}</p> : <ChangingContext value={undefined}><Line of={words} /></ChangingContext>}
-                  {words !== undefined && counting.whose === '' && <p className="text-sm text-muted-foreground">{t('count.whose-open')}</p>}
-                  {lines.length > 0 && <p className="pt-1 text-sm">{t('count.changes', { count: lines.length, names: quotedNames(lines) })}</p>}
+                <div aria-live="polite" data-drawn className="rounded-lg border bg-muted p-3 text-base leading-7 wrap-anywhere">
+                  {drawn === undefined ? <p className="text-sm text-muted-foreground">{t(counting.resource === '' ? 'count.choose-list' : 'list.loading')}</p> : <ChangingContext value={undefined}><Draw of={drawn} /></ChangingContext>}
+                  {drawn !== undefined && counting.whose === '' && <p className="text-sm text-muted-foreground">{t('count.whose-open')}</p>}
+                  {lines.length > 0 && <p className="pt-1 text-sm">{t('count.changes', { count: lines.length, names: listText(lines.map((one) => `“${one}”`)) })}</p>}
                 </div>
               </div>
               {list !== undefined && all !== undefined && (
@@ -348,7 +348,7 @@ function Said({ list, counting, ruled, actions, isRefusal, onChange }: PartOf & 
       {holes.map((name) =>
         name.from === 'judged' ? <p key={name.field}>{name.field === MADE ? t('count.hole-maker', { one }) : t('count.hole-judged', { one, name: labelIn(place, place.ruled, bareOf(name.field)) })}</p> : (
           <div key={name.field} role="note" className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
-            <p>{t('count.hole', { name: calledName(place, name).toLocaleLowerCase() })}</p>
+            <p>{t('count.hole', { name: calledName(place, name) })}</p>
             <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onChange({ only: addCondition(counting.only, 0, { field: name.field, ne: null }) }) }}>
               {t('count.only-with')}
             </Button>

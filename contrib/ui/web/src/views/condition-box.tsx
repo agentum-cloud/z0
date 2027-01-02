@@ -10,7 +10,7 @@ import { Actors } from '../components/actor'
 import { useTerms, useTermsOf } from '../components/rule'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { Button } from '../components/ui/button'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { who } from '../logic/actors'
 import type { ResourcePage } from '../logic/catalogue'
 import { type Name, nameTurned, openedOf } from '../logic/condition'
@@ -19,7 +19,7 @@ import { type So, WHOLE, type When, questionOf, soOf, unseenIn } from '../logic/
 import { idsOfTable } from '../logic/rule'
 import { BLANK, UNSAID, addCondition, groupIn, isBlank, isUnsaid, literalAt, partsOfLine, piecesIn, putAt, rowAt, sameTable, settled } from '../logic/rule-edit'
 import { isWhole } from '../logic/trial'
-import { type Terms, actionWords, joined, placeIn, placesOf, plain, tableWords } from '../logic/words'
+import { type Terms, actionNames, placeIn, placesOf, tableWords } from '../logic/words'
 import { type Control, type PermissionAnswer, type WriteMethod, canonicalJson } from '../sdk'
 import { Adds, IsSo, Names, Pieces, type Whole, WholeContext } from './condition-parts'
 import { CountBox } from './count-box'
@@ -198,7 +198,7 @@ function Box({ boxed, i, base, name, rule, resource, names, actions, operations,
     onOpen: (at) => { onChange({ ...boxed, at }); if (at !== undefined) setAim({ at }) },
     onTable: change,
   }
-  const about = acts === undefined ? '' : plain(joined(actionWords(acts.names), 'or'))
+  const about = acts === undefined ? '' : listText(actionNames(acts.names), 'or')
   return (
     <Actors ids={ids}>
       <WholeContext value={whole}>

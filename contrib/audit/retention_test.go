@@ -161,9 +161,21 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 	const request = `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, authors, expires_at, status)
 		VALUES ($1, 1, now(), now(), 'delete', $2, $3, $4::jsonb, '[]', now() + interval '1 day', 'pending')`
 	named, byInput, unrelated := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"
+	const ofNamed, ofUnrelated = "00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000b3"
 	exec(request, named, "order", id, `{"title":"SECRET-ONE"}`)
 	exec(request, byInput, "line", nil, `{"order_id":"`+id+`","memo":"SECRET-TWO"}`) // Line.order_id is a reference to an order
 	exec(request, unrelated, "order", other, `{"title":"SECRET-OTHER"}`)
+	exec(`UPDATE approval_requests SET reason = 'SECRET-WHY'`)
+	const vote = `INSERT INTO approvals (id, version, created_at, updated_at, approval_request_id, verdict, reason, by_author) VALUES ($1, 1, now(), now(), $2, 'approve', 'SECRET-VOTE', false)`
+	exec(vote, ofNamed, named)
+	exec(vote, ofUnrelated, unrelated)
+	for _, id := range []string{ofNamed, ofUnrelated} {
+		exec(`INSERT INTO audits (id, version, created_at, updated_at, resource, record_id, record_version, op, changes) VALUES (gen_random_uuid(), 1, now(), now(), 'approval', $1, 1, 'create', '{"reason":"SECRET-VOTE","verdict":"approve"}')`, id)
+	}
+	for _, id := range []string{named, unrelated} { // a trail that keeps the requests in rows of its own
+		exec(`INSERT INTO audits (id, version, created_at, updated_at, resource, record_id, record_version, op, changes)
+			VALUES (gen_random_uuid(), 1, now(), now(), 'approval_request', $1, 1, 'create', '{"input":{"title":"SECRET-TRAIL"},"reason":"SECRET-WHY","operation":"delete"}')`, id)
+	}
 	for _, run := range []struct{ id, record, input string }{
 		{"00000000-0000-4000-8000-0000000000a1", id, `{"amount":"SECRET-RUN"}`},
 		{"00000000-0000-4000-8000-0000000000a2", other, `{"amount":"SECRET-OTHER-RUN"}`},
@@ -185,7 +197,22 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 		}
 		return s
 	}
+	trail := func(id string) string {
+		return text(`SELECT changes::text FROM audits WHERE resource IN ('approval_request', 'approval') AND record_id = $1 AND op = 'create'`, id)
+	}
+	const kept, masked = `{"input": {"title": "SECRET-TRAIL"}, "reason": "SECRET-WHY", "operation": "delete"}`, `{"input": {"changed": true}, "reason": {"changed": true}, "operation": "delete"}`
+	const keptVote, maskedVote = `{"reason": "SECRET-VOTE", "verdict": "approve"}`, `{"reason": {"changed": true}, "verdict": "approve"}`
+	named_, ofNamed_ := masked, maskedVote
+	if text(`SELECT (to_regclass('public.z0_installation') IS NOT NULL)::text`) == "true" { // (on two logins no trail has a request)
+		named_, ofNamed_ = kept, keptVote
+	}
 	for _, c := range []struct{ what, got, want string }{
+		{"the reasons that are left", text(`SELECT string_agg(id::text, ',') FROM approval_requests WHERE reason IS NOT NULL`), unrelated},
+		{"the reasons of votes that are left", text(`SELECT string_agg(id::text, ',') FROM approvals WHERE reason IS NOT NULL`), ofUnrelated},
+		{"the trail of a vote on it", trail(ofNamed), ofNamed_},
+		{"the trail of a vote on another", trail(ofUnrelated), keptVote},
+		{"the trail of the request of the record", trail(named), named_},
+		{"the trail of another request", trail(unrelated), kept},
 		{"an approval request of the record", text(`SELECT input::text FROM approval_requests WHERE id = $1`, named), `{"title": {"changed": true}}`},
 		{"an approval request that names its id", text(`SELECT input::text FROM approval_requests WHERE id = $1`, byInput), `{"memo": {"changed": true}, "order_id": {"changed": true}}`},
 		{"a run of the record", text(`SELECT input::text FROM flow_runs WHERE record_id = $1`, id), `{"amount": {"changed": true}}`},

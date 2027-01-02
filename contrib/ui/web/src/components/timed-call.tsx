@@ -4,7 +4,7 @@
 // Compose a wait and its timeout action in the same definition as the version form.
 // The catalogue supplies the state transitions and says what a flow may do. Only the author can grant the flow permission.
 import { useId, useMemo, useRef, useState } from 'react'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { calledAction } from '../logic/approvals'
 import { type Catalogue, type ResourcePage, useAskAgain, useCatalogue, useResource } from '../logic/catalogue'
 import { durationText } from '../logic/duration'
@@ -12,7 +12,7 @@ import { fieldLabel, member, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { heldOf, taken } from '../logic/rule-edit'
 import { RULES, readChoice, unreadOf } from '../logic/rule-read'
-import { calledIn, duration, isObject, joined, plain, rowsIn } from '../logic/words'
+import { calledIn, duration, isObject, rowsIn } from '../logic/words'
 import { type Hypermedia, type TimedCall, canonicalJson, inspectTimedCall, timedCallDefinition } from '../sdk'
 import { Several } from './choices'
 import { DurationInput } from './duration-input'
@@ -28,7 +28,7 @@ const SPAN = { at: '', is: 'span' } as const
 /** The longest that the engine waits (MaxWait of internal/flow). */
 const LONGEST = 90 * 86_400_000
 const read = (hm: Hypermedia, path: string, signal: AbortSignal) => hm.get(path, { signal })
-const either = (names: readonly string[]): string => plain(joined(names.map((name) => [name]), 'or'))
+const either = (names: readonly string[]): string => listText(names, 'or')
 
 /** What is wrong with how long it waits, and the milliseconds where nothing is. */
 function waitOf(timeout: string): { readonly ms: number; readonly fault?: string } {
@@ -204,7 +204,7 @@ function Builder({ plan, set }: { plan: TimedCall; set: (plan: TimedCall) => voi
             {call !== undefined && left.length > 0 && (
               <div role="note" className="space-y-2 rounded-lg border border-warning/50 bg-warning/10 p-3">
                 <p>{t('timed.left', { action: calledAction(call.name), states: either(left.map(words)) })}</p>
-                {more.length > 0 && <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 bg-background whitespace-normal" onClick={() => { part.current?.focus(); endsAt([...plan.until, ...more]) }}>{t('timed.add', { states: plain(joined(more.map((state) => [words(state)]), 'and')) })}</Button>}
+                {more.length > 0 && <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 bg-background whitespace-normal" onClick={() => { part.current?.focus(); endsAt([...plan.until, ...more]) }}>{t('timed.add', { states: listText(more.map(words)) })}</Button>}
               </div>
             )}
             <p>{t('timed.permission')}</p>

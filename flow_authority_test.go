@@ -2691,7 +2691,7 @@ func TestFlowRequirementsIncludePreRunReads(t *testing.T) {
 		}
 		seen := map[string]bool{}
 		for _, r := range report.Requirements {
-			if r.Resource == "receipt" && r.Phase == "before" && r.Verdict == "allowed" && r.Reason != "" && strings.Contains(strings.Join(r.Fields, ","), "due_date") {
+			if r.Resource == "receipt" && r.Phase == "before" && r.Verdict == "allowed" && r.Reason == "every_record" && strings.Contains(strings.Join(r.Fields, ","), "due_date") {
 				seen[r.Operation] = true
 			}
 		}
@@ -2968,16 +2968,24 @@ func init() {
 }
 
 type flowNeed struct {
-	Resource, Phase, Operation, Verdict, Reason string
-	Fields                                      []string
+	Resource, Phase, Operation, Verdict, Reason, Field string
+	Fields, From                                       []string
 }
 
+// flowNeeds is the report of a version. Each line says why by a code of its verdict, and names the field that a step moves, and where that starts,
+// only where the code speaks of them.
 func flowNeeds(t *testing.T, w *flowWorld, vid string) []flowNeed {
 	t.Helper()
 	c, _, b := w.as(tableOwnerActor, "POST", "/flow_versions/"+vid+"/requirements", "{}")
 	var a struct{ Requirements []flowNeed }
 	if c != 200 || json.Unmarshal([]byte(b), &a) != nil {
 		t.Fatal(c, b)
+	}
+	codes := map[string][]string{"allowed": {"every_record", "field_changes", "field_from"}, "denied": {"refused"}, "unknown": {"each_record", "unseen"}}
+	for _, n := range a.Requirements {
+		if !slices.Contains(codes[n.Verdict], n.Reason) || (n.Field != "") != strings.HasPrefix(n.Reason, "field_") || (len(n.From) > 0) != (n.Reason == "field_from") || (n.Reason == "unseen") != (n.Resource == "") {
+			t.Fatalf("a line whose reason does not go with it: %+v", n)
+		}
 	}
 	return a.Requirements
 }
@@ -2999,13 +3007,13 @@ func TestRequirementsOfHooksReferencesAndCascades(t *testing.T) {
 		activate(t, w.app, "", StampedBill{}, flowRow(`"get","pay"`))
 		activate(t, w.app, "", RefundLine{}, flowRow(`"get","create"`))
 		activate(t, w.app, "", Refund{}, flowRow(`"pay","delete","get"`))
-		check := func(resource, op, want, reason string) {
+		check := func(resource, op, want, from string) {
 			t.Helper()
 			report := flowNeeds(t, w, vid)
 			if !slices.ContainsFunc(report, func(n flowNeed) bool {
-				return n.Resource == resource && n.Operation == op && n.Verdict == want && strings.Contains(n.Reason, reason)
+				return n.Resource == resource && n.Operation == op && n.Verdict == want && (from == "" || n.Reason == "field_from" && n.Field == "status" && slices.Equal(n.From, []string{from}))
 			}) {
-				t.Errorf("missing %s %s %s %s in %+v", resource, op, want, reason, report)
+				t.Errorf("missing %s %s %s %s in %+v", resource, op, want, from, report)
 			}
 		}
 		check("stamped_bill", "pay", "unknown", "")

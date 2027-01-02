@@ -1060,7 +1060,13 @@ func TestRoleMatrixOnPostgres18(t *testing.T) {
 	none(b, "UPDATE public.approvals SET deleted_at=now() WHERE approval_request_id IN (SELECT id FROM public.approval_requests WHERE control)")
 	denied(b, "UPDATE public.approval_requests SET resource='flow_task' WHERE NOT control")
 	denied(b, "UPDATE public.approvals SET approval_request_id=(SELECT id FROM public.approval_requests WHERE control LIMIT 1)")
+	must(c, "UPDATE public.approval_requests SET reason='x'")
+	must(c, "UPDATE public.approvals SET reason='x'")
 	must(b, "SELECT * FROM public.z0_mask(ARRAY(SELECT id FROM public.approval_requests))")
+	var left, all int // (of the requests and of their votes, those of a rule too, which the business login may not write itself)
+	if err := c.QueryRow(ctx, "SELECT count(reason), count(*) FROM (SELECT reason FROM public.approval_requests UNION ALL SELECT reason FROM public.approvals) r").Scan(&left, &all); err != nil || left != 0 || all < 4 {
+		t.Errorf("after the mask %d of %d requests and votes have their reason: %v", left, all, err)
+	}
 	const plant = "INSERT INTO public.z0_idempotency VALUES ('ann','taken','a','b',now(),"
 	denied(b, plant+"true)")
 	must(b, plant+"false)")

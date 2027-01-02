@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseJson } from '../sdk'
 
-const ROOT = new URL('../../../../../', import.meta.url).pathname
+const ROOT = join(process.cwd(), '../../..')
 
 /** Every file of JSON of a folder that is written, not made. */
 function files(folder: string): string[] {

@@ -9,7 +9,7 @@ import type { Operation, Readable } from './catalogue'
 import { UUID, spaced, words } from './fields'
 import { refOptions } from './refs'
 import { NO_TIME, UNSAID, literalAt, partsOfLine, rowAt, sameTable } from './rule-edit'
-import { type Atom, type Kind, type Place, type Spot, type Terms, comparisonWords, duration, inputsIn, inputsOf, isObject, label, operand, plain, reference, shape } from './words'
+import { type Atom, type Kind, type Place, type Spot, type Terms, duration, inputsIn, inputsOf, isObject, label, nameWords, operand, plain, shape } from './words'
 
 /** Where a name comes from: the record, as it is, before the change and after it; whoever asks; the way they ask; and what the rule works out. */
 export const FROM = ['record', 'old', 'new', 'who', 'how', 'counted'] as const
@@ -107,13 +107,15 @@ export function calledName(place: Place, { field, from }: Name): string {
     const said = t(key)
     return said === key ? words(name) : said
   }
-  const said = label(place, place.resource, name, true)
-  return said.charAt(0).toLocaleUpperCase() + said.slice(1)
+  return label(place, place.resource, name)
 }
 /** The same where no heading stands over it: "Amount, before the change". */
 export const calledAlone = (place: Place, name: Name): string => (name.from === 'old' || name.from === 'new' ? t(`read.in-${name.from}`, { name: calledName(place, name) }) : calledName(place, name))
-/** The same inside a sentence: "its amount", "the one who asks". */
-export const saidName = (place: Place, { field }: Name): string => plain(field.startsWith('$') ? reference(place, field) : [place.counted ? t('words.the', { one: label(place, place.resource, field) }) : t('words.its', { field: label(place, place.resource, field) })])
+/** What it is called on the other side, where it is beside other things: "Amount", "The one who asks". */
+export function saidName(place: Place, { field }: Name): string {
+  const [, slot = '', name = ''] = /^(?:(\$\w+)\.)?(\w+)$/.exec(field) ?? []
+  return plain(nameWords(place, slot, name))
+}
 
 // ---- The comparisons
 
@@ -151,12 +153,13 @@ export const comparedIn = (names: readonly Name[], place: Place): readonly Name[
 export const isSameWay = (a: Way, b: Way): boolean => a.op === b.op && 'whole' in a === 'whole' in b && sameTable(a.whole, b.whole)
 
 const isList = (op: string): boolean => op === 'in' || op === 'not_in'
-/** The words of a comparison, for a choice of them. Of a number that is counted they are those of its sentence. */
-export function wayWords(place: Place, { field, kind, from }: Name, way: Way): string {
-  if (from === 'counted' && NUMBERS.has(kind) && ORDERED.includes(way.op) && !('whole' in way)) return t(`count.way-${way.op}`)
-  const [, slot = '', name = ''] = /^(?:(\$\w+)\.)?(\w+)$/.exec(field) ?? []
-  const right = 'whole' in way ? way.whole : isList(way.op) ? ['', ''] : ''
-  return comparisonWords(place, { slot, name, op: way.op, right }, kind, 'whole' in way)
+/** What a comparison is called, for a choice of them. */
+export function wayWords({ field, kind }: Name, { op, ...way }: Way): string {
+  const isLater = (kind === 'time' || kind === 'date') && /^[gl]t/.test(op)
+  if (!('whole' in way)) return t(`way.${isLater ? 'time-' : ''}${op.replace('_', '-')}`)
+  const { whole } = way
+  if (whole === null) return t(op === 'eq' ? 'way.empty' : 'way.filled')
+  return typeof whole === 'boolean' ? t(whole ? 'value.yes' : 'value.no') : t(`way.${field === '$actor.via' ? '' : sameTable(whole, ME) ? 'wrote-' : 'wrote-both-'}${op}`)
 }
 
 // ---- The other side
@@ -289,7 +292,7 @@ export function nameTurned(node: unknown, name: Name, names: readonly Name[], pl
 export function valueWords(place: Place, { field, kind, among }: Name, value: string): string {
   if (field === '$request.scopes' || field === '$request.handler') return value
   const list = field === '$request.token' ? 'token' : field === '$request.kind' || bareOf(field) === 'created_kind' ? 'kind' : undefined
-  const said = plain(operand(place, place.resource, value, list === undefined ? { field: { name: bareOf(field), type: kind, options: among ?? [] } } : { list }))
+  const said = plain(operand(place, value, list === undefined ? { field: { name: bareOf(field), type: kind, options: among ?? [] } } : { list }))
   return said.charAt(0).toLocaleUpperCase() + said.slice(1)
 }
 

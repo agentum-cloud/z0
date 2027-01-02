@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A line of a permission as the four cells of a table: who, whether they may, what, and when. Each condition of the line is in one cell by its place, as a card of a few words
-// where that is all it says, and else under "Advanced", which has the whole sentence of it: no line reads as if it said less than it does. Every page that draws a line draws
+// where that is all it says, and else under "Advanced", which has all of it: no line reads as if it said less than it does. Every page that draws a line draws
 // these cells, and what is chosen in one of them takes the place of its conditions and of nothing else.
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { type Names, who as whoIs } from './actors'
-import { spaced } from './fields'
+import { capital, spaced } from './fields'
 import type { People } from './templates'
 import { ACTION, UNSAID, addCondition, groupIn, isBlank, isYes, literalAt, partsOfLine, putAt, rowAt, sameTable, takeAt, valuesOf, waitsIn, withActions, withEffect, withInput, withoutLeft } from './rule-edit'
-import { type Atom, type Phrase, type Place, actionWords, besideOf, bold, edgesOf, extrasIn, fieldWord, inputsIn, isObject, joined, label, notesOf, operand, ownIds, phrase, plain, rowsIn, sentence, shape, wantsIn } from './words'
+import { type Atom, type Drawn, type Note, type Place, type Words, actionNames, comparison, edgesOf, extrasIn, fieldWord, inputsIn, isObject, label, listed, notesOf, operand, ownIds, rowsIn, says, shape, treeOf, wantsIn, wordsIn } from './words'
 
 export const ME = { ref: '$actor.id' }
 /** Who asks, with the agents and the apps they act through. */
@@ -142,22 +142,21 @@ export function piecesOf(table: unknown, i: number): readonly Piece[] {
 
 // ---- What a cell says
 
-/** One thing that a cell says: the words of it, and all of it where the words are short for more. */
+/** One thing that a cell says: a few words, and all of it where those are short for more. */
 export interface Tag {
   readonly key: string
   /** The first of a cell, in the large; what stands small under it; a card; the door to what no card says; and that there is none. */
   readonly look: 'main' | 'small' | 'tag' | 'advanced' | 'none'
-  readonly says: Phrase
-  readonly full?: Phrase
+  readonly says: Drawn
+  readonly full?: Drawn
   /** It is said of a person alone: of these ids, where all of them are flows, it is not. */
   readonly ofPeople?: readonly string[]
 }
 export type Cells = Readonly<Record<Cell, readonly Tag[]>>
 export const CELLS = ['who', 'may', 'does', 'when'] as const satisfies readonly Cell[]
 
-export const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
 /** An action as a rule says it: "Open", "Approve". */
-export const calledAction = (name: string): string => capital(plain(actionWords([name])[0] ?? [spaced(name)]))
+export const calledAction = (name: string): string => capital(actionNames([name])[0] ?? spaced(name))
 /** The actions of z0 that are one choice where both are there. */
 const PAIRS = [['get', 'list'], ['patch', 'update']] as const
 /** These actions as the choices that they are: each by itself, and two that are one together, where the first of them stands. */
@@ -171,17 +170,13 @@ export const calledChoice = ([name = '', more]: readonly string[]): string => (m
 /** Whose a record is, as a card: who wrote it in any way, or who made it and no more. */
 export const calledOwn = (is: 'own' | 'not-own', node: unknown): string => t(`cell.${is}${JSON.stringify(node).includes('"$request.writers"') ? '' : '-made'}`)
 
-/** A comparison as a card: "Amount > 1,000", "Status before: New". What is still to be said is left open. */
-function cardWords(place: Place, { slot, name, op, right }: Atom): Phrase {
-  const bare = capital(label(place, place.resource, name, true))
-  const field = slot === '' ? bare : t(`cell.in-${slot.slice(1)}`, { field: bare })
-  if (right === null) return [t(op === 'eq' ? 'cell.empty' : 'cell.filled', { field })]
-  const values = listOf(right).filter((one) => !isBlank(one))
-  const value = values.length === 0 ? [t('cell.open')] : joined(values.map((one) => operand(place, place.resource, one, besideOf(place, place.resource, name))), 'or')
-  return phrase(`cell.${op === 'in' ? 'eq' : op === 'not_in' ? 'ne' : op}`, { field, value })
+/** A comparison as a card; `orNone`: what has no value is so too. */
+function cardOf(place: Place, node: unknown, isOrNone = false): Drawn {
+  const card = treeOf(place, node)
+  return isOrNone && card.kind === 'is' ? { ...card, value: [...card.value, `, ${t('cell.or-none')}`] } : card
 }
 
-const kindsOf = (values: readonly unknown[]): Phrase => joined(values.map((kind) => phrase(`words.kind-${String(kind)}`)), 'or')
+const kindsOf = (values: readonly unknown[]): string => listText(values.map((kind) => t(`words.kind-${String(kind)}`)), 'or')
 const ids = (node: unknown): readonly string[] => valuesIn(node).filter((one) => typeof one === 'string')
 const valuesIn = (node: unknown): readonly unknown[] => listOf(atomOf(node)?.right)
 /** The ids of whom a line names, in the one condition that says for whom it is. */
@@ -189,20 +184,23 @@ export const namedBy = (pieces: readonly Piece[]): readonly string[] => pieces.f
 /** The ids of whom a line leaves out. */
 export const leftOutBy = (pieces: readonly Piece[]): readonly string[] => pieces.flatMap(({ node, is }) => (is === 'but' && atomOf(node)?.name === 'id' ? ids(node) : []))
 
-function whoWords(place: Place, table: unknown, { node, is }: Piece): Phrase {
+function whoWords(place: Place, table: unknown, { node, is }: Piece): Words {
   const atom = atomOf(node)
   if (is === 'present') return [t('cell.signed-in')]
   const list = is === 'subject' ? listIn(table, node) : undefined
   if (list !== undefined) {
     const inside = { ...place, resource: list.resource, counted: true }
     const isPlain = list.edge === 'id' || edgesOf(inside, list.resource).filter(({ to }) => place.terms.acts(to)).length === 1
-    return joinedBy([[t('name.list', { list: place.terms.many(list.resource) })], ...(isPlain ? [] : [[t('cell.by', { field: label(inside, list.resource, list.edge, true) })]]), ...list.only.map((one) => cardWords(inside, one))])
+    const more = [...(isPlain ? [] : [[t('cell.by', { field: label(inside, list.resource, list.edge) })]]), ...list.only.map((one) => wordsIn(comparison(inside, one)))]
+    return [t('name.list', { list: place.terms.many(list.resource) }), ...more.flatMap((one): Words => [' · ', ...one])]
   }
   if (atom?.name === 'owner') return [t(is === 'subject' ? 'name.owners' : 'cell.no-owner')]
-  const named = joined(valuesIn(node).map((one) => operand(place, place.resource, one, { who: true })), 'or')
-  return is === 'but' ? phrase('cell.but', { who: named }) : named
+  const named = listed(valuesIn(node).map((one) => operand(place, one, { who: true })), 'or')
+  return is === 'but' ? [`${t('cell.but')}: `, ...named] : named
 }
-const joinedBy = (all: readonly Phrase[]): Phrase => all.flatMap((one, k): Phrase => (k === 0 ? one : [' · ', ...one]))
+
+/** What no card says, by what kind of group it is and of how many, or as "Advanced" where it is none. */
+const behind = (key: string, full: Drawn): Tag => ({ key, look: 'advanced', says: says(full.kind === 'group' ? t(`cell.${full.how}-of`, { n: full.of.length }) : t('cell.advanced')), full })
 
 /** The cells of the `i`th line. `place`: of the lines of the table. */
 export function cellsOf(table: unknown, i: number, place: Place): Cells {
@@ -210,34 +208,34 @@ export function cellsOf(table: unknown, i: number, place: Place): Cells {
   const then = isObject(row['then']) ? row['then'] : {}
   const pieces = piecesOf(table, i)
   const of = (...some: readonly Piece['is'][]) => pieces.filter(({ is }) => some.includes(is))
-  const advanced = (cell: Cell): readonly Tag[] => pieces.filter((one) => one.cell === cell && one.is === 'advanced').map(({ at, node }) => ({ key: at, look: 'advanced', says: [t('cell.advanced')], full: sentence(place, node) }))
+  const advanced = (cell: Cell): readonly Tag[] => pieces.filter((one) => one.cell === cell && one.is === 'advanced').map(({ at, node }) => behind(at, treeOf(place, node)))
   const isAllow = then['effect'] === 'allow'
-  const open = (at: string, key = 'cell.still'): Tag => ({ key: at, look: 'none', says: [t(key)] })
+  const open = (at: string, key = 'cell.still'): Tag => ({ key: at, look: 'none', says: says(t(key)) })
 
   // who: whom it names, else all of a kind, else everybody; and never "everybody" alone where something else of it is under "Advanced"
   const [subject, how, nobody] = [of('subject')[0], of('how')[0], pieces.find(({ cell, is }) => cell === 'who' && is === 'open')]
   const kinds = atomOf(how?.node)
   const some = kinds === undefined ? [] : valuesIn(how?.node)
   const isUsual = comesIn(table, i) !== 'other'
-  const ofKind = kinds === undefined ? [] : phrase(isNot(kinds.op) ? 'cell.no-kind' : 'cell.of-kind', { kinds: kindsOf(some) })
+  const ofKind = says(...(kinds === undefined ? [] : [t(isNot(kinds.op) ? 'cell.no-kind' : 'cell.of-kind', { kinds: kindsOf(some) })]))
   const hidden = advanced('who')
   const first: readonly Tag[] = nobody !== undefined ? [open(nobody.at)]
-    : subject !== undefined ? [{ key: subject.at, look: 'main', says: whoWords(place, table, subject), ...(listIn(table, subject.node) === undefined ? {} : { full: sentence(place, subject.node) }) }]
+    : subject !== undefined ? [{ key: subject.at, look: 'main', says: says(...whoWords(place, table, subject)), ...(listIn(table, subject.node) === undefined ? {} : { full: treeOf(place, subject.node) }) }]
       : !isUsual && how !== undefined ? [{ key: how.at, look: 'main', says: ofKind }]
-        : hidden.length > 0 ? [] : [{ key: 'everybody', look: 'main', says: [t('name.everybody')] }]
+        : hidden.length > 0 ? [] : [{ key: 'everybody', look: 'main', says: says(t('name.everybody')) }]
   const ofPeople = subject === undefined ? [] : namedBy([subject])
   const comes: readonly Tag[] = how === undefined
-    ? !isAllow || nobody !== undefined ? [] : [{ key: 'how', look: 'small', says: [t('cell.any-kind')], ofPeople }]
-    : isUsual ? [{ key: how.at, look: 'small', says: [t(sameTable(how.node, IN_PERSON) ? 'cell.in-person' : 'cell.also-ai')] }]
+    ? !isAllow || nobody !== undefined || readsHow(pieces) ? [] : [{ key: 'how', look: 'small', says: says(t('cell.any-kind')), ofPeople }]
+    : isUsual ? [{ key: how.at, look: 'small', says: says(t(sameTable(how.node, IN_PERSON) ? 'cell.in-person' : 'cell.also-ai')) }]
       : first[0]?.key === how.at ? [] : [{ key: how.at, look: 'small', says: ofKind }]
-  const who = [...first, ...of('but', 'present').map((one): Tag => ({ key: one.at, look: 'small', says: whoWords(place, table, one) })), ...comes, ...(row['anonymous'] === true ? [{ key: 'anonymous', look: 'small', says: [t('cell.visitors')] } as const] : []), ...hidden]
+  const who = [...first, ...of('but', 'present').map((one): Tag => ({ key: one.at, look: 'small', says: says(...whoWords(place, table, one)) })), ...comes, ...(row['anonymous'] === true ? [{ key: 'anonymous', look: 'small', says: says(t('cell.visitors')) } as const] : []), ...hidden]
 
   const waits = waitsIn(table, i)
   const [yes] = of('yes')
   const n = yes === undefined ? undefined : wantsIn(place, yes.node)
   const may: readonly Tag[] = [
-    { key: 'effect', look: 'main', says: [t(waits ? 'cell.yes' : isAllow ? 'cell.allow' : 'cell.deny')] },
-    ...(yes === undefined ? [] : [n === undefined ? { key: yes.at, look: 'advanced', says: [t('cell.advanced')], full: sentence(place, yes.node) } as const : { key: yes.at, look: 'small', says: [t(n === '1' ? 'cell.one-yes' : 'cell.several-yes', { n })], full: sentence(place, yes.node) } as const]),
+    { key: 'effect', look: 'main', says: says(t(waits ? 'cell.yes' : isAllow ? 'cell.allow' : 'cell.deny')) },
+    ...(yes === undefined ? [] : [n === undefined ? behind(yes.at, treeOf(place, yes.node)) : { key: yes.at, look: 'small', says: says(t(n === '1' ? 'cell.one-yes' : 'cell.several-yes', { n })), full: treeOf(place, yes.node) } as const]),
     ...advanced('may'),
   ]
 
@@ -247,29 +245,28 @@ export function cellsOf(table: unknown, i: number, place: Place): Cells {
   const fields = then['fields']
   const does: readonly Tag[] = [
     ...(acts !== undefined && named.length === 0 ? [open(acts.at)] : []),
-    ...choicesIn(named).map((names): Tag => ({ key: `does ${names.join(' ')}`, look: 'tag', says: bold(calledChoice(names)) })),
-    ...(acts !== undefined ? [] : except !== undefined ? [{ key: except.at, look: 'tag', says: phrase('cell.anything-but', { actions: joined(choicesIn(valuesIn(except.node).map(String)).map((names) => bold(calledChoice(names))), 'or') }) } as const] : below.length > 0 ? [] : [{ key: 'anything', look: 'tag', says: bold(t('line.anything')) } as const]),
-    ...(Array.isArray(fields) ? [{ key: 'fields', look: 'small', says: phrase('cell.fields', { fields: joined(fields.map((name) => [fieldWord(place.terms.fieldsOf(place.ruled), String(name))]), 'and') }) } as const] : []),
+    ...choicesIn(named).map((names): Tag => ({ key: `does ${names.join(' ')}`, look: 'tag', says: says(calledChoice(names)) })),
+    ...(acts !== undefined ? [] : except !== undefined ? [{ key: except.at, look: 'tag', says: says(t('cell.anything-but', { actions: listText(choicesIn(valuesIn(except.node).map(String)).map(calledChoice), 'or') })) } as const] : below.length > 0 ? [] : [{ key: 'anything', look: 'tag', says: says(t('line.anything')) } as const]),
+    ...(Array.isArray(fields) ? [{ key: 'fields', look: 'small', says: says(t('cell.fields', { fields: listText(fields.map((name) => fieldWord(place.terms.fieldsOf(place.ruled), String(name)))) })) } as const] : []),
     ...below,
   ]
 
   const cards = pieces.filter(({ cell, is }) => cell === 'when' && is !== 'advanced').map(({ at, node, is }): Tag => {
     if (is === 'open') return open(at, 'line.open-which')
-    if (is === 'own' || is === 'not-own') return { key: at, look: 'tag', says: bold(calledOwn(is, node)), full: sentence(place, node) }
+    if (is === 'own' || is === 'not-own') return { key: at, look: 'tag', says: says(calledOwn(is, node)), full: treeOf(place, node) }
     const none = orNone(node)
-    const atom = atomOf(none?.node ?? node)
-    return { key: at, look: 'tag', says: atom === undefined ? sentence(place, node) : none === undefined ? cardWords(place, atom) : phrase('cell.or-none', { what: cardWords(place, atom) }) }
+    return { key: at, look: 'tag', says: cardOf(place, none?.node ?? node, none !== undefined) }
   })
-  const rest = [...cards, ...advanced('when'), ...extrasIn(row).map((full, k): Tag => ({ key: `extra ${String(k)}`, look: 'advanced', says: [t('cell.advanced')], full }))]
-  return { who, may, does, when: rest.length === 0 ? [{ key: 'always', look: 'none', says: [t('cell.always')] }] : rest }
+  const rest = [...cards, ...advanced('when'), ...extrasIn(row).map((full, k) => behind(`extra ${String(k)}`, says(...full)))]
+  return { who, may, does, when: rest.length === 0 ? [{ key: 'always', look: 'none', says: says(t('cell.always')) }] : rest }
 }
 
 /** What of a cell is said of these people: how somebody comes is not said of a flow. */
 export const saidOf = (tags: readonly Tag[], names: Names): readonly Tag[] => tags.filter(({ ofPeople = [] }) => ofPeople.length === 0 || !ofPeople.every((id) => names(whoIs(id)).isFlow === true))
-/** What a cell says where nothing of it is behind a press: what is under "Advanced" is spelled out. */
-export const spelled = ({ look, says, full }: Tag): Phrase => (look === 'advanced' && full !== undefined ? phrase('cell.advanced-says', { what: full }) : says)
+/** What a cell says where nothing of it is behind a press: what is under "Advanced" stands there whole. */
+export const spelled = ({ look, says: short, full }: Tag): Drawn => (look === 'advanced' && full !== undefined ? full : short)
 /** What the numbers are that the whole of a tag calls by their names. */
-export const notesOfTag = (place: Place, { full }: Tag) => (full === undefined ? [] : notesOf(place, full))
+export const notesOfTag = (place: Place, { full }: Tag): readonly Note[] => notesOf(place, full)
 
 // ---- What is chosen in a cell
 
@@ -285,6 +282,8 @@ function replaced(table: unknown, i: number, is: (piece: Piece) => boolean, node
 
 const named = (field: string, some: readonly string[], [one, many]: readonly [string, string] = ['eq', 'in']) => ({ field, ...(some.length > 1 ? { [many]: some } : { [one]: some[0] ?? UNSAID }) })
 
+/** Whether a condition that no card says reads how they come: the line then says something of it, and that they come in any way is not so. */
+export const readsHow = (pieces: readonly Piece[]): boolean => pieces.some(({ node, is }) => is === 'advanced' && JSON.stringify(node).includes('"$request.kind"'))
 /** How whoever a line is for comes, where it says it in one of the two usual ways. */
 export function comesIn(table: unknown, i: number): 'alone' | 'also' | 'any' | 'other' {
   const how = piecesOf(table, i).find(({ is }) => is === 'how')?.node

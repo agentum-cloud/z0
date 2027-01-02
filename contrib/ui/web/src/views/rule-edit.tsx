@@ -5,7 +5,7 @@
 // card says (condition-box.tsx). What comes of it is another version, which changes nothing until it is put in force on its own page. What was changed is kept in the tab until it is
 // saved or thrown away (logic/drafts.ts).
 import { CircleAlert, LoaderCircle, Lock, Save, Undo2, Users } from 'lucide-react'
-import { type RefObject, use, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type RefObject, use, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { Actors, Id } from '../components/actor'
 import { Fault } from '../components/fault'
@@ -14,7 +14,7 @@ import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
 import { Bars, DifferenceOf, useDifference, useTermsOf } from '../components/rule'
-import { hashNow, onHash, rowId } from '../components/sentence'
+import { hashNow, onHash, rowId } from '../components/drawn'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
@@ -31,7 +31,6 @@ import { PersonContext, type RuleDraft, keepRuleDraft, ruleDraftOf } from '../lo
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { type Owned, renamed } from '../logic/line-names'
 import { type Asked, type Fresh, freshened, openLine as withOpenLine } from '../logic/questions'
 import { piecesOf } from '../logic/cells'
 import { idsOfTable } from '../logic/rule'
@@ -40,7 +39,7 @@ import { addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, p
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
 import { wouldSave } from '../logic/rule-save'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
-import { isObject, placesOf, rowsIn, tableWords } from '../logic/words'
+import { type Held, headOf, isObject, placesOf, rowsIn, tableWords } from '../logic/words'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { type Boxed, ConditionBox } from './condition-box'
@@ -51,7 +50,7 @@ import { Loading, Page, titleOfVersion } from './rule'
 import { type Aim, type Checked, Lines, Values, addressOf, openLine } from './rule-lines'
 import { StillWaiting } from './rule-yes'
 import { WhatItCounts } from './rule-counts'
-import { type AsksAndGives, type Changes, Opens, useNaming } from './rule-parts'
+import { type AsksAndGives, type Changes, Opens } from './rule-parts'
 
 /** A new version of a rule: the rule that the address names, whose values are changed; with none, the form of a version. */
 export function RuleEdit(of: { plural: string; title: string; one: string }) {
@@ -248,7 +247,12 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
 
   const terms = useTermsOf(resource, now.table)
   const unfinished = useMemo(() => unfinishedIn(now.table), [now.table])
-  const words = useMemo(() => (terms === undefined ? undefined : tableWords(now.table, resource, terms, placesOf(now.table))), [now.table, resource, terms])
+  /** The line that is open, which the page of a trial leads back to. It stays where it was drawn, and every line has its number by that. */
+  const here = useSyncExternalStore(onHash, hashNow)
+  const [held, setHeld] = useState<Held>()
+  const words = useMemo(() => (terms === undefined ? undefined : tableWords(now.table, resource, terms, placesOf(now.table), held)), [now.table, resource, terms, held])
+  const openRow = words?.rows.find((row) => rowId(row.key) === here)
+  if (words !== undefined && openRow?.key !== held?.key) setHeld(openRow === undefined ? undefined : { key: openRow.key, head: headOf(openRow) as Held['head'] })
   const changed = useMemo(() => changedLines(base, now.table), [base, now.table])
   const others = useMemo(() => (other === undefined ? [] : [who(textOf(other.rule, 'updated_by'))]), [other])
   const ids = useMemo(() => [...others, ...(words === undefined ? [] : idsOfTable(words))], [others, words])
@@ -472,8 +476,6 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
     const some = rowsIn(now.table).flatMap((row, i) => (lines.includes(String(row['key'])) ? [i] : []))
     return { lines, actions: [...new Set(some.flatMap((i) => partsOfLine(now.table, i).acts?.names ?? actions))], refuse: some.some((i) => literalAt(now.table, `${rowAt(i)}/then/effect`) === 'deny') }
   }, [now.table, counts, actions])
-  /** The line that is open, which the page of a trial leads back to. */
-  const here = useSyncExternalStore(onHash, () => window.location.hash)
   // (the way back from a sign-in names no line: the one in which something was typed is then open)
   const startAt = useEffectEvent(() => {
     const at = box === undefined ? typing?.at : rowAt(boxedAt)
@@ -504,7 +506,7 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
               </Button>
             )}
             {mayTry(read.rule) && (
-              <TryIt to={`${trialOfRule(rule, { from: idOf(now.from), ...(dirty ? { draft: '1' as const } : {}) })}${here}`} onLeave={() => { overRef.current = keptRef.current }} />
+              <TryIt to={`${trialOfRule(rule, { from: idOf(now.from), ...(dirty ? { draft: '1' as const } : {}) })}${here === '' ? '' : `#${encodeURIComponent(here)}`}`} onLeave={() => { overRef.current = keptRef.current }} />
             )}
             <Button variant="outline" aria-disabled={checked?.state === 'busy'} className={IDLE} onClick={() => { if (checked?.state !== 'busy') void check() }}>
               {t('edit.check')}
@@ -540,7 +542,6 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
           </Alert>
         )}
         <StillWaiting rule={rule} />
-        {resource !== undefined && terms !== undefined && page !== undefined && page !== 'failed' && <Names terms={terms} page={page} table={now.table} base={base} onNamed={(table) => { if (!saving) setNow({ ...now, table }) }} />}
         {other !== undefined && (
           <PutInForce
             {...other}
@@ -564,6 +565,7 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
                   {...drawn}
                   words={words}
                   changes={changes}
+                  held={held}
                   gone={gone}
                   onUndo={undo}
                   onAdd={() => {
@@ -650,19 +652,6 @@ function Editor({ read, docs, asked: begins, draft, create, name }: EditorProps)
       {question}
     </Actors>
   )
-}
-
-/** Keeps the names that the page gave with their lines, each time one is changed or somebody's name is known. */
-function Names({ terms, page, table, base, onNamed }: Pick<Changes, 'terms' | 'page'> & { table: unknown; base: unknown; onNamed: (table: unknown) => void }) {
-  const naming = useNaming({ terms, page })
-  const owned = useRef<Owned>(new Map())
-  // (before the next key that is typed: it would be of the table without the name)
-  useLayoutEffect(() => {
-    const now = renamed(table, base, owned.current, naming)
-    owned.current = now.owned
-    if (now.table !== table) onNamed(now.table)
-  })
-  return null
 }
 
 const NONE: readonly string[] = []

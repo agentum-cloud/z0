@@ -1,18 +1,20 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The words of a flow are total: every flow this repository ships is worded, no step and no condition of one is left out, and two flows that differ in one
-// place do not read the same.
+// @vitest-environment jsdom
+// What is drawn of a flow is all of it: of every flow that this repository ships each step and each part of one is there, its conditions read back from the page
+// (__fixtures__/reader.ts) are those that are written, and two flows that differ in one place are not drawn alike.
 import { describe, expect, it } from 'vitest'
 import { type Json, generator, isObject, neighbours } from '../__fixtures__/grammar'
+import { type Labels, pageOf, readBack, walked } from '../__fixtures__/reader'
 import { documents } from '../__fixtures__/shipped'
 import { textOfPlace } from './exact'
 import { changeOfFlow } from './flow-change'
 import { type FlowTerms, type StepWords, flat, flowWords, stepsOf } from './flow-words'
-import { spaced } from './fields'
+import { spaced, words as titled } from './fields'
 import { type TableChange, pairOf, pairOfRest } from './rule'
 import { isVague, shownOf } from './shown'
-import { type Note, plain } from './words'
+import { type Note, plain, wordsIn } from './words'
 
 /** Each definition in a document, wherever it is in it. */
 function flowsIn(value: unknown, file: string): { readonly name: string; readonly definition: Json }[] {
@@ -34,22 +36,40 @@ function operationOf(id: string) {
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved', 'open'] }, { name: 'due_at', type: 'time' }, { name: 'discount_pct', type: 'int', label: 'Discount in %' }]
 const TERMS: FlowTerms = { one: undefined, oneOf: spaced, fieldsOf: () => FIELDS, many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, at: () => undefined, acts: () => false, operationOf }
 
-const noteText = (note: Note) => `${note.said}: ${plain(note.words)}`
-const stepText = ({ name, title, notes, steps }: StepWords): string => [`${plain(title)} [${name}]`, ...notes.map(noteText), ...steps.map(stepText)].join('\n')
+const noteText = (note: Note) => `${note.said}: ${plain(wordsIn(note.drawn))}`
+const stepText = ({ name, title, notes, steps }: StepWords): string => [`${title} [${name}]`, ...notes.map(noteText), ...steps.map(stepText)].join('\n')
 function whole(definition: unknown, terms = TERMS): string {
   const { starts, notes, steps, rest } = flowWords(definition, terms)
-  return [plain(starts), ...notes.map(noteText), ...steps.map(stepText), ...rest.map((one) => plain(one))].join('\n')
+  return [starts, ...notes.map(noteText), ...steps.map(stepText), ...rest.map((one) => plain(one))].join('\n')
 }
+const every = (steps: readonly StepWords[]): readonly StepWords[] => steps.flatMap((step) => [step, ...step.steps])
 const raws = (definition: unknown) => {
-  const { starts, notes, steps, rest } = flowWords(definition, TERMS)
-  const of = (step: StepWords): StepWords[] => [step, ...step.steps]
-  return [starts, ...notes.map(({ words }) => words), ...steps.flatMap(of).flatMap((step) => [step.title, ...step.notes.map(({ words }) => words)]), ...rest].flat().filter((part) => typeof part !== 'string' && part.kind === 'raw')
+  const { notes, steps, rest } = flowWords(definition, TERMS)
+  return [...[...notes, ...every(steps).flatMap((step) => step.notes)].flatMap(({ drawn }) => wordsIn(drawn)), ...rest.flat()].filter((part) => typeof part !== 'string' && part.kind === 'raw')
 }
 
-describe('the words of a flow', () => {
+/** What a flow calls its names is looked at by itself: here each of them is a name, and the rest of the tree has to be there. */
+const NAME = '*'
+const isSteps = (node: unknown): boolean => isObject(node) && /^\$steps\.\w+\.(code|first)$/.test(String(node['field'])) && ('eq' in node ? node['eq'] === null : node['ne'] === null)
+const ANY: Labels = { name: () => NAME, word: (path, value) => (path.endsWith('status') && FIELDS[0]?.options?.includes(value) === true ? titled(value) : undefined), fixed: (node) => (isSteps(node) || (isObject(node) && isSteps(node['not'])) ? NAME : undefined) }
+const unnamed = (value: unknown): unknown => (Array.isArray(value) ? value.map(unnamed) : !isObject(value) ? value : 'field' in value ? { ...Object.fromEntries(Object.entries(value).map(([name, one]) => [name, unnamed(one)])), field: NAME } : typeof value['name'] === 'string' ? NAME : Object.fromEntries(Object.entries(value).map(([name, one]) => [name, unnamed(one)])))
+/** (a name of the grammar is one on the right too) */
+const ofNames = (value: unknown): unknown => unnamed(value)
+/** Each condition of a flow, read back from its page, is the one that is written. */
+function conditionsOf(definition: unknown): number {
+  const { notes, steps } = flowWords(definition, TERMS)
+  const all = [...notes, ...every(steps).flatMap((step) => step.notes)].filter(({ name }) => / (when|until|end|criteria)$/.test(name))
+  for (const { name, is, drawn } of all) expect(unnamed(readBack(pageOf(drawn))), name).toEqual(ofNames(walked(is, ANY)))
+  return all.length
+}
+
+describe('a flow', () => {
   it('has the flows of the repository', () => { expect(shipped.length).toBeGreaterThan(24) })
 
-  it.each(shipped)('says $name with nothing as it is written', ({ definition }) => {
+  it.each(shipped)('is drawn whole, and nothing of it as it is written: $name', ({ definition }) => {
+    const { trigger, steps } = definition
+    const written = JSON.stringify([isObject(trigger) ? 'criteria' in trigger : false, steps]).match(/true|"(when|until|end)":/g) ?? []
+    expect(conditionsOf(definition)).toBe(written.filter((one) => one !== 'true').length + (isObject(trigger) && 'criteria' in trigger ? 1 : 0))
     expect(raws(definition)).toEqual([])
     expect(whole(definition)).not.toMatch(/\{\w+\}|\bflow\.|\bwords\.|undefined|\$/)
   })
@@ -59,9 +79,9 @@ describe('the words of a flow', () => {
     expect(steps.flatMap((step) => [step.id, ...step.steps.map(({ id }) => id)])).toEqual(flat(stepsOf(definition)).map(({ id }) => id))
   })
 
-  it('reads as a person says it', () => {
+  it('has each step by what it does, and under it what it has, each by its name', () => {
     const quote = { trigger: { type: 'quote.submit' }, steps: [{ stepId: 'approve', when: { field: '$input.discount_pct', lte: 10 }, operationId: 'approve_quote', parameters: { id: '$input.id' } }] }
-    expect(whole(quote)).toBe('Starts after “Submit” of a quote\nApprove quote [Approve]\nonly when: the discount in % of the quote is 10 or less\nwhich one: the quote')
+    expect(whole(quote)).toBe('Starts after “Submit” of each quote\nApprove quote [Approve]\nOnly when: Quote · Discount in % ≤ 10\nId: Quote')
     const pay = {
       trigger: { at: { resource: 'invoice', field: 'due_at', offset: '-72h' }, criteria: { field: '$input.status', eq: 'open' } },
       steps: [
@@ -71,57 +91,59 @@ describe('the words of a flow', () => {
       ],
     }
     expect(whole(pay).split('\n')).toEqual([
-      'Starts 3 days before the “Due at” of each invoice',
-      'only when: the status of the invoice is Open',
+      'Starts by a date of each invoice',
+      'Date: Due at',
+      'Before it: 3 days',
+      'Only when: Invoice · Status: Open',
       'Create payout [Hold]',
-      'note: “x”',
-      'invoice: the invoice',
-      'it keeps: id, as “pid”',
-      'undone by: Delete payout: the payout that “Hold” gave',
+      'Note: “x”',
+      'Invoice: Invoice',
+      'Keeps as “pid”: Id',
+      'Undone by: Does: Delete payout; Id: “Hold” · Payout',
       'Wait for the payout [Yes]',
-      'which one: the payout that “Hold” gave',
-      'until: its status is Approved',
-      'at most: 3 days',
-      'the flow goes on also when: the time runs out',
+      'Which one: “Hold” · Payout',
+      'Until: Status: Approved',
+      'At most: 3 days',
+      'Goes on also when: The time runs out',
       'For each manager [Tell]',
-      'only when: the time of “Yes” ran out',
-      'only those where: its “Due at” is earlier than 1 hour from now',
+      'Only when: The time of “Yes” ran out',
+      'Only those: Due at < 1 hour from now',
       'Create mail [Mail]',
-      'to: the email of this manager',
+      'To: This manager · Email',
     ])
   })
 
-  it('shows as it is written what it has no words for, and leaves out none of it', () => {
+  it('shows as it is written what it has no form for, and leaves out none of it', () => {
     const odd = { trigger: { type: 'quote.submit', moon: 'full' }, colour: 'red', steps: [{ stepId: 'a', operationId: 'approve_quote', parameters: { id: ['x'] }, sing: true }, { stepId: 'b', wait: { record: { resource: 'quote', id: '$steps.nobody.id' }, until: { field: 'status', sounds: 'like' }, mood: 1 } }, { stepId: 'c', delay: 'soon' }] }
     const text = whole(odd)
-    for (const part of ['{"moon":"full"}', '{"colour":"red"}', '["x"]', '{"sing":true}', '{"ref":"$steps.nobody.id"}', '{"field":"status","sounds":"like"}', '{"wait":{"mood":1}}', '"soon"']) expect(text).toContain(part)
+    for (const part of ['{"moon":"full"}', '{"colour":"red"}', '["x"]', '{"sing":true}', '"$steps.nobody.id"', '{"field":"status","sounds":"like"}', '{"wait":{"mood":1}}', '"soon"']) expect(text).toContain(part)
     expect(whole('nothing')).toContain('"nothing"')
     expect(whole({ steps: 'many' })).toContain('{"steps":"many"}')
   })
 
   it('says the value before the event and the one after it apart, on either side', () => {
     const of = (ref: string) => whole({ trigger: { type: 'quote.update', criteria: { field: '$input.floor', lt: { ref } } }, steps: [] })
-    expect(of('$old.total')).toContain('the floor of the quote is below the total of the quote as it was')
-    expect(of('$new.total')).toContain('the floor of the quote is below the total of the quote as it will be')
-    expect(of('$input.total')).toMatch(/below the total of the quote$/)
+    expect(of('$old.total')).toContain('Quote · Floor < Quote · Total before')
+    expect(of('$new.total')).toContain('Quote · Floor < Quote · Total after')
+    expect(of('$input.total')).toMatch(/< Quote · Total$/)
   })
 
   it('has the id beside the name of two steps that read alike, wherever it speaks of them', () => {
     const [mail, alike] = [{ stepId: 'send_mail', operationId: 'create_mail', outputs: { id: '$response.body#/id' } }, { stepId: 'sendMail', operationId: 'create_mail', outputs: { id: '$response.body#/id' } }]
     const last = { stepId: 'end', operationId: 'delete_mail', parameters: { id: '$steps.sendMail.id' } }
     expect(whole({ steps: [mail, last] })).toContain('[Send mail]')
-    expect(whole({ steps: [mail, { ...alike, stepId: 'send__mail' }, { ...last, parameters: { id: '$steps.send__mail.id' } }] })).toMatch(/\[Send mail \(send_mail\)\][^]*\[Send +mail \(send__mail\)\][^]*the mail that “Send +mail” \(send__mail\) gave/)
+    expect(whole({ steps: [mail, { ...alike, stepId: 'send__mail' }, { ...last, parameters: { id: '$steps.send__mail.id' } }] })).toMatch(/\[Send mail \(send_mail\)\][^]*\[Send +mail \(send__mail\)\][^]*“Send +mail” \(send__mail\) · Mail/)
   })
 
   it.each([
-    ['0 9 * * 4', 'Starts every Thursday at 09:00, by the clock of Europe/Paris'],
-    ['30 7 * * 1-3', 'Starts every Monday, Tuesday and Wednesday at 07:30, by the clock of Europe/Paris'],
-    ['5 0 1 * *', 'Starts on day 1 of each month at 00:05, by the clock of Europe/Paris'],
-    ['0 6 * * *', 'Starts every day at 06:00, by the clock of Europe/Paris'],
-    ['*/5 * * * *', 'Starts "*/5 * * * *", by the clock of Europe/Paris'],
-    ['0 9 1 * 1', 'Starts "0 9 1 * 1", by the clock of Europe/Paris'],
+    ['0 9 * * 4', 'Thursday · 09:00'],
+    ['30 7 * * 1-3', 'Monday, Tuesday and Wednesday · 07:30'],
+    ['5 0 1 * *', 'Day 1 of each month · 00:05'],
+    ['0 6 * * *', 'Every day · 06:00'],
+    ['*/5 * * * *', '"*/5 * * * *"'],
+    ['0 9 1 * 1', '"0 9 1 * 1"'],
   ])('says the times of %s, or shows them as they are written', (cron, text) => {
-    expect(whole({ trigger: { schedule: { cron, tz: 'Europe/Paris' } }, steps: [] })).toBe(text)
+    expect(whole({ trigger: { schedule: { cron, tz: 'Europe/Paris' } }, steps: [] })).toBe(`Starts by the clock\nOn: ${text}\nClock of: Europe/Paris`)
   })
 })
 
@@ -154,6 +176,7 @@ describe('the difference of two flows', () => {
       const text = whole(flowWith(when))
       for (const [, value] of JSON.stringify(when).matchAll(/\b(word\d+|1\d{3})\b/g)) expect(text, `${String(seed)} ${JSON.stringify(when)}`).toContain(value)
       expect(raws(flowWith(when)), JSON.stringify(when)).toEqual([])
+      expect(conditionsOf(flowWith(when))).toBe(2)
       for (const other of neighbours(when, made)) {
         const found = change(flowWith(when), flowWith(other))
         expect(found.rows.map(({ key }) => key), JSON.stringify([when, other])).toEqual(['', 'then_'])
@@ -243,7 +266,7 @@ describe('the difference of two flows', () => {
     expect(change(on('quote.submit', 'x'), on('order.submit', 'x')).rows[0]?.place).toBeUndefined()
   })
 
-  it('leaves out nothing that it has no words for', () => {
+  it('leaves out nothing that it has no form for', () => {
     expect(placesOf(change(base, { ...base, colour: 'red' }))).toEqual([['colour', undefined, 'red']])
     expect(placesOf(change(base, { ...base, steps: [{ ...steps[0], sing: true }, ...steps.slice(1)] }))).toEqual([['sing', undefined, true]])
     expect(placesOf(change(base, 'nothing'))).toEqual([['', base, 'nothing']])

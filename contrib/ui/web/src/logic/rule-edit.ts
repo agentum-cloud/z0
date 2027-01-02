@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A table that is changed by its places, JSON Pointers: a value where it is read, the conditions of a line, the actions it is about, and the lines themselves. Nothing
-// else of the table is touched. The words (words.ts) say where each literal is. What is typed is read as a form reads it (form.ts), and a literal keeps its kind: a
+// else of the table is touched. What is drawn (words.ts) says where each literal is. What is typed is read as a form reads it (form.ts), and a literal keeps its kind: a
 // number stays one, and a text a text.
 import { t } from '../i18n'
 import { type FieldProblem, canonicalJson, parseJson } from '../sdk'
 import { numberText } from './fields'
 import { type Held, decimalOf, faultOf, read, slotOf, valuesOf as heldIn } from './form'
-import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isNeutral, isObject, isWaiting, rowsIn, shape } from './words'
+import { NEUTRAL, OPPOSITE, type Drawn, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isNeutral, isObject, isWaiting, rowsIn, shape, wordsIn } from './words'
 
 const stepsOf = (at: string): readonly string[] => at.split('/').slice(1).map((step) => step.replaceAll('~1', '/').replaceAll('~0', '~'))
 
@@ -119,9 +119,9 @@ export function linesAt(table: unknown, at: string): readonly string[] {
   return rowsIn(table).filter((row) => inputsOf(inputs, row).includes(input)).map((row) => String(row['key']))
 }
 
-/** The literals a sentence, or what stands under it, can be changed in. */
-export const spotsIn = (phrases: readonly Phrase[]): readonly Spot[] => phrases.flat().flatMap((part) => (typeof part === 'string' || part.kind === 'input' || part.spot === undefined ? [] : [part.spot]))
-export const spotsOf = ({ words, notes }: RowWords): readonly Spot[] => spotsIn([words, ...notes.map((note) => note.words)])
+/** The literals of what is drawn that can be changed. */
+const spotsIn = (...drawn: readonly (Drawn | undefined)[]): readonly Spot[] => drawn.flatMap(wordsIn).flatMap((part) => (typeof part === 'string' || part.kind === 'input' || part.spot === undefined ? [] : [part.spot]))
+export const spotsOf = ({ gives, when, notes }: RowWords): readonly Spot[] => spotsIn(gives, when, ...notes.map(({ drawn }) => drawn))
 
 /** The lines that say another thing than in the table it began with, themselves or through what they read, and those that are gone. */
 export function changedLines(before: unknown, now: unknown): ReadonlySet<string> {
@@ -131,19 +131,6 @@ export function changedLines(before: unknown, now: unknown): ReadonlySet<string>
   }
   const [was, will] = [said(before), said(now)]
   return new Set([...[...will].filter(([key, text]) => was.get(key) !== text), ...[...was].filter(([key]) => !will.has(key))].map(([key]) => key))
-}
-
-/** The digits of a text with no mark between its thousands, "over 1,000" as "over 1000". */
-const unmarked = (text: string): string => text.replace(/(\d)[.,' \u00a0\u202f](?=\d{3}(?!\d))/g, '$1')
-/** The number that a name still says after it was changed in its line: one that somebody typed is not changed with it. */
-export function stillSaid(name: string, spots: readonly Spot[], before: unknown, now: unknown): string | undefined {
-  for (const { at, is } of spots) {
-    const [was, will] = [literalAt(before, at), literalAt(now, at)]
-    if (is !== 'number' || was === undefined || sameTable(was, will)) continue
-    const digits = JSON.stringify(was)
-    if (new RegExp(`(?<![\\d.,])${digits.replaceAll('.', '[.,]')}(?![\\d]|[.,]\\d)`).test(unmarked(name))) return numberText(digits)
-  }
-  return undefined
 }
 
 export interface Said {
@@ -354,14 +341,14 @@ function newKey(table: unknown): string {
   const key = `line-${[...crypto.getRandomValues(new Uint8Array(6))].map((n) => NEUTRAL[n % NEUTRAL.length] ?? '').join('')}`
   return rowsIn(table).some((row) => row['key'] === key) ? newKey(table) : key
 }
-/** The table with a line two times, and the key of the second, which stands behind the first. */
-export function copyLine(table: unknown, i: number, title: string): { readonly table: unknown; readonly key: string } {
+/** The table with a line two times, and the key of the second, which stands behind the first and has no name yet. */
+export function copyLine(table: unknown, i: number): { readonly table: unknown; readonly key: string } {
   const key = newKey(table)
-  return { key, table: insertAt(table, '/rows', i + 1, { ...(again(literalAt(table, rowAt(i))) as object), key, title }) }
+  return { key, table: insertAt(table, '/rows', i + 1, { ...(again(putAt(literalAt(table, rowAt(i)), '/title', undefined)) as object), key }) }
 }
 
 /** The table with one more line, behind the `i`th or the last, and its key. */
-export function addLine(table: unknown, line: { readonly title?: string | undefined; readonly when: unknown; readonly then: object }, i = rowsIn(table).length - 1): { readonly table: unknown; readonly key: string } {
+export function addLine(table: unknown, line: { readonly when: unknown; readonly then: object }, i = rowsIn(table).length - 1): { readonly table: unknown; readonly key: string } {
   const key = newKey(table)
   return { key, table: insertAt(table, '/rows', i + 1, { key, ...(again(line) as object) }) }
 }

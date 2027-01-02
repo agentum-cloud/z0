@@ -5,7 +5,7 @@
 // one of them, in words: what will be true after the yes. Whoever approves has seconds and a phone, so the yes and the no stand at the foot of it; and where a yes would
 // count for nothing there is none, and the reason is said.
 import { UserCheck } from 'lucide-react'
-import { use, useMemo, useSyncExternalStore } from 'react'
+import { use, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { FOOT } from '../components/actions'
 import { Actors, Maker, Named } from '../components/actor'
 import { Arriving, COMING, useIsComing } from '../components/coming'
@@ -21,6 +21,7 @@ import { type Difference, DifferenceOf, headingOf, useDifference } from '../comp
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Input } from '../components/ui/input'
 import { Skeleton } from '../components/ui/skeleton'
 import { timeText } from '../components/waits'
 import { t } from '../i18n'
@@ -40,7 +41,7 @@ import { labelOf, refOf, useLabels, useRefLabels } from '../logic/refs'
 import { type ApprovalRead, type ApprovalsRead, changeOfVersion, holderOf, nameOf, readApproval, readApprovals, recordsOf } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { aboutOf, declarationOf } from '../logic/settings'
-import { PENDING, type Shown, type Side, blind, isVague, shownOf } from '../logic/shown'
+import { PENDING, type Shown, type Side, blind, isUnfound, isVague, shownOf } from '../logic/shown'
 import { useTitle } from '../logic/title'
 import { type Doc, type FieldDoc, isWrite } from '../sdk'
 import { Facts, Gone, NO_FIELDS } from './Record'
@@ -64,6 +65,19 @@ const AskedBy = ({ asked }: { asked: Asked }) => (
     {isOpen(asked) && t('approval.until', { until: timeText(asked.until) })}
   </>
 )
+
+/** What somebody wrote of it, under what it is of and whose words they are: it stands beside what would change, and never in its place. */
+const Wrote = ({ of, title, reason }: { of: Doc; title: string; reason: string }) =>
+  reason === '' ? null : (
+    <figure data-wrote className="border-l-3 pl-3 text-sm wrap-anywhere">
+      <figcaption className="text-muted-foreground">
+        {title} · <Maker of={of} always />
+      </figcaption>
+      <blockquote className="whitespace-pre-line">
+        <bdi>{`“${reason}”`}</bdi>
+      </blockquote>
+    </figure>
+  )
 
 /** The votes there are, each with who gave it. */
 function Votes({ votes, open }: { votes: readonly Vote[]; open: boolean }) {
@@ -194,7 +208,7 @@ function Values({ of: { values, sent, labels, shown }, record }: { of: Sends; re
           </div>
         ))}
       </dl>
-      <Exactly of={values.flatMap(({ leaves }) => leaves)} open={changing(values).some(isVague)} />
+      <Exactly of={values.flatMap(({ leaves }) => leaves)} open={changing(values).some(isVague)} unfound={changing(values).some(isUnfound)} />
     </>
   )
 }
@@ -276,10 +290,13 @@ function Verdict({ read, title, thing, shown, hint, again }: VerdictProps) {
   const { press } = runnerOf(useHypermedia())
   const phone = useIsMobile()
   const isComing = useIsComing()
+  const id = useId()
+  const [why, setWhy] = useState('')
   const { asked, votes } = read
   const create = votes === undefined ? undefined : createOf(votes.controls)
   if (create === undefined) return null
   const reason = votes?.fields.find(({ name }) => name === 'reason')
+  const said = why.trim()
   const vote = (verdict: 'approve' | 'reject', fields: readonly FieldDoc[]): Action => {
     const wrap = (given: unknown) => ({ ...(typeof given === 'object' ? given : {}), approval_request_id: asked.id, verdict })
     return {
@@ -289,15 +306,24 @@ function Verdict({ read, title, thing, shown, hint, again }: VerdictProps) {
       fields,
       asks: fields.length > 0,
       removes: false,
-      ...(fields.length > 0 ? {} : { body: wrap(undefined) }),
+      ...(fields.length > 0 ? {} : { body: wrap(said === '' ? undefined : { reason: said }) }),
       says: { title: t(verdict === 'approve' ? 'approval.approve' : 'approval.reject-ask'), of: thing, yes: t(`approval.${verdict}`), done: t(verdict === 'approve' ? 'approval.approved' : 'approval.rejected', { name: title }), lines: [t('approval.reject-what')] },
       makes: { wrap },
       then: again,
     }
   }
-  const target = { doc: asked.doc, fields: asked.doc._fields ?? [] }
+  // (a form begins with what its record holds under the same name, and the reason of the request is the words of somebody else: the no begins with what was typed for the yes)
+  const target = { doc: { ...asked.doc, reason: said }, fields: asked.doc._fields ?? [] }
   const all = [...(shown === 'shown' ? [vote('approve', [])] : []), vote('reject', reason === undefined ? [] : [reason])]
   return (
+    <>
+      {/* (in the page and not in the foot, which would leave no room to read in a low window) */}
+      {shown === 'shown' && reason !== undefined && (
+        <div className="flex max-w-xl flex-col gap-1 text-sm">
+          <label htmlFor={id}>{t('approval.why-yes')}</label>
+          <Input id={id} value={why} maxLength={reason.maxLength} autoComplete="off" onChange={(event) => { setWhy(event.currentTarget.value) }} />
+        </div>
+      )}
     <div data-over={phone} className={cn('flex flex-col gap-2', phone && ['mt-auto', FOOT])}>
       {hint !== undefined && <p className="text-sm text-muted-foreground">{hint}</p>}
       <div className="flex items-center gap-2">
@@ -318,6 +344,7 @@ function Verdict({ read, title, thing, shown, hint, again }: VerdictProps) {
         })}
       </div>
     </div>
+    </>
   )
 }
 
@@ -366,7 +393,7 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
   const now = doc === undefined || doc === read.asked.doc ? read : { ...read, asked: askedOf(doc) }
   const { asked, record, version, rule } = now
   const votes = (now.votes?.items ?? []).map(voteOf)
-  const people = useMemo(() => makersOf([read.asked.doc, ...(read.votes?.items ?? [])]), [read])
+  const people = useMemo(() => makersOf([read.asked.doc, ...(read.votes?.items ?? []), ...(read.version === undefined ? [] : [read.version])]), [read])
   const names = useNames(people)
   const { difference, unread, sends, shown: found } = useShown(read, people)
   const setting = useSettingRequest(read.asked, read.record)
@@ -396,12 +423,10 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
           <p className="mt-1 text-sm text-muted-foreground">
             <AskedBy asked={asked} />
           </p>
-          {reason !== '' && (
-            <p className="text-sm text-muted-foreground wrap-anywhere">
-              <bdi>{`“${reason}”`}</bdi>
-            </p>
-          )}
         </div>
+        <Wrote of={asked.doc} title={t('approval.why-asked')} reason={asked.reason} />
+        {asked.isWhyOpen && <p className="text-sm text-muted-foreground">{t('approval.why-untold')}</p>}
+        {version !== undefined && <Wrote of={version} title={t('approval.why-version')} reason={reason} />}
         {why !== undefined && (
           <Alert role="note">
             <UserCheck aria-hidden="true" />
@@ -508,11 +533,11 @@ function Part({ title, empty, lines, more = false }: { title: string; empty: str
                     <bdi>{about}</bdi>
                   </span>
                 )}
-                {reason !== '' && (
-                  <span className="block text-foreground">
-                    <bdi>{`“${reason}”`}</bdi>
+                {([['approval.why-asked', clip(asked.reason)], ['approval.why-version', reason]] as const).map(([key, text]) => text !== '' && (
+                  <span key={key} className="block text-foreground">
+                    {t(key)}: <bdi>{`“${text}”`}</bdi>
                   </span>
-                )}
+                ))}
                 <AskedBy asked={asked} /> {state}
               </>
             ),

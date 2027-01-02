@@ -9,9 +9,8 @@ import { MeContext } from './actors'
 import { calledAction, thingOf } from './approvals'
 import { SHORT, spaced, textOf } from './fields'
 import type { Call } from './flow-run'
-import { type FlowTerms, callWords } from './flow-words'
+import { type FlowTerms, calledStep } from './flow-words'
 import { type Wanted, labelOf, useLabels } from './refs'
-import { anyOf, plain } from './words'
 
 /** A record, by its resource and its id. */
 export interface Ref {
@@ -22,7 +21,7 @@ export interface Ref {
 }
 export interface NamedRecord {
   readonly state: 'pending' | 'known' | 'unseen'
-  /** "quote “Two tables”", or "a quote you may not see". */
+  /** "quote “Two tables”", or "quote that you may not see". */
   readonly text: string
   /** Its page, when it can be opened. */
   readonly to?: string
@@ -45,7 +44,7 @@ export function useRecordNames(refs: readonly Ref[], paths: ReadonlyMap<string, 
   const labels = useLabels(wanted)
   return useMemo(() => {
     return ({ resource, id, deleted }) => {
-      const unseen = { state: 'unseen', text: resource === '' ? t('run.record-unseen') : t('run.one-unseen', { one: plain(anyOf(spaced(resource))) }) } as const
+      const unseen = { state: 'unseen', text: resource === '' ? t('run.record-unseen') : t('run.one-unseen', { one: spaced(resource) }) } as const
       const path = paths.get(resource)
       if (path === undefined || !lists.has(path) || id === '') return unseen
       const label = labelOf(labels, deleted === true ? `${path}${DELETED}` : path, id)
@@ -65,7 +64,7 @@ export function callText(call: Call | undefined, node: string, terms: Pick<FlowT
   const { name, resource, operation } = call
   const [record, of] = [call.record, refOfCall(call) ?? { resource, id: '' }]
   if (name === 'wait') return typeof record === 'object' ? t('run.wait-on', { record: names(of).text }) : t('run.wait')
-  if (resource === '' || record === 'made') return `“${plain(callWords(operation, terms))}”`
+  if (resource === '' || record === 'made') return `“${calledStep(operation, terms)}”`
   const action = name === 'get' ? t('flow.do-get') : calledAction(name)
   return t('run.on', { action, record: names(of).text })
 }

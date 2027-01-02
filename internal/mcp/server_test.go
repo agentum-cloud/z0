@@ -309,7 +309,7 @@ func TestARunOfWhatIsNotOfferedSaysWhatToDo(t *testing.T) {
 	}{
 		"it is not there":                    {"restore", "", []string{"this document has no control restore"}, []string{"waits", ask, look, "operation"}},
 		"it is not there, and one is cited":  {"restore", "r1", []string{"this document has no control restore"}, []string{"waits", ask, look, "operation"}},
-		"it waits":                           {"grant", "", []string{"grant waits for the approval of others", ask, "with operation grant_thing,", `"operation":"grant_thing"`}, []string{look, "settle_thing"}},
+		"it waits":                           {"grant", "", []string{"grant waits for the approval of others", ask, "with operation grant_thing,", "a reason, why you ask", `"operation":"grant_thing"`}, []string{look, "settle_thing"}},
 		"another waits":                      {"settle", "", []string{"settle waits for the approval of others", ask, "with operation settle_thing,"}, []string{look, "grant_thing"}},
 		"it waits, and the request is cited": {"grant", "r1", []string{"grant waits for the approval of others", look, `"operation":"grant_thing"`}, []string{ask, "settle_thing"}},
 	} {

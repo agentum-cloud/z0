@@ -384,7 +384,7 @@ func notOffered(d, controls map[string]any, in RunIn) *mcp.CallToolResult {
 	if op == "" {
 		return fail("not offered now: this document has no control "+in.Control, map[string]any{"controls": names})
 	}
-	how := " Make an approval_request (run create of the approval_requests that the entry lists) with operation " + op + ", the record_id, the input and an expires_at. Once they have voted for it, run " + in.Control + " again with approval_request."
+	how := " Make an approval_request (run create of the approval_requests that the entry lists) with operation " + op + ", the record_id, the input, an expires_at and a reason, why you ask, in words for the people who vote. Once they have voted for it, run " + in.Control + " again with approval_request."
 	if in.ApprovalRequest != "" {
 		how = " The approval_request you gave does not have their votes yet, or is not for this: open it and look."
 	}

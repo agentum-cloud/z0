@@ -72,9 +72,18 @@ export async function yes(page: Page, name: string): Promise<void> {
   await expect(question).toHaveCount(0)
 }
 
-/** The owner asks on the page of the version, and bob, on his phone, finds the request, reads what would change and approves it. */
+/** Asks for the approval of others where the page offers it, with why, or without a word. */
+export async function askOthers(page: Page, why = ''): Promise<void> {
+  await button(page, /^Ask for approval/).click()
+  const asking = page.getByRole('dialog', { name: 'Ask for approval' })
+  if (why !== '') await asking.getByLabel('Why you ask').fill(why)
+  await expect(asking.getByRole('button', { name: 'Ask for approval' })).not.toHaveAttribute('aria-disabled', 'true') // (it waits until what would change is before whoever asks)
+  await asking.getByRole('button', { name: 'Ask for approval' }).click()
+}
+
+/** The owner asks on the page of the version, and bob, on his phone, finds the request, reads what would change and why it is asked, and approves it. */
 export async function askAndApprove(owner: Page, bob: Page, name: string, reads: readonly RegExp[]): Promise<void> {
-  await button(owner, 'Ask for approval').click()
+  await askOthers(owner, 'To be told here')
   await expect(owner.getByText(/It waits for approval, until/)).toBeVisible()
   await expect(owner.locator('[data-home]')).toBeFocused() // (the button is gone, and whoever uses the keyboard goes on from here)
   await expect(button(owner, /^(Put in force|Go back to this)…$/)).toHaveCount(0)
@@ -85,6 +94,7 @@ export async function askAndApprove(owner: Page, bob: Page, name: string, reads:
   await expect(bob.getByText(/^Asked by owner@example\.com/)).toBeVisible()
   await settled(bob)
   for (const words of reads) await expect(change(bob)).toContainText(words)
+  await expect(bob.getByText('“To be told here”')).toBeVisible()
   const approve = button(bob, 'Approve')
   await expect.poll(async () => ((await approve.boundingBox())?.y ?? 0) > 700, { message: 'the yes is at the foot of the phone' }).toBe(true)
   await approve.click()
@@ -213,15 +223,16 @@ export const SCREENS: readonly Screen[] = [
       await open(page, 'bob', await askFor(page, await newVersion(page, RULE, NOBODY, 'The auditors read the products')))
       await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
       await expect(page.getByText('Auditors read', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'false')
     },
   },
   {
-    name: 'a request that names somebody who may not be seen',
+    name: 'a request that names somebody whose name is not found',
     part: 'main',
     show: async (page) => {
       await open(page, 'bob', await askFor(page, await newVersion(page, RULE, { row: { key: 'one-customer', when: { all: [{ field: '$request.action', eq: 'get' }, { field: '$actor.id', eq: '1a2b3c4d-0000-4000-8000-000000000000' }] }, then: { effect: 'allow' } } }, 'For one customer')))
-      await expect(page.getByText(/^This names somebody or something you may not see/)).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0)
+      await expect(page.getByText(/^One of these has a name that cannot be found/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'false')
     },
   },
   {
@@ -230,6 +241,7 @@ export const SCREENS: readonly Screen[] = [
     show: async (page) => {
       await open(page, 'bob', await askAlike(page))
       await expect(page.getByText('when.all[1].gt')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'false') // (all that is said before the yes has come)
     },
   },
   {

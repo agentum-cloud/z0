@@ -76,7 +76,7 @@ const inMenu = (path: string, presses: readonly string[] = []) => async (page: P
 const PICTURES: Readonly<Record<string, Screen['show']>> = {
   'declared-menu': inMenu('/contracts'),
   'declared-menu-closed': inMenu('/contracts', ['Sales', 'Stock', 'People']),
-  'declared-menu-two-open': inMenu('/products', ['Payments', 'System']),
+  'declared-menu-two-open': inMenu('/products', ['Payments']),
   'declared-folded': async (page) => {
     await at('/contracts')(page)
     if ((page.viewportSize()?.width ?? 0) > 768) await page.getByRole('main').getByRole('button', { name: 'Open or close the menu' }).click()
@@ -174,7 +174,7 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
     await open(page, 'lee', await ask(page, 'kim', 'approve_quote', await quoteOf(page, 25)))
     await expect(page.getByText('It sets “Status” to “Approved”.')).toBeVisible()
   },
-  'approval-unseen': screen('a request that names somebody who may not be seen'),
+  'approval-unseen': screen('a request that names somebody whose name is not found'),
   'rule-vendor-bill': (page) => ruleOf(page, 'vendor_bill'),
   'rule-payment-run': (page) => ruleOf(page, 'payment_run'),
   'rule-outbound-message': (page) => ruleOf(page, 'outbound_message'),

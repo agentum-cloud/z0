@@ -26,7 +26,7 @@ import "strings"
 // temporary table of a session named audits cannot take the trail of its writes. The DO block reads that schema when the function is made.
 //
 // A DELETE is an erase (Core's erase, or a raw DELETE): in its own transaction, in this order, the function (b) masks to names the changes of
-// every row of the record (its resource AND id), (c) on one login masks the input key of the rows of the trail of each approval_request whose input core
+// every row of the record (its resource AND id), (c) on one login masks the input and the reason in the rows of the trail of each approval_request, and the reasons of its votes, whose input core
 // masked in this transaction (the setting z0.masked, which core's erase leaves: core masks approval_requests.input and flow_runs.input itself,
 // with or without this plugin), and (d) writes one row, op erase, with no changes: who and when are kept, no value is. The rows of the other
 // records are left as they are. A reused id restarts at version 1, so the rows of a record from its last erase row on are its incarnation's.
@@ -79,11 +79,14 @@ END $$
 $f$, current_schema()); END $z0$;
 `
 
-// Only a single-login trail can contain approval request inputs.
+// Only a single-login trail can contain the input and the reason of an approval request.
 const requestIDs = `    ids := ARRAY(SELECT jsonb_array_elements_text(COALESCE(NULLIF(current_setting('z0.masked', true), ''), '[]')::jsonb));
 `
 const requestChanges = `    IF cardinality(ids) > 0 THEN
-      UPDATE audits SET changes = changes || '{"input":{"changed":true}}'::jsonb WHERE resource = 'approval_request' AND record_id = ANY(ids) AND changes ? 'input';
+      UPDATE audits SET changes = changes || (SELECT jsonb_object_agg(k, '{"changed":true}'::jsonb) FROM unnest(ARRAY['input', 'reason']) k WHERE changes ? k)
+        WHERE resource = 'approval_request' AND record_id = ANY(ids) AND changes ?| ARRAY['input', 'reason'];
+      UPDATE audits SET changes = changes || '{"reason":{"changed":true}}'::jsonb
+        WHERE resource = 'approval' AND record_id IN (SELECT id::text FROM approvals WHERE approval_request_id::text = ANY(ids)) AND changes ? 'reason';
     END IF;
 `
 

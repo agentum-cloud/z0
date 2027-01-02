@@ -5,14 +5,13 @@
 // people in; and other rules let in the people of the very list it is the rule of. Both are read from the rules in force now, as the page is opened.
 import { CircleAlert, UsersRound } from 'lucide-react'
 import { use, useMemo } from 'react'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { manyOf, useCatalogue, useResources } from '../logic/catalogue'
 import { FactsContext } from '../logic/facts'
 import { member } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Writers, listsOf, writersOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
-import { joined, plain } from '../logic/words'
 import { useComing } from './coming'
 import { Alert, AlertDescription } from './ui/alert'
 import { Skeleton } from './ui/skeleton'
@@ -43,7 +42,7 @@ export function PeopleLetIn({ table, resource }: { table: unknown; resource: str
   const leans = leaning.length === 0 || page === undefined ? 'owners' : writersOf(page.ruled, table)
   const said = [
     ...lists.map((name) => ({ key: name, writers: writersIn(name), text: t(`people.${writersIn(name)}`, { list: called(name) }) })),
-    ...(leans === 'others' || leans === 'unsure' ? [{ key: '', writers: leans, text: t(`people.counted-${leans}`, { rules: plain(joined(leaning.map((name) => [`“${called(name)}”`]), 'and')) }) }] : []),
+    ...(leans === 'others' || leans === 'unsure' ? [{ key: '', writers: leans, text: t(`people.counted-${leans}`, { rules: listText(leaning.map((name) => `“${called(name)}”`)) }) }] : []),
   ]
   return said.map(({ key, writers, text }) => (
     <Alert key={key} role="note">

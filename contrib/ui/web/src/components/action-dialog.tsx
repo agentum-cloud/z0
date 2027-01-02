@@ -21,7 +21,7 @@ import { LostText } from './lost-text'
 import { ProblemPanel, SignInHere } from './problem'
 import { Question, type Saying } from './question'
 import { Refused } from './refused'
-import { type Difference, RuleDifference, useDifference } from './rule'
+import { Bars, type Difference, DifferenceOf, useDifference } from './rule'
 import { Toasts } from './toasts'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog'
@@ -215,7 +215,7 @@ function asking(job: Job, go: (job: Job) => void, difference: Difference | undef
         {lines.map((line) => (
           <p key={line}>{line}</p>
         ))}
-        {action.says?.change !== undefined && <RuleDifference of={difference} />}
+        {action.says?.change !== undefined && (difference === undefined ? <Bars /> : <DifferenceOf of={difference} />)}
       </>
     ),
     // an action may be called "Cancel" too, and two buttons that begin with one word are a trap
@@ -223,7 +223,7 @@ function asking(job: Job, go: (job: Job) => void, difference: Difference | undef
     next: {
       label: verb(action, name),
       removes: action.removes,
-      waits: job.review === 'checking' || (action.says?.change !== undefined && (difference === undefined || difference.shown.state === 'pending')),
+      waits: job.review === 'checking' || (action.says?.change !== undefined && difference?.shown.state !== 'shown'),
       run: () => {
         go(job)
       },

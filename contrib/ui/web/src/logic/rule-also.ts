@@ -10,15 +10,15 @@ import type { Hypermedia } from '../sdk'
 import { canonicalJson, parseJson } from '../sdk'
 import { type RuleDraft, keepRuleDrafts, ruleDraftOf } from './drafts'
 import { type Facts, titleOfRule } from './facts'
-import { member, spaced, textOf } from './fields'
+import { member, textOf } from './fields'
 import { writersOf } from './people'
 import { ACTION, type Said, addLine, changedLines, groupIn, insertAt, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, valuesOf, waitsIn, withInput, withoutLeft } from './rule-edit'
 import { ALSO_AI, IN_PERSON, MADE, NOT_MADE, NOT_WROTE, namedBy, piecesOf } from './cells'
 import { SIGHT } from './questions'
 import { editOfRule, mayEdit, pathOfRule, readRule } from './rule-read'
-import { inputsIn, isObject, joined, plain, rowsIn, shape } from './words'
+import { inputsIn, isObject, rowsIn, shape } from './words'
 
-/** What a line that lets somebody take a step says of their own records, in the words of its cells. */
+/** What a line that lets somebody take a step says of their own records, as its cells do. */
 const OF_OWN = [NOT_WROTE, NOT_MADE, MADE]
 
 const numberOf = (value: unknown): number => (typeof value === 'string' ? Number.NaN : Number(JSON.stringify(value)))
@@ -225,28 +225,18 @@ function forRole(role: Role, id: string, operations: readonly string[]): { reado
   }
 }
 /** The table of one of the two rules with a line for somebody, and its key. One that is there already is not put there twice. */
-export function withRole(table: unknown, role: Role, id: string, operations: readonly string[], title?: string): { readonly table: unknown; readonly key: string } {
+export function withRole(table: unknown, role: Role, id: string, operations: readonly string[]): { readonly table: unknown; readonly key: string } {
   const { when, counts } = forRole(role, id, operations)
   const [next, name] = counts === undefined ? [table, ''] : withInput(table, { count: { resource: REQUEST, where: { all: counts[1] } } }, [counts[0]])
   const all = { all: when.map((node) => (isObject(node) && node['field'] === `$input.${counts?.[0] ?? ''}` ? { ...node, field: `$input.${name}` } : node)) }
   const there = rowsIn(next).find((row) => sameTable(row['when'], all))
-  return there === undefined ? addLine(next, { title, when: all, then: { effect: 'allow' } }) : { table: next, key: String(there['key']) }
+  return there === undefined ? addLine(next, { when: all, then: { effect: 'allow' } }) : { table: next, key: String(there['key']) }
 }
-/** What such a line is for: whom, what, and for which operations; undefined for any other line. */
-export function roleIn(table: unknown, i: number): { readonly role: Role; readonly id: string; readonly what: string } | undefined {
-  const [id = '', ...others] = namedBy(piecesOf(table, i))
-  const operations = ofLine(table, i).map((node) => operationsIn(table, node)).find((of) => of !== undefined)?.map(String) ?? []
-  if (id === '' || others.length > 0 || operations.length === 0) return undefined
-  const role = (['asks', 'sees', 'gives', 'hears'] as const).find((one) => withRole(table, one, id, operations).key === rowsIn(table)[i]?.['key'])
-  return role === undefined ? undefined : { role, id, what: whatIs(operations) }
-}
-/** Operations as the page names them: "approve invoice". */
-export const whatIs = (operations: readonly string[]): string => plain(joined(operations.map((one) => [spaced(one)]), 'or'))
 
 /** What is put in the rule of one resource. */
 export interface Into {
   readonly resource: string
-  readonly lines: readonly { readonly role: Role; readonly id: string; readonly operations: readonly string[]; readonly title: string | undefined }[]
+  readonly lines: readonly { readonly role: Role; readonly id: string; readonly operations: readonly string[] }[]
 }
 /** What a draft keeps of the lines that were made ready in it: each as the text of its row, by what it was made for. */
 export function readyIn(draft: RuleDraft | undefined): Readonly<Record<string, string>> {
@@ -285,9 +275,9 @@ export async function draftsInto(hm: Hypermedia, person: string, facts: Facts, o
     const draft: RuleDraft = kept ?? { from: active.id, inForce: active.id, table: canonicalJson(inForce), reason: '' }
     const ready: Record<string, string> = { ...readyIn(kept) }
     let [table, boxed] = [parseJson(draft.table), draft.box === undefined ? undefined : parseJson(draft.box.table)]
-    const keys = lines.map(({ role, id: whom, operations, title }) => {
+    const keys = lines.map(({ role, id: whom, operations }) => {
       const name = `${of} ${role}`
-      const made = withRole(table, role, whom, operations, title)
+      const made = withRole(table, role, whom, operations)
       const row = canonicalJson(rowsIn(made.table).find((one) => one['key'] === made.key))
       const isNew = !rowsIn(table).some((one) => one['key'] === made.key)
       table = made.table

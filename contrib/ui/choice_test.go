@@ -1041,11 +1041,11 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	}
 }
 
-// TestWhatIsCountedIsWhatItsSentenceSays: each choice of whose records a rule counts is saved with every list of the shop, and counts the records that its sentence names
+// TestWhatIsCountedIsWhatIsDrawn: each choice of whose records a rule counts is saved with every list of the shop, and counts the records that are drawn of it
 // (web/e2e/counted.test.ts, vitest). It is run as [TestWhatIsOfferedForALineIsSaved] is.
 //
 //testhygiene:serial newShop sets Z0_OWNER
-func TestWhatIsCountedIsWhatItsSentenceSays(t *testing.T) {
+func TestWhatIsCountedIsWhatIsDrawn(t *testing.T) {
 	if os.Getenv("Z0_WEB_E2E") == "" {
 		t.Skip("it needs the packages of web: it runs under bin/check --web-e2e")
 	}

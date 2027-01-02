@@ -8,15 +8,15 @@ import { Fragment, type ReactNode, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { CELLS, type Cell, type Cells, type Tag, notesOfTag, saidOf, spelled } from '../logic/cells'
-import { type Phrase, type Place, type RowWords, HEADS, headOf, plain } from '../logic/words'
+import { type Head, type Place, type RowWords, HEADS, calledDrawn, headOf } from '../logic/words'
 import { useNamed } from './actor'
-import { ICONS, Line, Notes, Sentence, TONES, calledLine, hashNow, onHash, rowId } from './sentence'
+import { Draw, ICONS, Notes, TONES, calledLine, hashNow, onHash, rowId } from './drawn'
 import { ChangingContext } from './rule-value'
 import { Badge } from './ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 
 /** What the parts of a table are: laid out as a grid they are it no more to some browsers, unless it is said. */
-const ROLES = { table: { role: 'table' }, row: { role: 'row' }, cell: { role: 'cell' }, columnheader: { role: 'columnheader' }, rowheader: { role: 'rowheader' } } as const
+export const ROLES = { table: { role: 'table' }, row: { role: 'row' }, cell: { role: 'cell' }, columnheader: { role: 'columnheader' }, rowheader: { role: 'rowheader' } } as const
 /** The columns, where there is room for them. */
 const GRID = '@3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)_minmax(0,1.5fr)_minmax(0,1.5fr)]'
 const CARD = 'inline-block max-w-full rounded-md border bg-background px-2 py-0.5 wrap-anywhere text-foreground'
@@ -27,14 +27,15 @@ const PRESSED = 'relative z-10 inline-flex min-h-6 max-w-full cursor-pointer ite
 function Behind({ tag, place, children }: { tag: Tag; place: Place; children: ReactNode }) {
   const names = useNamed()
   const { full = tag.says } = tag
-  const said = plain(full, (id) => names(id).text)
+  const [short, said] = [tag.says, full].map((of) => calledDrawn(of, (id) => names(id).text))
+  // (a group is called by its kind and how many it has, which its card says)
   return (
     <Popover>
-      <PopoverTrigger className={PRESSED} aria-label={`${plain(tag.says, (id) => names(id).text)}: ${said}`}>{children}</PopoverTrigger>
+      <PopoverTrigger className={PRESSED} aria-label={full.kind === 'group' && tag.look === 'advanced' ? short : `${short ?? ''}: ${said ?? ''}`}>{children}</PopoverTrigger>
       {/* (it has no control, so the focus is on itself, and the keys move what is longer than the window) */}
-      <PopoverContent tabIndex={0} align="start" collisionPadding={16} aria-label={plain(tag.says, (id) => names(id).text)} className="flex max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto text-sm wrap-anywhere">
-        <Line of={full} />
-        <Notes of={notesOfTag(place, tag)} />
+      <PopoverContent tabIndex={0} align="start" collisionPadding={16} aria-label={short} className="flex max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto text-sm wrap-anywhere">
+        <div><Draw of={full} /></div>
+        <Notes of={notesOfTag(place, tag)} className="border-t pt-2" />
       </PopoverContent>
     </Popover>
   )
@@ -42,19 +43,19 @@ function Behind({ tag, place, children }: { tag: Tag; place: Place; children: Re
 
 /** `isSpelled`: nothing is behind a press. */
 function OneTag({ tag, place, isSpelled }: { tag: Tag; place: Place; isSpelled: boolean }) {
-  const isBehind = tag.full !== undefined && !isSpelled
-  const said: Phrase = isSpelled ? spelled(tag) : tag.says
-  if (isBehind) return <Behind tag={tag} place={place}>{tag.look === 'advanced' && <SlidersHorizontal aria-hidden="true" className="size-3.5 shrink-0" />}<span className={cn('min-w-0', tag.look === 'main' && 'font-medium')}><Sentence of={tag.says} /></span></Behind>
+  if (tag.full !== undefined && !isSpelled) return <Behind tag={tag} place={place}>{tag.look === 'advanced' && <SlidersHorizontal aria-hidden="true" className="size-3.5 shrink-0" />}<span className={cn('min-w-0', tag.look === 'main' && 'font-medium')}><Draw of={tag.says} /></span></Behind>
+  const said = isSpelled ? spelled(tag) : tag.says
   switch (tag.look) {
     case 'main':
-      return <div className="font-medium"><Line of={said} /></div>
+      return <div className="font-medium"><Draw of={said} isStart /></div>
     case 'tag':
+      return <span className={CARD}><Draw of={said} /></span>
     case 'advanced':
-      return <span className={cn(CARD, tag.look === 'advanced' && 'border-dashed')}><Sentence of={said} /></span>
+      return said.kind === 'group' ? <Draw of={said} /> : <span className={cn(CARD, 'border-dashed')}><Draw of={said} /></span>
     case 'small':
-      return <div className="text-xs text-muted-foreground"><Line of={said} /></div>
+      return <div className="text-xs text-muted-foreground"><Draw of={said} /></div>
     case 'none':
-      return <span className="text-muted-foreground"><Sentence of={said} /></span>
+      return <span className="text-muted-foreground"><Draw of={said} /></span>
   }
 }
 
@@ -101,13 +102,13 @@ const Heads = ({ first }: { first: string }) => (
 )
 const TABLE = 'block w-full min-w-0 text-sm'
 
-/** A line of the table: its words, which have its name, and its cells. */
+/** A line of the table, which has its name, and its cells. */
 export interface Drawn {
   readonly row: RowWords
   readonly cells: Cells
 }
 /** What refuses stands first, then what waits for somebody's yes, then what allows, whatever the order in the rule is: a refusal wins wherever it stands. */
-export const inOrder = <T,>(all: readonly T[], of: (one: T) => RowWords): readonly T[] => HEADS.flatMap((head) => all.filter((one) => headOf(of(one)) === head))
+export const inOrder = (all: readonly Drawn[], held?: { readonly key: string; readonly head: Head }): readonly Drawn[] => HEADS.flatMap((head) => all.filter(({ row }) => (row.key === held?.key ? held.head : headOf(row)) === head))
 const headIn = (row: RowWords): 'deny' | 'yes' | 'allow' => { const head = headOf(row); return head === 'deny' || head === 'yes' ? head : 'allow' }
 
 interface TableProps {
@@ -160,7 +161,7 @@ export function LinesTable({ label, all, place, opens, gone }: TableProps) {
   )
 }
 
-/** One line as it is now and as it would be, cell by cell; what says another thing is marked, by a word too. What is said of it in words stands beside (`says`). */
+/** One line as it is now and as it would be, cell by cell; what says another thing is marked, by a word too. What else there is of it stands beside (`says`). */
 export function LineBeside({ label, sides, place, others }: { label: string; sides: readonly { readonly when: 'now' | 'after'; readonly row: RowWords | undefined; readonly cells: Cells | undefined; readonly none: string; readonly says: ReactNode }[]; place: Place; others: ReadonlySet<string> }) {
   return (
     <div className="@container min-w-0">

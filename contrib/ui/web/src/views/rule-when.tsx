@@ -1,21 +1,21 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// When a line of a rule counts, where the line is open: each condition that a few words say is a card with its boxes, what the line is offered stands under them
+// When a line of a rule counts, where the line is open: each condition that is one comparison is a card with its boxes, what the line is offered stands under them
 // (logic/questions.ts), and whatever else is written in the box of the conditions (condition-box.tsx).
 import { Plus, SlidersHorizontal, SplitSquareHorizontal } from 'lucide-react'
 import { useId } from 'react'
 import { useNamed } from '../components/actor'
 import { Several } from '../components/choices'
 import { OpenCondition } from '../components/condition'
-import { Line } from '../components/sentence'
+import { Draw } from '../components/drawn'
 import { Button } from '../components/ui/button'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { type Piece, calledAction, calledChoice, calledOwn, choicesIn, openPiece, orNone, piecesOf } from '../logic/cells'
 import { type Never, calledAlone, calledName, isChange, neverIn, openedOf } from '../logic/condition'
 import { mayHaveNone, offersOf, parted, withNone, withOffer } from '../logic/questions'
 import { isUnsaid, literalAt, mayNest, partsOfLine, putAt, rowAt, sameTable, takeAt } from '../logic/rule-edit'
-import { type Place, actionWords, besideOf, fieldWord, isObject, joined, operand, plain, rowsIn, sentence } from '../logic/words'
+import { type Place, actionNames, besideOf, calledDrawn, fieldWord, isObject, operand, plain, rowsIn, treeOf } from '../logic/words'
 import { Advanced, Empties, Makes, Missing, Part, type PartProps, Small, TakeIt } from './rule-parts'
 
 /** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */
@@ -25,7 +25,7 @@ export const isOfChange = (table: unknown, i: number, actions: readonly string[]
 export function NeverSo({ never, place, onBefore }: { never: Never | undefined; place: Place; onBefore: (node: unknown) => void }) {
   if (never === undefined) return null
   const { field, steps, before } = never
-  const value = (to: string) => plain(operand(place, place.ruled, to, besideOf(place, place.ruled, field)))
+  const value = (to: string) => plain(operand(place, to, besideOf(place, place.ruled, field)))
   return (
     <div role="note" className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
       {steps.map(({ name, to }) => <p key={name}>{t('line.never', { action: calledAction(name), field: fieldWord(place.terms.fieldsOf(place.ruled), field), value: value(to) })}</p>)}
@@ -60,7 +60,7 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
   const readsField = (one: unknown) => { const read = orNone(one)?.node ?? one; return isObject(read) && read['field'] === field }
   const words = opened === undefined ? '' : calledAlone(place, opened.name)
   // (two of one field have one name, and are told apart by all that they say)
-  const title = opened === undefined || beside.some((one) => one.is === 'card' && readsField(one.node)) ? plain(sentence(place, node), (one) => called(one).text) : words
+  const title = opened === undefined || beside.some((one) => one.is === 'card' && readsField(one.node)) ? calledDrawn(treeOf(place, node), (one) => called(one).text) : words
   // (one that has none is then no reason to refuse, whatever this one cannot tell of it)
   const isFilled = beside.some((one) => sameTable(one.node, { field, ne: null }))
   const isNumber = opened !== undefined && !('whole' in opened.way) && ['gt', 'gte', 'lt', 'lte', 'eq'].includes(opened.way.op) && ['int', 'decimal'].includes(opened.name.kind)
@@ -90,13 +90,13 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
               />
             ) : is === 'card' ? (
               <div className="flex min-w-0 flex-wrap items-center gap-2 leading-7 wrap-anywhere">
-                <Line of={sentence(place, node)} />
+                <Draw of={treeOf(place, node)} />
                 <Button type="button" variant="ghost" size="sm" aria-label={`${t('line.change')}: ${title}`} onClick={() => { onBox(line, at) }}>{t('line.change')}</Button>
               </div>
             ) : (
               <div className="flex min-h-9 min-w-0 flex-col justify-center wrap-anywhere">
                 <p className="font-medium">{own}</p>
-                <div className="text-xs text-muted-foreground"><Line of={sentence(place, node)} /></div>
+                <div className="text-xs text-muted-foreground"><Draw of={treeOf(place, node)} /></div>
               </div>
             )}
           </div>
@@ -104,12 +104,12 @@ function CardOf({ changes: { names = [], page, actions, onTable, onBox, turn }, 
         </div>
         {isNumber && (none !== undefined || mayHaveNone(names, field)) && (
           <>
-            <Several label={t('line.none')} chosen={none === undefined ? [] : ['none']} choices={[{ value: 'none', label: t('line.none-too', { field: calledName(place, opened.name).toLocaleLowerCase() }), why: mayNone ? undefined : `${id}-deep` }]} onPick={() => { onTable(turned) }} />
+            <Several label={t('line.none')} chosen={none === undefined ? [] : ['none']} choices={[{ value: 'none', label: t('line.none-too', { field: calledName(place, opened.name)}), why: mayNone ? undefined : `${id}-deep` }]} onPick={() => { onTable(turned) }} />
             {!mayNone && <Small id={`${id}-deep`}>{t('line.none-deep')}</Small>}
           </>
         )}
         <NeverSo never={neverIn(node, table, i, actions, page.operations)} place={place} onBefore={(before) => { onTable(putAt(table, at, before)) }} />
-        {isFilled && !isUnsaid(node) && <Small>{t(effect === 'deny' ? 'line.filled-deny' : 'line.filled', { field: words.toLocaleLowerCase() })}</Small>}
+        {isFilled && !isUnsaid(node) && <Small>{t(effect === 'deny' ? 'line.filled-deny' : 'line.filled', { field: words })}</Small>}
         {!isUnsaid(node) && none === undefined && !isFilled && <Empties node={node} names={names} place={place} effect={effect} />}
       </fieldset>
     </li>
@@ -185,7 +185,7 @@ export function WhenPart(props: WhenProps) {
           </fieldset>
         )}
         {names !== undefined && !isSaid && <Small>{t('line.choose-first')}</Small>}
-        {refused.length > 0 && <Small id={`${id}-refused`}>{t('line.cannot-compare', { names: refused.map((one) => `“${called(one)}”`).join(', '), actions: plain(joined(actionWords([...new Set(refused.flatMap((one) => one.refused))], true), 'or')) })}</Small>}
+        {refused.length > 0 && <Small id={`${id}-refused`}>{t('line.cannot-compare', { names: refused.map((one) => `“${called(one)}”`).join(', '), actions: listText(actionNames([...new Set(refused.flatMap((one) => one.refused))], true), 'or') })}</Small>}
         {given.length > 0 && <Small id={`${id}-given`}>{t('line.given', { names: given.map((one) => `“${called(one)}”`).join(', ') })}</Small>}
       </div>
     </Part>

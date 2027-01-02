@@ -35,6 +35,10 @@ export interface Asked {
   readonly at: string
   readonly until: string
   readonly status: string
+  /** Why it is asked, as whoever asked wrote it; empty where they wrote nothing, or this person may not read it. */
+  readonly reason: string
+  /** Its document has no reason, and does not tell that none was given: this person may not see it. */
+  readonly isWhyOpen: boolean
   /** Something of it is hidden from this person: it is not empty, for a request has every part that it is made of. */
   readonly untold: boolean
 }
@@ -57,6 +61,8 @@ export function askedOf(doc: Doc): Asked {
     at: textOf(doc, 'created_at'),
     until: textOf(doc, 'expires_at'),
     status: textOf(doc, 'status'),
+    reason: textOf(doc, 'reason'),
+    isWhyOpen: !isTold(doc, 'reason'),
     untold: PARTS.some((name) => !isTold(doc, name)) || (record !== '' && !isTold(doc, 'record_version')),
   }
 }
@@ -128,11 +134,16 @@ export function createOf(controls: Readonly<Record<string, Control>>): Control<W
   return create !== undefined && isWrite(create) ? create : undefined
 }
 
-/** The button that asks others for their approval: it makes the request, with what the action takes when it takes something. `now` is when it was drawn, so that a second try is the same request. */
-export function askAction(waits: Approvable, { create, doc, body, then, now }: { create: Control<WriteMethod>; doc: Doc; body?: unknown; then: () => void; now: number }): Action {
+/** The name of the reason of a request in the form that asks for it: no field of an application begins so, and an action may take a `reason` of its own. */
+const WHY = '$reason'
+/** The button that asks others for their approval: it makes the request, with what the action takes when it takes something, and with why it is asked (`reason`, the field of a request), which is no part of that. `now` is when it was drawn, so that a second try is the same request. */
+export function askAction(waits: Approvable, { create, doc, body, then, now, reason }: { reason: FieldDoc | undefined; create: Control<WriteMethod>; doc: Doc; body?: unknown; then: () => void; now: number }): Action {
   const label = labelOfWaiting(waits)
-  const wrap = (input: unknown) => ({ operation: waits.operation, record_id: textOf(doc, 'id'), input: input ?? {}, expires_at: new Date(now + GOOD_FOR_MS).toISOString() })
-  const fields: readonly FieldDoc[] = body === undefined ? (waits.fields ?? []).filter((field) => field.readOnly !== true) : []
+  const wrap = (given: unknown) => {
+    const { [WHY]: why, ...input } = (given ?? {}) as Readonly<Record<string, unknown>>
+    return { operation: waits.operation, record_id: textOf(doc, 'id'), input: body ?? input, expires_at: new Date(now + GOOD_FOR_MS).toISOString(), ...(typeof why === 'string' && why.trim() !== '' ? { reason: why.trim() } : {}) }
+  }
+  const fields: readonly FieldDoc[] = [...(body === undefined ? (waits.fields ?? []).filter((field) => field.readOnly !== true) : []), ...(reason === undefined ? [] : [{ ...reason, name: WHY, label: t('approval.why-ask'), description: t('approval.why-ask-about') }])]
   return {
     name: `ask-${waits.name}`,
     label: t('approval.ask'),
@@ -140,7 +151,7 @@ export function askAction(waits: Approvable, { create, doc, body, then, now }: {
     fields,
     asks: fields.length > 0,
     removes: false,
-    ...(fields.length > 0 ? {} : { body: wrap(body) }),
+    ...(fields.length > 0 ? {} : { body: wrap(undefined) }),
     says: { title: t('approval.ask'), yes: t('approval.ask'), done: t('approval.asked'), lines: [t('approval.ask-for', { action: label }), t('approval.ask-what')] },
     makes: { wrap, within: '/input' },
     then,

@@ -400,6 +400,8 @@ func TestEraseRowInTheCatalogue(t *testing.T) {
 const (
 	insApproval = `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, authors, expires_at, status)
 		VALUES ($1, 1, now(), now(), 'delete', $2, $3, $4::jsonb, '[]', now() + interval '1 day', 'pending')`
+	insVote = `INSERT INTO approvals (id, version, created_at, updated_at, approval_request_id, verdict, reason, by_author)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, 'approve', 'REASON', false)`
 	insRun = `INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_run_per_record, status, try, planned, compensation_started)
 		VALUES ($1, 1, now(), now(), $2::jsonb, $3, false, $4, 0, false, false)`
 	maskedMembers = `{"amount": {"changed": true}}`
@@ -446,6 +448,8 @@ func TestEraseMasksTheInputsThatNameItWithoutAudit(t *testing.T) {
 			rec = a.record
 		}
 		execSQL(t, pool, insApproval, a.id, a.resource, rec, a.input)
+		execSQL(t, pool, `UPDATE approval_requests SET reason = 'REASON' WHERE id = $1`, a.id)
+		execSQL(t, pool, insVote, a.id)
 	}
 	runs := []struct{ id, record, input, want string }{
 		{ids("b1"), d, `{"amount":"SECRET-R1"}`, maskedMembers},
@@ -462,6 +466,12 @@ func TestEraseMasksTheInputsThatNameItWithoutAudit(t *testing.T) {
 	for _, a := range approvals {
 		if !inputIs(t, pool, "approval_requests", a.id, a.want) {
 			t.Errorf("approval request %s (%s): its input is not %s", a.id, a.input, a.want)
+		}
+		for _, sql := range []string{`SELECT reason FROM approval_requests WHERE id = $1`, `SELECT reason FROM approvals WHERE approval_request_id = $1`} {
+			var reason *string
+			if err := pool.QueryRow(t.Context(), sql, a.id).Scan(&reason); err != nil || (reason == nil) != (a.input != a.want) {
+				t.Errorf("%s of %s: %v (%v), want it gone with the input and only then", sql, a.id, reason, err)
+			}
 		}
 	}
 	for _, r := range runs {

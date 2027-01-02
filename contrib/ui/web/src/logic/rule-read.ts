@@ -204,6 +204,8 @@ export async function readInForce(hm: Hypermedia, _path: string, signal: AbortSi
 export interface ChoiceRead {
   readonly rule?: RuleRead
   readonly makeRule?: Control<WriteMethod>
+  /** What a rule is made with: its title and its description are somebody's to say. */
+  readonly fields: readonly FieldDoc[]
   readonly makeVersion?: Control<WriteMethod>
 }
 
@@ -217,7 +219,7 @@ export async function readChoice(hm: Hypermedia, address: string, signal: AbortS
   const read = rule === undefined ? undefined : await readRule(hm, `${RULES}/${textOf(rule, 'id')}${trail === undefined ? '' : `#${trail}`}`, signal)
   if (read?.ok === false) return read
   const [makeRule, makeVersion] = [createOf(rules.data.controls), createOf(versions.data.controls)]
-  return { ...rules, data: { ...(read === undefined ? {} : { rule: read.data }), ...(makeRule === undefined ? {} : { makeRule }), ...(makeVersion === undefined ? {} : { makeVersion }) } }
+  return { ...rules, data: { fields: rules.data.fields, ...(read === undefined ? {} : { rule: read.data }), ...(makeRule === undefined ? {} : { makeRule }), ...(makeVersion === undefined ? {} : { makeVersion }) } }
 }
 
 /** One version, and its rule when this person may read it. */

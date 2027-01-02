@@ -7,6 +7,7 @@ import { Check, CircleDashed, CircleHelp, CircleStop, Clock, Play, Undo2, X } fr
 import { type ReactNode, use, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ActionMenu, FOOT, useRunning } from '../components/actions'
 import { Actors, Chain, Id, useNamed } from '../components/actor'
+import { Notes } from '../components/drawn'
 import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { ToRule } from '../components/refused'
@@ -27,11 +28,12 @@ import { isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useFlowTerms } from '../logic/flow-read'
 import { type Call, type Next, type RunParts, type StepRow, atOf, callAt, callsIn, canHaveLanded, isOpen, isRead, itemsOf, last, nextOf, saysAll, settledFrom, spanText, stepAt, stepRowOf, triesOf, undoOf, whyOf } from '../logic/flow-run'
 import { type RunRead, type RunsRead, readRun, readRuns, seen, startOf } from '../logic/flow-run-read'
-import { type FlowTerms, type Step, type StepWords, callWords, flowWords, stepsOf } from '../logic/flow-words'
+import { type FlowTerms, type Step, type StepWords, calledStep, flowWords, stepWords, stepsOf } from '../logic/flow-words'
 import { useLoad } from '../logic/load'
+import { idsOfNotes } from '../logic/rule'
 import { type RecordNames, type Ref, callText, recordOf, refOfCall, refsOf, useRecordNames } from '../logic/run-names'
 import { runnerOf } from '../logic/run'
-import { type IdPart, isObject, phrase, plain } from '../logic/words'
+import { type IdPart, isObject } from '../logic/words'
 import { type Control, type Doc, type WriteMethod, isWrite } from '../sdk'
 import { Gone } from './Record'
 import { Loading, Page, type ViewProps } from './rule'
@@ -69,7 +71,7 @@ function stepText({ parts, terms, names }: About, node: string): string {
 /** The same without the record, where that stands beside it. */
 function shortText({ parts, terms }: About, node: string): string {
   const step = stepAt(parts, atOf(node))
-  const said = step === undefined ? words(atOf(node).step) : step.wait !== undefined ? plain(phrase('flow.wait-for', { one: spaced(step.wait.resource) })) : plain(callWords((atOf(node).undo ? step.undo?.operation : step.operation) ?? '', terms))
+  const said = step === undefined ? words(atOf(node).step) : step.wait !== undefined ? t('flow.wait-for', { one: spaced(step.wait.resource) }) : calledStep((atOf(node).undo ? step.undo?.operation : step.operation) ?? '', terms)
   return `“${said}”`
 }
 
@@ -148,7 +150,7 @@ const doneText = ({ parts, terms, names }: About, { step, nodes }: ReturnType<ty
   const { within } = step
   if (within === undefined) return callText(callAt(parts, step.id, terms.operationOf), step.id, terms, names)
   const many = terms.many(terms.operationOf(within.operation ?? '')?.resource ?? '')
-  return t('run.for-items', { step: `“${plain(callWords(step.operation ?? '', terms))}”`, count: nodes.length, many })
+  return t('run.for-items', { step: `“${calledStep(step.operation ?? '', terms)}”`, count: nodes.length, many })
 }
 
 /** Where a person looks before they say whether a step was done; `pending` while its name is on its way, and undefined when they may not see it. */
@@ -202,7 +204,7 @@ function actsOf(run: Doc, about: About | undefined, next: Next, may: { readonly 
             // (a step that only looked at a record has done nothing: what is undone is what the flow says to do then)
             const [node = ''] = one.nodes
             if (isRead(one.step, all.terms.operationOf)) return t('run.undo-only', { n: i + 1, undo: callText(callAt(all.parts, `undo:${node}`, all.terms.operationOf), one.step.id, all.terms, all.names) })
-            return t('run.undo-line', { n: i + 1, step: doneText(all, one), undo: plain(callWords(one.step.undo?.operation ?? '', all.terms)) })
+            return t('run.undo-line', { n: i + 1, step: doneText(all, one), undo: calledStep(one.step.undo?.operation ?? '', all.terms) })
           }),
           ...(plan.stays.length === 0 ? [] : [t('run.stays', { steps: plan.stays.map((one) => doneText(all, one)).join(', ') })]),
           t('run.undo-end'),
@@ -274,12 +276,21 @@ function Buttons({ run, acts, look, bar }: { run: Doc; acts: Acts; look: { reado
   )
 }
 
+/** What of a step a run stopped over, by the code that it stopped with: its condition, when it is done, what it waits for; of a value that is none all that it has. */
+const OVER: Readonly<Record<string, RegExp>> = { when: / when$/, end: / end$/, wait_timeout: / (until|at-most)$/, wait_deadline_invalid: / at-most$/, value: /./ }
+function notesOver({ parts, terms }: About, { key, node }: ReturnType<typeof whyOf>) {
+  const [is, at] = [OVER[key.replace('run.why-', '')], atOf(node)]
+  const step = is === undefined ? undefined : stepAt(parts, at)
+  return step === undefined || is === undefined ? NONE : stepWords(parts.definition, step, terms, at.each === undefined ? undefined : stepAt(parts, { undo: false, step: at.each })).notes.filter(({ name }) => is.test(name))
+}
+
 /** Why the run stopped, and what is to be done about it. */
 function Why({ about, why, next, notes, resource, from }: { about: About; why: ReturnType<typeof whyOf>; next: Next; notes: readonly string[]; resource: string; from: string | undefined }) {
   const { key, refusal, node } = why
   const stoppedBy = (code: string) => refusal?.code === code || key === `run.why-${code}`
   const refused = stoppedBy('not_allowed')
   const isRule = refused || stoppedBy('read_refused')
+  const over = useMemo(() => notesOver(about, why), [about, why])
   return (
     <Card className="border-destructive/40">
       <CardHeader>
@@ -291,6 +302,7 @@ function Why({ about, why, next, notes, resource, from }: { about: About; why: R
         <p className="text-base">
           <bdi>{t(key, { step: node === '' ? t('run.a-step') : stepText(about, node) })}</bdi>
         </p>
+        {over.length > 0 && <Actors ids={idsOfNotes(over)}><Notes of={over} className="w-full rounded-md border p-3" /></Actors>}
         {refused && <p>{refusal !== undefined && refusal.row !== '' ? <bdi>{t('trouble.rule', { rule: rowText(refusal.row, refusal.title) })}</bdi> : t('run.no-line')}</p>}
         <p>
           <bdi>{t(`run.next-${next.kind === 'again' && refused ? 'rule' : next.kind === 'unseen' ? `unseen-${next.of}` : next.kind}`, next.kind === 'unseen' ? { step: next.node === '' ? t('run.a-step') : stepText(about, next.node) } : {})}</bdi>
@@ -435,7 +447,7 @@ function Entry({ about, step, said, node, waits, n, of, unread = false }: EntryP
   const call = callAt(parts, node, terms.operationOf)
   const ref = refOfCall(call)
   const record = ref === undefined ? undefined : names(ref)
-  const title = said === undefined ? words(step.id) : plain(said.title)
+  const title = said === undefined ? words(step.id) : said.title
   const [first] = rows
   return (
     <li className="group relative grid grid-cols-[1.75rem_1fr] gap-x-3 pb-5 last:pb-0" data-mark={mark}>

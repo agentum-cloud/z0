@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// A rule as a person reads it: the lines of a permission in a table (cells.tsx), and those of a table of values a sentence each (logic/words.ts), with what the inputs it counts are
-// under it; and the difference between two versions of it, which is what is asked before one takes the place of the other.
+// A rule as a person reads it: the lines of a permission in a table (cells.tsx), and those of a table of values a card each, with what it gives, when, and what the inputs are that it
+// reads; and the difference between two versions of it, which is what is asked before one takes the place of the other.
 import { ListChecks } from 'lucide-react'
 import { use, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
@@ -15,13 +15,13 @@ import { changeOfFlow } from '../logic/flow-change'
 import { useFlowTerms } from '../logic/flow-read'
 import { cellsOf } from '../logic/cells'
 import { type Changed, type TableChange, changeOf, changedCells, idsOfChange, idsOfTable, isRenamed, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
-import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
-import { type IdPart, type Note, type Place, type RowWords, type TableWords, type Terms, placeIn, plain, tableWords } from '../logic/words'
+import { type Pair, type Shown, isUnfound, isVague, shownOf } from '../logic/shown'
+import { type IdPart, type Note, type Place, type RowWords, type TableWords, type Terms, calledDrawn, placeIn, tableWords } from '../logic/words'
 import { Actors, Named } from './actor'
 import { LineBeside, LinesTable, inOrder } from './cells'
 import { useComing } from './coming'
 import { Exactly } from './exact'
-import { Line, Notes, Sentence, calledLine, hashNow, onHash, rowId } from './sentence'
+import { Draw, Notes, calledLine, hashNow, onHash, rowId } from './drawn'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
 
@@ -77,6 +77,14 @@ const intoSight = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: 'center' })
 }
 
+/** What a line gives, or a step does, and when. */
+export const Gives = ({ row: { gives, when, effect } }: { row: RowWords }) => (
+  <>
+    {gives !== undefined && <div className="min-w-0"><Draw of={gives} isStart /></div>}
+    {when !== undefined ? <div className="min-w-0"><p className="text-xs text-muted-foreground">{t('cell.when')}</p><Draw of={when} /></div> : effect === 'gives' && <p className="text-muted-foreground">{t('cell.always')}</p>}
+  </>
+)
+
 /** What the lines of a table of values give. */
 function Rows({ rows, notes }: { rows: readonly RowWords[]; notes: readonly (readonly Note[])[] }) {
   const here = useSyncExternalStore(onHash, hashNow)
@@ -102,8 +110,8 @@ function Rows({ rows, notes }: { rows: readonly RowWords[]; notes: readonly (rea
                 <bdi>{calledLine(row)}</bdi>
               </dt>
               <dd className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-                <Line of={row.words} />
-                <Notes of={notes[i] ?? NONE} />
+                <Gives row={row} />
+                <Notes of={notes[i] ?? NONE} className="border-t pt-2" />
               </dd>
             </div>
           ))}
@@ -113,8 +121,16 @@ function Rows({ rows, notes }: { rows: readonly RowWords[]; notes: readonly (rea
   )
 }
 
+/** What a table of values gives where no line fits. */
+export const Otherwise = ({ of }: { of: NonNullable<TableWords['otherwise']> }) => (
+  <div className="min-w-0 text-sm">
+    {of.kind === 'list' && <p className="font-medium">{t('rule.rest-default')}</p>}
+    <Draw of={of} />
+  </div>
+)
+
 /** Where no line fits, and where one cannot be answered: the half of a permission that its lines do not say. */
-const Otherwise = () => (
+const Refused = () => (
   <p className="text-sm text-muted-foreground">
     {t('rule.otherwise')} {t('rule.empty')}
   </p>
@@ -124,35 +140,33 @@ const SIDES = ['before', 'after'] as const
 
 /** The lines of a permission, which are read and not changed here. */
 function Lines({ words, table, place }: { words: TableWords; table: unknown; place: Place }) {
-  const all = useMemo(() => inOrder(words.rows.map((row, i) => ({ row, cells: cellsOf(table, i, place) })), ({ row }) => row), [words, table, place])
+  const all = useMemo(() => inOrder(words.rows.map((row, i) => ({ row, cells: cellsOf(table, i, place) }))), [words, table, place])
   return (
     <>
       {all.length > 0 && <LinesTable label={t('edit.lines')} all={all} place={place} />}
-      <Otherwise />
+      <Refused />
     </>
   )
 }
 
-/** The lines of a table of values, as sentences. */
+/** The lines of a table of values, how one of them is chosen, and what there is where none fits. */
 function Whole({ words }: { words: TableWords }) {
   return (
     <>
       {words.pick !== undefined && (
-        <p className="text-sm text-muted-foreground">
-          <Sentence of={words.pick} />
-        </p>
+        <div className="text-sm text-muted-foreground">
+          <Draw of={words.pick} />
+        </div>
       )}
       {/* (each input is said once, under the first line that calls it by its name) */}
       <Rows rows={words.rows} notes={once(words.rows.map(({ notes }) => notes))} />
       {words.rest.map((one) => (
-        <p key={plain(one)} className="text-sm">
-          <Sentence of={one} />
+        <p key={calledDrawn(one)} className="text-sm">
+          <Draw of={one} />
         </p>
       ))}
       {words.otherwise !== undefined && (
-        <p className="text-sm text-muted-foreground">
-          <Sentence of={words.otherwise} />
-        </p>
+        <Otherwise of={words.otherwise} />
       )}
     </>
   )
@@ -218,7 +232,7 @@ function Side({ of, row, when, notes, place, renamed }: { of: Difference['of']; 
     <div data-side={when} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'now' ? 'border-warning' : 'border-success')}>
       <p className="text-xs text-muted-foreground">{t(when === 'now' ? 'rule.now' : 'rule.after')}</p>
       {renamed && <p className="font-medium">{row?.title === undefined ? t('rule.no-title') : <bdi>{`“${row.title}”`}</bdi>}</p>}
-      {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Line of={row.words} />}
+      {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Gives row={row} />}
       {place !== undefined && <p>{place}</p>}
       <Notes of={notes} />
     </div>
@@ -239,7 +253,7 @@ function Beside({ row, place, names, before, after }: { row: Changed; place: Pla
 export function DifferenceOf({ of: { resource, of, change, names, shown, place } }: { of: Difference }) {
   const { rows, rest, same, turned } = change
   if (rows.length === 0 && rest.length === 0 && turned.length === 0) return <p>{t('rule.no-difference')}</p>
-  const isOpen = (pair: Pair) => shown.state !== 'pending' && isVague(pair)
+  const isOpen = (pair: Pair) => ({ open: shown.state !== 'pending' && isVague(pair), unfound: shown.state !== 'pending' && isUnfound(pair) })
   // (what an input is is said once on a page, where it is the same)
   const notes = rows.map(notesOfChange)
   const [common = NONE, before = NONE, after = NONE] = [notes.map(({ both }) => both), notes.map((row) => row.before), notes.map((row) => row.after)].map(once)
@@ -264,7 +278,7 @@ export function DifferenceOf({ of: { resource, of, change, names, shown, place }
                 </div>
               )}
               <div className="min-w-0 sm:col-span-2">
-                <Exactly of={row.leaves} open={isOpen(pairOf(row, names))} />
+                <Exactly of={row.leaves} {...isOpen(pairOf(row, names))} />
               </div>
             </dd>
           </div>
@@ -276,11 +290,11 @@ export function DifferenceOf({ of: { resource, of, change, names, shown, place }
               {(one.what === 'other' ? NONE : SIDES).map((when) => (
                 <div key={when} data-side={when === 'before' ? 'now' : 'after'} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'before' ? 'border-warning' : 'border-success')}>
                   <p className="text-xs text-muted-foreground">{t(when === 'before' ? 'rule.now' : 'rule.after')}</p>
-                  <Line of={one[when].length === 0 ? [t('rule.nothing')] : one[when]} />
+                  <div className="min-w-0">{one[when] === undefined ? t('rule.nothing') : <Draw of={one[when]} />}</div>
                 </div>
               ))}
               <div className="min-w-0 sm:col-span-2">
-                <Exactly of={one.leaves} open={isOpen(pairOfRest(one, names))} />
+                <Exactly of={one.leaves} {...isOpen(pairOfRest(one, names))} />
               </div>
             </dd>
           </div>
@@ -296,9 +310,4 @@ export function DifferenceOf({ of: { resource, of, change, names, shown, place }
       {resource !== undefined && <p className="text-sm text-muted-foreground">{t('rule.empty')}</p>}
     </Named>
   )
-}
-
-/** The same, of a question that is asked before one table takes the place of the other. */
-export function RuleDifference({ of }: { of: Difference | undefined }) {
-  return of === undefined ? <Bars /> : <DifferenceOf of={of} />
 }

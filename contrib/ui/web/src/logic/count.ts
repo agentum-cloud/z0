@@ -10,7 +10,7 @@ import { canonicalJson, parseJson } from '../sdk'
 import type { Catalogue, Readable } from './catalogue'
 import { type Name, NUMBERS, WROTE, countedNames, openedOf } from './condition'
 import { ACTION, groupIn, insertAt, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, rowAt, sameTable, takeAt, withInput } from './rule-edit'
-import { APPROVAL, ASKS, MADE, type Owner, type Phrase, type Place, type Terms, countsYes, edgesOf, inputWords, inputsIn, inputsOf, isObject, label, ownerOf, ownerWords, partsOf, phrase, plain, relative, rowsIn } from './words'
+import { APPROVAL, ASKS, type Drawn, MADE, type Owner, type Place, type Terms, calledDrawn, countsYes, edgesOf, inputDrawn, inputsIn, inputsOf, isObject, ownerOf, partsOf, rowsIn, treeOf } from './words'
 
 type Lists = Catalogue['resources']
 
@@ -81,12 +81,9 @@ function whosesOf(place: Place, own: readonly Name[], ruled: readonly Readable[]
     return is === undefined ? [] : [{ key: `${field} ${ref}`, field, ref, empty: own.some((one) => one.field === field && one.empty), is }]
   })
 }
-/** What one of them is called where one is chosen: "Warnings of the one who asks". */
+/** What one of them is called where one is chosen: "Employee: the one who asks". */
 export function titleOfWhose({ place, whoses, resource }: Countable, whose: Whose | typeof ANYBODY): string {
-  const many = place.terms.many(resource)
-  if (whose === ANYBODY) return t(whoses.some((one) => isAbout(place, one)) ? 'count.all-about' : 'count.all-wrote', { many })
-  const said = [many, plain(ownerWords(place, whose.is))].join('')
-  return said.charAt(0).toLocaleUpperCase() + said.slice(1)
+  return whose === ANYBODY ? t(whoses.some((one) => isAbout(place, one)) ? 'count.all-about' : 'count.all-wrote', { many: place.terms.many(resource) }) : calledDrawn(treeOf(place, atomOf(whose)))
 }
 /** Whether it says whom a record is about, by an edge to people. */
 const isAbout = (place: Place, { field }: Whose): boolean => edgesOf(place, place.resource).some((edge) => edge.field === field && place.terms.acts(edge.to))
@@ -156,23 +153,14 @@ export function holesIn(of: Counting, { names, numbers, whoses }: Countable): re
 
 // ---- What it is called
 
-/** What it comes to as a sentence: "how many warnings the one who made this invoice has". */
-export function wordsOfCounting(of: Counting, { place, whoses, resource }: Countable): Phrase {
-  const whose = whoses.find(({ key }) => key === of.whose)
-  // (of a sum the one condition that is not of whose they are, but of the number that is added up, is said behind it)
-  const isHad = (node: unknown) => of.field !== '' && sameTable(node, isNamed(of.field))
-  const only = onlyOf(of).filter((node) => !isUnsaid(node))
-  const rest = relative(place, only.filter((node) => !isHad(node)), true, whose !== undefined)
-  const all = of.whose === ANYBODY ? phrase(whoses.some((one) => isAbout(place, one)) ? 'count.anybody-about' : 'count.anybody-wrote') : []
-  const what: Phrase = [place.terms.many(resource), ...(whose === undefined ? [] : ownerWords(place, whose.is, of.field === '')), ...rest, ...all]
-  return of.field === '' ? phrase('count.how-many', { what }) : [...phrase('words.input-sum', { field: label(place, resource, of.field), what }), ...(only.some(isHad) ? phrase('words.of-those-with') : [])]
-}
-/** An input as a sentence, with its numbers to press where it is changed there (`place` has the places of the table). */
-export function wordsOfInput(place: Place, name: string, lists: ReadonlyMap<string, Countable>): { readonly words: Phrase; readonly opened: Counting | undefined } {
+/** What it is as it is drawn: what it works out, of which list, of whom and only which of them. */
+export const drawnCounting = (of: Counting, list: Countable): Drawn => inputDrawn(list.place, written(of, list))
+/** An input as it is drawn, with its numbers to press where no box opens it (`place` has the places of the table). */
+export function drawnInput(place: Place, name: string, lists: ReadonlyMap<string, Countable>): { readonly drawn: Drawn; readonly opened: Counting | undefined } {
   const value = place.inputs.get(name)
   const list = lists.get(readOf(value)?.resource ?? '')
   const opened = list === undefined ? undefined : openedCount(name, value, list)
-  return opened === undefined || list === undefined ? { words: inputWords(place, value, name), opened } : { words: wordsOfCounting(opened, list), opened }
+  return { opened, drawn: inputDrawn(opened === undefined ? place : { ...place, places: undefined }, value, name) }
 }
 
 /** The name that the page gives one: what is counted, and nothing of whose. */

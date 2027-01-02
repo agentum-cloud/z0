@@ -17,7 +17,7 @@ import { Flow } from '../components/flow'
 import { PartsApart } from '../components/parts-apart'
 import { PeopleLetIn } from '../components/people-let-in'
 import { DifferenceOf, Rule, headingOf, useDifference } from '../components/rule'
-import { rowId } from '../components/sentence'
+import { rowId } from '../components/drawn'
 import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
@@ -41,7 +41,7 @@ import { type Version, type Warning, waitingOf, warningsOf } from '../logic/rule
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, editOfRule, holderOf, mayEdit, newVersionOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
-import { type Phrase, calledIn, joined, phrase } from '../logic/words'
+import { calledIn } from '../logic/words'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Results, TableReview } from './expression'
 import { OwnersAlone, StillWaiting } from './rule-yes'
@@ -245,15 +245,18 @@ const Written = ({ version }: { version: Doc }) => (
   </>
 )
 
-const rowNames = (keys: readonly string[], called: (key: string) => string): Phrase => joined(keys.map((key): Phrase => [{ kind: 'input', text: called(key), name: key }]), 'or')
+/** Lines by their names, each the way to its place on the page. */
+const ToLines = ({ keys, called }: { keys: readonly string[]; called: (key: string) => string }) => (
+  <span className="inline-flex flex-wrap gap-x-3">
+    {keys.map((key) => (
+      <a key={key} href={`#${encodeURIComponent(rowId(key))}`} className="inline-block py-0.5 font-medium underline underline-offset-4">
+        <bdi>{called(key)}</bdi>
+      </a>
+    ))}
+  </span>
+)
 
-/** Why a line opens nothing: "“Small” opens nothing: “A person decides” refuses it." */
-function whyIdle({ row = '', idle: { denied, allowed } = { denied: [], allowed: [] } }: Warning, called: (key: string) => string): Phrase {
-  const places = { row: rowNames([row], called), denied: rowNames(denied, called), allowed: rowNames(allowed, called) }
-  if (denied.length > 0) return allowed.length > 0 ? phrase('rule.idle-both', places) : phrase('rule.idle-refused', places)
-  return allowed.length > 0 ? phrase('rule.idle-allowed', places) : phrase('rule.idle-never', places)
-}
-
+const WHY_IDLE = ['denied', 'allowed'] as const
 /** The lines that allow something and open nothing, each with the lines that are why: whoever wrote one has to know before it is put in force. */
 export function Idle({ all, table }: { all: readonly Warning[]; table: unknown }) {
   const called = calledIn(table)
@@ -264,14 +267,10 @@ export function Idle({ all, table }: { all: readonly Warning[]; table: unknown }
       <AlertDescription className="wrap-anywhere">
         <ul className="flex flex-col gap-1">
           {all.map((one) => (
-            <li key={one.row}>
-              {whyIdle(one, called).map((part, i) =>
-                typeof part === 'string' ? part : part.kind !== 'input' ? part.text : (
-                  <a key={`${part.name} ${String(i)}`} href={`#${encodeURIComponent(rowId(part.name))}`} className="inline-block py-0.5 font-medium underline underline-offset-4">
-                    <bdi>{`“${part.text}”`}</bdi>
-                  </a>
-                ),
-              )}
+            <li key={one.row} className="flex flex-wrap gap-x-2">
+              <ToLines keys={[one.row ?? '']} called={called} />
+              {WHY_IDLE.map((by) => (one.idle?.[by].length ?? 0) > 0 && <span key={by}>{t(`rule.idle-${by}`)} <ToLines keys={one.idle?.[by] ?? []} called={called} /></span>)}
+              {one.idle?.denied.length === 0 && one.idle.allowed.length === 0 && t('rule.idle-never')}
             </li>
           ))}
         </ul>

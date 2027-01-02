@@ -5,7 +5,7 @@
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { SCREENS, ask, askAlike, askAndApprove, button, call, change, newVersion, open, phoneOf, quoteOf, showRefused, title, toast, vote, yes } from './erp'
+import { SCREENS, ask, askAlike, askAndApprove, askOthers, button, call, change, newVersion, open, phoneOf, quoteOf, showRefused, title, toast, vote, yes } from './erp'
 import { lookAtAll } from './looks'
 import { expect, geometry, onPhone, pressEveryControl, test } from './page'
 
@@ -65,7 +65,7 @@ test('a change that reads alike has its exact list open, and a yes', async ({ pa
   await approve.click()
   await expect(page.getByText('You approved it.')).toBeVisible()
   await list.click() // (whoever has read it puts it away)
-  await expect(change(page).getByRole('listitem')).toHaveCount(0)
+  await expect(change(page).getByText(/^when\.all/)).toHaveCount(0)
 })
 
 test('a request about a record that has changed since has no yes, and says why', async ({ page }) => {
@@ -87,7 +87,7 @@ test('a person of the staff asks for the approval of a quote, and who wrote it i
   await expect(page.getByText(/needs the approval of others/)).toHaveCount(0) // (four eyes: no approval of others would let its writer do it)
   await open(page, 'kim', `/quotes/${quote}`)
   await expect(button(page, 'Reject')).toHaveAttribute('data-variant', 'outline') // (what waits is the one thing to press)
-  await button(page, 'Ask for approval').click()
+  await askOthers(page)
   await page.getByRole('link', { name: 'Open the request' }).click()
   await title(page, 'Approve quote “Two tables for the hall”?')
   const request = new URL(page.url()).pathname.replace(/^\/app/, '')
@@ -110,7 +110,7 @@ test('a clerk of a department, who reads their own membership alone, asks for th
   expect([bills.length, seats.length]).toEqual([1, 1])
   await open(page, 'kim', `/vendor_bills/${String(bills[0]?.id)}`)
   await expect(page.getByText('“Approve” needs the approval of others first')).toBeVisible()
-  await button(page, 'Ask for approval').click()
+  await askOthers(page)
   await page.getByRole('link', { name: 'Open the request' }).click()
   const request = new URL(page.url()).pathname.replace(/^\/app/, '')
   await expect(page.getByText('You asked for this, so somebody else has to approve it.')).toBeVisible()
@@ -363,7 +363,6 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   expect(writes).toHaveLength(1)
   expect(JSON.parse(writes[0] ?? '')).toEqual({
     ...body,
-    reason: expect.any(String),
     table: { ...table, rows: [{ key: 'price', then: { price: { '+': [table.rows[0]?.then.price, 1] } } }] },
   })
   expect((await call(page, 'owner', 'GET', original))['table']).toEqual(table)

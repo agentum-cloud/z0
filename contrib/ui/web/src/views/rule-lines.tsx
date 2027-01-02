@@ -1,24 +1,24 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The lines of a rule where it is changed: of a permission the table of them, in which one line is open at a time (rule-line.tsx), and of a table of values its sentences. What the
+// The lines of a rule where it is changed: of a permission the table of them, in which one line is open at a time (rule-line.tsx), and of a table of values its cards. What the
 // check says of them stands above, and leads to its line and its value. The line that is open is the one that the address names.
 import { CircleAlert, CircleCheck, Undo2 } from 'lucide-react'
-import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from 'react'
 import { type Drawn, LinesTable, inOrder } from '../components/cells'
 import { ProblemPanel } from '../components/problem'
-import { Line, Notes, Sentence, calledLine, hashNow, onHash, rowId } from '../components/sentence'
+import { Draw, Notes, calledLine, hashNow, onHash, rowId } from '../components/drawn'
+import { Gives, Otherwise } from '../components/rule'
 import { ChangingContext } from '../components/rule-value'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { t } from '../i18n'
-import { cn } from '../lib/cn'
 import { cellsOf } from '../logic/cells'
 import { warningsOf } from '../logic/rule'
 import { type Found, linesAt, literalAt, partsOfLine, spotsOf } from '../logic/rule-edit'
-import { type RowWords, type TableWords, headOf, placeIn, plain, rowsIn } from '../logic/words'
+import { type Head, type TableWords, headOf, placeIn, rowsIn } from '../logic/words'
 import type { Problem } from '../sdk'
 import { Warnings } from './rule'
 import { Chosen, Exact, TitleOf } from './rule-line'
@@ -102,15 +102,12 @@ function useKept(table: unknown, box: RefObject<HTMLDivElement | null>) {
 }
 
 /** The lines of a permission. */
-export function Lines({ words, table, base, changed, checked, onTitle, aim, onAim, changes, gone, onAdd, onUndo }: LinesProps & { changes: Changes; /** The line that was just taken away, and the one that stands where it stood. */ gone: { readonly name: string; readonly before: string | undefined } | undefined; onAdd: () => void; onUndo: () => void }) {
+export function Lines({ words, table, base, changed, checked, onTitle, aim, onAim, changes, held, gone, onAdd, onUndo }: LinesProps & { changes: Changes; /** The line that is open stays where it is while it is changed, though it refuses by now what it allowed. */ held: { readonly key: string; readonly head: Head } | undefined; /** The line that was just taken away, and the one that stands where it stood. */ gone: { readonly name: string; readonly before: string | undefined } | undefined; onAdd: () => void; onUndo: () => void }) {
   const { resource, terms, onBox } = changes
   const here = useSyncExternalStore(onHash, hashNow)
   const open = words.rows.find((row) => rowId(row.key) === here)
-  /** The line that is open stays where it is while it is changed, though it refuses by now what it allowed. */
-  const [held, setHeld] = useState<{ readonly key: string; readonly head: RowWords }>()
-  if (open?.key !== held?.key) setHeld(open === undefined ? undefined : { key: open.key, head: open })
   const place = useMemo(() => placeIn(table, resource, terms), [table, resource, terms])
-  const all = useMemo(() => inOrder(words.rows.map((row, i): Drawn => ({ row, cells: cellsOf(table, i, place) })), ({ row }) => (row.key === held?.key ? held.head : row)), [words, table, place, held])
+  const all = useMemo(() => inOrder(words.rows.map((row, i): Drawn => ({ row, cells: cellsOf(table, i, place) })), held), [words, table, place, held])
   const box = useRef<HTMLDivElement>(null)
   useAim(aim, box)
   const onPress = useKept(table, box)
@@ -174,7 +171,7 @@ const isCard = (table: unknown, at: string): boolean => { const node = literalAt
 
 const LINE = 'flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2 wrap-anywhere hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-accent'
 
-/** The lines of a table of values: each a sentence, whose values are changed where they are read. */
+/** The lines of a table of values: what each gives and when, whose values are changed where they are read. */
 export function Values({ words, table, base, changed, checked, onTitle, aim, onAim }: LinesProps) {
   const here = useSyncExternalStore(onHash, hashNow)
   const isLast = here === OTHERWISE && words.otherwise !== undefined
@@ -188,31 +185,31 @@ export function Values({ words, table, base, changed, checked, onTitle, aim, onA
       {checked !== undefined && <Answer of={checked} words={words} onAim={({ line, spot }) => { onAim({ line, to: spot === undefined ? 'line' : 'place', at: spot }) }} />}
       <div className="grid min-w-0 items-start gap-4 @3xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <nav aria-label={t('edit.lines')} className="flex min-w-0 flex-col gap-4 text-sm">
-          {words.pick !== undefined && <p className="text-muted-foreground"><Sentence of={words.pick} /></p>}
+          {words.pick !== undefined && <div className="text-muted-foreground"><Draw of={words.pick} /></div>}
           <ul className="flex flex-col gap-2">
             {words.rows.map((row) => (
               <li key={row.key}>
                 <a {...link(rowId(row.key), row.key)} aria-current={row.key === chosen?.key ? 'true' : undefined} className={LINE}>
                   <span className="font-medium"><bdi>{calledLine(row)}</bdi>{changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</span>
                   {/* (its values are pressed in the line that is chosen, and not in a link) */}
-                  <span className={cn('block text-muted-foreground', typeof row.words[0] === 'string' && 'first-letter:uppercase')}><ChangingContext value={undefined}><Sentence of={row.words} /></ChangingContext></span>
+                  <div className="flex flex-col gap-1 text-muted-foreground"><ChangingContext value={undefined}><Gives row={row} /></ChangingContext></div>
                 </a>
               </li>
             ))}
           </ul>
-          {words.otherwise !== undefined && <a {...link(OTHERWISE, undefined)} aria-current={isLast ? 'true' : undefined} className={LINE}>{plain(words.otherwise)}</a>}
+          {words.otherwise !== undefined && <a {...link(OTHERWISE, undefined)} aria-current={isLast ? 'true' : undefined} className={LINE}><ChangingContext value={undefined}><Otherwise of={words.otherwise} /></ChangingContext></a>}
         </nav>
         <Card className="min-w-0 has-[>section:focus-visible]:ring-2 has-[>section:focus-visible]:ring-ring">
           <section data-chosen tabIndex={-1} aria-label={chosen === undefined ? t(words.otherwise === undefined ? 'edit.lines' : 'rule.rest-default') : (chosen.title ?? chosen.name)} className="outline-none">
             {chosen === undefined ? (
-              <CardContent className="text-sm">{words.otherwise !== undefined ? <Sentences of={words.otherwise} /> : <p>{t('line.none-left')}</p>}</CardContent>
+              <CardContent className="text-sm">{words.otherwise !== undefined ? <Otherwise of={words.otherwise} /> : <p>{t('line.none-left')}</p>}</CardContent>
             ) : (
               <>
                 <CardHeader><CardTitle><h2 className="wrap-anywhere"><bdi>{calledLine(chosen)}</bdi></h2></CardTitle></CardHeader>
                 <CardContent key={chosen.key} className="flex min-w-0 flex-col gap-5 pt-4 text-sm">
                   <TitleOf row={chosen} table={table} base={base} onTitle={onTitle} />
-                  <Sentences of={chosen.words} />
-                  <Notes of={chosen.notes} />
+                  <div className="flex flex-col gap-3 leading-8 wrap-anywhere"><Gives row={chosen} /></div>
+                  <Notes of={chosen.notes} className="border-t pt-3" />
                   {spotsOf(chosen).length === 0 && headOf(chosen) === 'gives' && <p className="text-muted-foreground">{t('edit.nothing-values')}</p>}
                   <Exact row={chosen} table={table} />
                 </CardContent>
@@ -224,12 +221,6 @@ export function Values({ words, table, base, changed, checked, onTitle, aim, onA
     </div>
   )
 }
-const Sentences = ({ of }: { of: RowWords['words'] }) => (
-  <div className="text-base leading-8 wrap-anywhere">
-    <Line of={of} />
-  </div>
-)
-
 /** What the service said of the table when it was asked, with nothing kept. It says that it can be saved, and never that it is right. */
 function Answer({ of, words, onAim }: { of: Checked; words: TableWords; /** A fault leads to its line and its value in it, or to its condition. */ onAim: (found: Found) => void }) {
   if (of.state === 'busy') return <output className="text-sm text-muted-foreground">{t('edit.checking')}</output>

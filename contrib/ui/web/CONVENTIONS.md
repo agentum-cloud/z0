@@ -52,11 +52,12 @@ reviewer. A change that needs an exception writes the reason next to the code an
 |---|---|
 | network, hypermedia, drafts, problems | the package `@agentum-cloud/z0-sdk` in `packages/sdk` (the only code that calls `fetch`; imports nothing of ours and no React) |
 | widgets, pages and slots by name, and the resources that have a view of their own | the registry (`src/registry.ts`) |
-| a rule in words | `src/logic/words.ts`: a shape of the grammar it does not know is shown as it is written, so a new one is a case there and a sentence of the catalogue |
+| a rule, a condition, a formula or an input on the screen | `src/logic/words.ts` makes the parts and groups of the tree, `src/components/drawn.tsx` draws them, and no code joins them to a sentence. A shape of the grammar it does not know is shown as it is written. Each text of the catalogue stands by itself (`src/catalogue.test.ts`) |
+| a table to be read on a desk and on a phone | `src/components/stacked-table.tsx`; the lines of a rule have their own, `cells.tsx` |
 | what a line of a rule may read, what its box offers, and whether a condition is so | `src/logic/condition.ts`, from the page `view=rule` of the catalogue, and `src/logic/is-it-so.ts`, which asks the service and works nothing out; the table is changed by `src/logic/rule-edit.ts` alone (`e2e/offered.test.ts` holds both against a real service) |
 | a line of a rule that is made from questions, and what a line needs beside it | `src/logic/questions.ts`, whose answers make lines as any others (`e2e/offered.test.ts` holds each against the judge of a real service), and `src/logic/rule-also.ts`: what it finds of who sees the record, and who may ask for a yes and give one. No line is made from the conditions of another |
 | the ready-made rules, and who may write a list of people that a rule counts | `src/logic/templates.ts`, which reads the questions from the catalogue and sends the answers to the service, and `src/logic/people.ts` |
-| a flow in words, and what is different between two | `src/logic/flow-words.ts` on the words of a rule, and `src/logic/flow-change.ts`, whose rows are drawn and judged as those of a rule |
+| the steps of a flow, and what is different between two | `src/logic/flow-words.ts` on the words of a rule, and `src/logic/flow-change.ts`, whose rows are drawn and judged as those of a rule |
 | how a run of a flow stands, why it stopped and what is next | `src/logic/flow-run.ts`; a code of the engine has a sentence `run.why-<code>` and a shorter one `run.brief-<code>` (`TestEveryIncidentHasASentence`) |
 | what waits for this person, in the menu and on the page of the approvals | `standingOf` of `src/logic/approvals.ts`, counted by `src/logic/waiting.ts` |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |

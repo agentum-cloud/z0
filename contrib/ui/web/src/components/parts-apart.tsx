@@ -5,7 +5,7 @@
 // of the order alone, so its page says of each kind of part whether the rule in force of it keeps it then, and leads to it.
 import { Layers2 } from 'lucide-react'
 import { use, useMemo } from 'react'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { namingOthers, useCatalogue, useResource, useResources } from '../logic/catalogue'
 import { FactsContext, allOf, choiceOfRule, oneOf, titleOf } from '../logic/facts'
 import { member, spaced, words } from '../logic/fields'
@@ -13,18 +13,17 @@ import { useLoad } from '../logic/load'
 import { partsOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
 import { type Step, type Whole, staysOpen, useTemplates } from '../logic/templates'
-import { joined, plain } from '../logic/words'
 import { useComing } from './coming'
 import { Link } from './link'
 import { Alert, AlertDescription } from './ui/alert'
 
 /** The states in which a whole is decided, for a sentence: "approved or void". */
-export const decidedText = ({ states }: Whole): string => plain(joined(states.map((value) => [spaced(value).toLocaleLowerCase()]), 'or'))
+export const decidedText = ({ states }: Whole): string => listText(states.map((value) => spaced(value).toLocaleLowerCase()), 'or')
 
 /** What can still be done with a record that nobody may change any more, and what is written with it: "It is still possible to send (with “Sent on”)." */
 export const openText = (steps: readonly Step[]): string | undefined => {
-  const items = steps.map(({ name, takes = [] }) => [takes.length === 0 ? spaced(name) : t('choice.step-with', { step: spaced(name), fields: plain(joined(takes.map((field) => [`“${field.label ?? words(field.name)}”`]), 'and')) })])
-  return items.length === 0 ? undefined : t('choice.still', { steps: plain(joined(items, 'or')) })
+  const items = steps.map(({ name, takes = [] }) => (takes.length === 0 ? spaced(name) : t('choice.step-with', { step: spaced(name), fields: listText(takes.map((field) => `“${field.label ?? words(field.name)}”`)) })))
+  return items.length === 0 ? undefined : t('choice.still', { steps: listText(items, 'or') })
 }
 
 export function PartsApart({ resource }: { resource: string }) {

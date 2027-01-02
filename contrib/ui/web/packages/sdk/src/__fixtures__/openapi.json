@@ -330,6 +330,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "reason": {
+            "description": "Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed.",
+            "maxLength": 500,
+            "type": "string"
+          },
           "record_id": {
             "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
@@ -436,6 +441,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "reason": {
+            "description": "Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed.",
+            "maxLength": 500,
+            "type": "string"
+          },
           "record_id": {
             "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
@@ -508,6 +518,11 @@
           "operation": {
             "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
             "maxLength": 100,
+            "type": ["string", "null"]
+          },
+          "reason": {
+            "description": "Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed.",
+            "maxLength": 500,
             "type": ["string", "null"]
           },
           "record_id": {
@@ -600,6 +615,11 @@
           "operation": {
             "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
             "maxLength": 100,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed.",
+            "maxLength": 500,
             "type": "string"
           },
           "record_id": {
@@ -11861,7 +11881,16 @@
                                   "requirements": {
                                     "items": {
                                       "properties": {
+                                        "field": {
+                                          "type": "string"
+                                        },
                                         "fields": {
+                                          "items": {
+                                            "type": "string"
+                                          },
+                                          "type": "array"
+                                        },
+                                        "from": {
                                           "items": {
                                             "type": "string"
                                           },
@@ -11874,6 +11903,14 @@
                                           "type": "string"
                                         },
                                         "reason": {
+                                          "enum": [
+                                            "every_record",
+                                            "field_changes",
+                                            "field_from",
+                                            "refused",
+                                            "each_record",
+                                            "unseen"
+                                          ],
                                           "type": "string"
                                         },
                                         "resource": {
@@ -23379,7 +23416,16 @@
                     "requirements": {
                       "items": {
                         "properties": {
+                          "field": {
+                            "type": "string"
+                          },
                           "fields": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "from": {
                             "items": {
                               "type": "string"
                             },
@@ -23392,6 +23438,14 @@
                             "type": "string"
                           },
                           "reason": {
+                            "enum": [
+                              "every_record",
+                              "field_changes",
+                              "field_from",
+                              "refused",
+                              "each_record",
+                              "unseen"
+                            ],
                             "type": "string"
                           },
                           "resource": {

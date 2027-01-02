@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { type Doc, canonicalJson } from '../sdk'
 import { exactly } from './exact'
 import { changeOf, versionsOf, warningsOf } from './rule'
-import { type Terms, plain } from './words'
+import { type Terms, plain, wordsIn } from './words'
 
 const TERMS: Terms = { one: 'quote', oneOf: (name) => name.replaceAll('_', ' '), fieldsOf: () => [], many: (name) => `${name}s`, listOf: () => undefined, at: () => undefined, acts: () => false }
 const row = (key: string, value: unknown, field = 'amount') => ({ key, when: { field, gt: value }, then: { effect: 'deny' } })
@@ -42,7 +42,7 @@ describe('the difference of two versions', () => {
     expect(keys(change(table(rows, { inputs: inputs(1) }), table(rows, { inputs: inputs(2) })))).toEqual(['reads changed'])
   })
 
-  const says = ({ rest }: ReturnType<typeof changeOf>) => rest.map(({ what, before, after }) => [what, plain(before), plain(after)])
+  const says = ({ rest }: ReturnType<typeof changeOf>) => rest.map(({ what, before, after }) => [what, plain(wordsIn(before)), plain(wordsIn(after))])
   const first = (rows: readonly object[], more: object = {}) => ({ hit: 'FIRST', inputs: [], outputs: [{ name: 'rate', type: 'int' }], rows, ...more })
   const [a, b, c] = [{ key: 'large', when: { field: 'amount', gt: 9 }, then: { rate: 1 } }, { key: 'rest', then: { rate: 2 } }, { key: 'free', when: { field: 'amount', gte: 0 }, then: { rate: 0 } }]
 
@@ -64,16 +64,16 @@ describe('the difference of two versions', () => {
     expect([before, before1, last].map((one) => (one === undefined ? [] : says(one)))).toEqual([[['order', '1. Large, 2. Rest', '1. Free, 2. Large, 3. Rest']], [['order', '1. Large, 2. Rest', '1. Large, 2. Free, 3. Rest']], []])
   })
 
-  it('has what else of a table is another, in words: how a row is chosen, what it can give, and what it gives when none fits', () => {
+  it('has what else of a table is another, on both sides: how a row is chosen, what it can give, and what it gives when none fits', () => {
     const [before, after] = [first([a], { default: { rate: 3 } }), first([a], { hit: 'PRIORITY', outputs: [{ name: 'rate', values: ['1', '2'] }], default: undefined })]
     expect(says(changeOf(before, after, undefined, TERMS))).toEqual([
-      ['hit', 'The first line that fits decides.', 'Of the lines that fit, the one whose value comes first here decides: 1 and 2.'],
-      ['outputs', 'rate, of the type int', 'rate, one of “1” or “2”'],
-      ['default', 'When no line fits: rate is 3.', 'When no line fits, there is no answer.'],
+      ['hit', 'The first line that fits decides.', 'Of the lines that fit, the one whose value comes first here decides: 1, 2'],
+      ['outputs', 'Rate: int', 'Rate: “1”, “2”'],
+      ['default', 'Rate: 3', 'When no line fits, there is no answer.'],
     ])
   })
 
-  it('has the exact list of each line, in the row and in the inputs it reads, though the words are the same', () => {
+  it('has the exact list of each line, in the row and in the inputs it reads, though the two are drawn alike', () => {
     const [at, again] = ['2026-12-25T07:00:00Z', '2026-12-25T08:00:00+01:00']
     const made = (due: string, seen: string) => table([{ key: 'line', when: { all: [{ field: 'due_at', lt: due }, { field: '$input.late', gte: 1 }] }, then: { effect: 'deny' } }], { inputs: [{ name: 'late', value: { count: { resource: 'bill', where: { field: 'due_at', lt: seen } } } }] })
     expect(change(made(at, at), made(again, again)).rows.map((one) => one.leaves)).toEqual([
@@ -115,7 +115,7 @@ describe('the difference of two versions', () => {
     expect(says(change(spare(1), spare(2)))).toEqual([['unread', 'spare: 1', 'spare: 2']])
     expect(says(change(table([row('a', 1)]), table([row('a', 1), row('a', 1)])))[0]?.[0]).toBe('other')
     expect(change(table([row('a', 1)]), table([row('a', 1), row('a', 1)])).same).toBe(0)
-    expect(change(table([row('a', 1)]), table([row('a', 1)], { note: 'x' })).rest).toEqual([{ what: 'other', before: [], after: [], leaves: [{ at: ['note'], before: undefined, after: 'x' }] }])
+    expect(change(table([row('a', 1)]), table([row('a', 1)], { note: 'x' })).rest).toEqual([{ what: 'other', before: undefined, after: undefined, leaves: [{ at: ['note'], before: undefined, after: 'x' }] }])
   })
 })
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Save, Undo2 } from 'lucide-react'
-import { createContext, type ReactNode, use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, type ReactNode, use, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CellResult, ExpressionEditor, SampleInputs, type Context, checkCell } from '../components/expression'
 import { ProblemPanel } from '../components/problem'
 import { Question } from '../components/question'
@@ -218,7 +218,7 @@ function useActions(info: OriginInfo, context: Context, overRef: { current: bool
     setTrial(undefined)
     setMessage('')
   }
-  const run = async (task: { table: object } | { inputs: Readonly<Record<string, unknown>> }) => {
+  const run = async (task: { table: object; reason: string } | { inputs: Readonly<Record<string, unknown>> }) => {
     if (stopped || request.current) return
     const pending = new AbortController()
     const gone = () => pending.signal.aborted || overRef.current
@@ -267,7 +267,7 @@ function useActions(info: OriginInfo, context: Context, overRef: { current: bool
         return
       }
       if (!current.write) return
-      const body = { decision_id: info.decision, table: task.table, reason: t('expr.reason', { row: context.cell.row, column: context.cell.name }) }
+      const body = { decision_id: info.decision, table: task.table, ...(task.reason === '' ? {} : { reason: task.reason }) }
       const result = await runnerOf(hm).write({ control: current.write, body, sent, confirmed: false })
       if (gone()) return
       if (!result.done) {
@@ -298,10 +298,15 @@ function useActions(info: OriginInfo, context: Context, overRef: { current: bool
   return { busy, stopped, trial, problem, message, run, clear, canTry: hm.evaluate !== undefined }
 }
 
+/** (what a version takes, of core's own resource) */
+const MOST_OF_A_REASON = 500
+
 function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; context: Context; select: (at: string) => void; restoreFocus: boolean }) {
   const { cell, sources } = context
   const [history, setHistory] = useState<readonly unknown[]>([cell.value])
   const [samples, setSamples] = useState<Samples>({})
+  const [reason, setReason] = useState('')
+  const reasonId = useId()
   const [quick, setQuick] = useState<{ index: number; text: string }>()
   const value = history.at(-1)
   const leaves = quickEdit(value)
@@ -396,6 +401,12 @@ function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; c
         />
       </div>
       {dirty && <p className="wrap-anywhere">{t('expr.original', { value: formula(cell.value) })}</p>}
+      {dirty && info.write && (
+        <div className="flex max-w-2xl flex-col gap-1">
+          <label htmlFor={reasonId} className="font-medium">{t('edit.reason')}</label>
+          <Input id={reasonId} value={reason} maxLength={MOST_OF_A_REASON} autoComplete="off" disabled={locked} onChange={(event) => { setReason(event.currentTarget.value) }} />
+        </div>
+      )}
       <p className="text-muted-foreground">{t(dirty ? 'expr.save-hint' : 'expr.try-hint')}</p>
       {!action.stopped && (
         <div className="flex flex-wrap items-center gap-2">
@@ -414,7 +425,7 @@ function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; c
             <Button
               disabled={locked || !!quick || !check.allowed}
               onClick={() => {
-                void action.run({ table: changedTable(info.sheet, cell, value) })
+                void action.run({ table: changedTable(info.sheet, cell, value), reason: reason.trim() })
               }}
             >
               <Save aria-hidden="true" />

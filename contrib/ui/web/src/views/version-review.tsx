@@ -4,22 +4,23 @@
 import { type ReactNode, use, useMemo } from 'react'
 import { useComing } from '../components/coming'
 import { Link } from '../components/link'
+import { StackedTable } from '../components/stacked-table'
 import { Button } from '../components/ui/button'
 import { timeText } from '../components/waits'
-import { t } from '../i18n'
+import { listText, t } from '../i18n'
 import { useFieldsOf } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { editOfRule, mayEdit, readVersion } from '../logic/rule-read'
-import { member, spaced, textOf, words } from '../logic/fields'
+import { capital, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { actionWords, fieldWord, isObject, joined, plain } from '../logic/words'
+import { actionNames, fieldWord, isObject } from '../logic/words'
 import { type Doc, type Hypermedia, type TimedCall, inspectTimedCall } from '../sdk'
 
 const runList = '/flow_runs'
 const dependencies = ['flows', 'handlers']
-const wire = { rule_version_id: 'rule_version_id', phase: 'phase', operation: 'operation', resource: 'resource', fields: 'fields', reason: 'reason', verdict: 'verdict', version_id: 'version_id', name: 'name', before: 'before', after: 'after' }
+const wire = { rule_version_id: 'rule_version_id', phase: 'phase', operation: 'operation', resource: 'resource', fields: 'fields', reason: 'reason', field: 'field', from: 'from', verdict: 'verdict', version_id: 'version_id', name: 'name', before: 'before', after: 'after' }
 const items = (of: object, key: string): readonly unknown[] => {
   const rows = member(of, key)
   return Array.isArray(rows) ? rows : []
@@ -48,6 +49,13 @@ function phaseOf(value: string) {
     default:
       return ''
   }
+}
+
+/** Why the report says so, by its code. */
+const REASONS: ReadonlySet<string> = new Set(['every_record', 'field_changes', 'field_from', 'refused', 'each_record'])
+function reasonText(row: object): string {
+  const code = textOf(row, wire.reason)
+  return t(`review.why-${REASONS.has(code) ? code.replace('_', '-') : 'unseen'}`, { field: words(textOf(row, wire.field)), from: listText(items(row, wire.from).map((one) => words(String(one))), 'or') })
 }
 
 function EffectiveRule({ id }: { id: string }) {
@@ -90,8 +98,8 @@ function Requirements({ report, plan }: { plan: TimedCall | undefined; report: R
           return (
             <li key={key}>
               <strong>{verdictOf(verdict)}</strong>
-              <p>{[phaseOf(textOf(row, wire.phase)), spaced(textOf(row, wire.operation)), spaced(textOf(row, wire.resource)), spaced(names(row, wire.fields))].filter(Boolean).join(' · ')}</p>
-              <p>{textOf(row, wire.reason)}</p>
+              <p>{[phaseOf(textOf(row, wire.phase)), actionNames([textOf(row, wire.operation)])[0] ?? '', spaced(textOf(row, wire.resource)), spaced(names(row, wire.fields))].filter(Boolean).join(' · ')}</p>
+              <p>{reasonText(row)}</p>
               <StepLink plan={plan} phase={textOf(row, wire.phase)} />
             </li>
           )
@@ -148,54 +156,20 @@ export function FlowReview({ version, active, again, activate }: ReviewProps) {
 function answer(value: string) {
   return t(value === 'denied' ? 'review.never' : value === 'allowed' ? 'review.always' : 'review.may')
 }
-
-/** One kind of caller, as an owner of the app or not. */
-interface As {
-  readonly kind: string
-  readonly owner: boolean
-}
-
 const KINDS = ['person', 'agent', 'service', 'unknown']
-
-/**
- * Who of `every` these are: "Bob in person or through an AI, not an owner"; the name alone where they are all of them. A sign-in that does not say what comes is
- * named only where its answer is another than that of all the rest.
- */
-function asText(name: string, some: readonly As[], every: number, isSentence = false): string {
-  if (some.length === every) return name
-  const kindsOf = (owner: boolean) => KINDS.filter((kind) => some.some((one) => one.owner === owner && one.kind === kind))
-  const by = (kinds: readonly string[]) => (kinds.length === KINDS.length ? '' : plain(joined(kinds.filter((kind) => kind !== 'unknown' || kinds.length === 1).map((kind) => [t(`review.by-${kind}`)]), 'or')))
-  const [others, owners] = [kindsOf(false), kindsOf(true)]
-  const part = (kinds: readonly string[], as: readonly string[]) => [by(kinds), ...as].filter(Boolean).join(', ')
-  const isAll = others.join() === owners.join()
-  const parts = isAll ? [part(others, [])] : [...(others.length === 0 ? [] : [part(others, [t('review.non-owner')])]), ...(owners.length === 0 ? [] : [part(owners, [t('review.owner')])])]
-  // ("Bob in person", but "Everybody who signs in, in person")
-  return by(others.length === 0 ? owners : others) !== '' && !isSentence ? t('review.by', { who: name, by: parts.join('; ') }) : t('review.of', { who: name, as: parts.join('; ') })
+/** How some callers come: the kinds of them, and whether as an owner of the app; no word of that where it is the same. */
+interface Ways {
+  readonly kinds: readonly string[]
+  readonly isOwner?: boolean
 }
-
-interface Line {
-  readonly name: string
-  /** It is no name, but some words that end in a verb. */
-  readonly isSentence: boolean
-  readonly before: string
-  readonly after: string
-  readonly fields: string
-  /** How many callers there are of this one: a flow is a program and no owner, and nobody without an id has a kind. */
-  readonly every: number
-  /** Who may do what, by what that is. */
-  readonly parts: Map<string, As[]>
+/** The kinds of caller whose answer goes the same way, in as few rows as tell them: one where it is the same for an owner, else one for each. */
+function waysOf(some: readonly { readonly kind: string; readonly owner: boolean }[]): readonly Ways[] {
+  const [others, owners] = [false, true].map((owner) => KINDS.filter((kind) => some.some((one) => one.owner === owner && one.kind === kind)))
+  if (others?.join() === owners?.join()) return [{ kinds: others ?? [] }]
+  return [{ kinds: others ?? [], isOwner: false }, { kinds: owners ?? [], isOwner: true }].filter(({ kinds }) => kinds.length > 0)
 }
-
-function said({ name, isSentence, before, after, fields, every, parts }: Line): string {
-  const [[actions, some] = ['', []], ...more] = parts
-  const places = { who: asText(name, some, every, isSentence), actions, before: answer(before), after: answer(after), fields }
-  const isOther = before !== after
-  return [
-    t(isOther ? (fields === '' ? 'review.touched' : 'review.touched-some') : after === 'allowed' ? 'review.touched-always' : 'review.touched-may', places),
-    ...(isOther || fields === '' ? [] : [t('review.fields', { fields })]),
-    ...more.map(([others, one]) => t('review.touched-too', { who: asText(others, one, every) })),
-  ].join(' ')
-}
+/** (a sign-in that does not say what comes is named only where its answer is another than that of the rest) */
+const calledKinds = (kinds: readonly string[]): string => (kinds.length === KINDS.length ? t('review.by-any') : capital(listText(kinds.filter((kind) => kind !== 'unknown' || kinds.length === 1).map((kind) => t(`review.by-${kind}`)), 'or')))
 
 const NONE: readonly never[] = []
 
@@ -210,33 +184,71 @@ function Touched({ report, resource }: { report: object; resource: string | unde
   useComing(fieldsIn === undefined || ids.some((id) => label(id).state === 'pending'))
   if (!Array.isArray(member(report, 'touched')) || textOf(report, wire.verdict) === 'unknown') return <p>{t('review.unchecked')}</p>
   const isNamed = all.some((row) => row['who'] === 'named')
-  const lines = new Map<string, Line>()
+  const lines = new Map<string, { readonly name: string; readonly actions: string; readonly before: string; readonly after: string; readonly fields: string; readonly one: boolean; readonly some: { readonly kind: string; readonly owner: boolean }[] }>()
   for (const row of all) {
     const [caller, id] = [textOf(row, 'who'), textOf(row, 'actor')]
     const called = caller === 'named' ? label(who(id)) : undefined
-    const as: As = { kind: KINDS.find((kind) => kind === row['kind']) ?? 'unknown', owner: row['owner'] === true }
+    const as = { kind: KINDS.find((kind) => kind === row['kind']) ?? 'unknown', owner: row['owner'] === true }
     if ((caller === 'visitor' && member(report, 'visitors') !== true) || (called?.isFlow === true && (as.owner || as.kind !== 'service'))) continue
     const [before, after] = [textOf(row, wire.before), textOf(row, wire.after)]
     const fields = items(row, wire.fields).map((name) => fieldWord(labelled, String(name))).join(', ')
-    const key = JSON.stringify([caller, id, before, after, fields])
-    const line = lines.get(key) ?? {
-      name: called?.start ?? t(caller === 'visitor' ? 'review.visitor' : caller === 'no_actor' ? 'review.module' : isNamed ? 'review.others' : 'review.everybody'),
-      isSentence: caller === 'others', before, after, fields, every: called?.isFlow === true || !['named', 'others'].includes(caller) ? 1 : 2 * KINDS.length, parts: new Map<string, As[]>(),
-    }
-    const actions = actionWords(items(row, 'actions').map(String)).map((one) => plain(one)).join(', ')
-    line.parts.set(actions, [...(line.parts.get(actions) ?? []), as])
+    const actions = actionNames(items(row, 'actions').map(String)).map(capital).join(', ')
+    const key = JSON.stringify([caller, id, before, after, fields, actions])
+    // (a flow is a program and no owner, and nobody without an id comes in more than one way)
+    const line = lines.get(key) ?? { name: called?.start ?? t(caller === 'visitor' ? 'review.visitor' : caller === 'no_actor' ? 'review.module' : isNamed ? 'review.others' : 'review.everybody'), actions, before, after, fields, one: called?.isFlow === true || !['named', 'others'].includes(caller), some: [] }
+    line.some.push(as)
     lines.set(key, line)
   }
   if (lines.size === 0) return <p>{t(all.some((row) => row['who'] === 'visitor') ? 'review.no-visitors' : 'review.nobody')}</p>
   return (
     <>
-      {[...lines].map(([key, line]) => (
-        <p key={key}>
-          <bdi>{said(line)}</bdi>
-        </p>
-      ))}
+      <StackedTable
+        label={t('review.loss')}
+        heads={[t('cell.who'), t('review.how'), t('cell.does'), t('rule.now'), t('rule.after')]}
+        rows={[...lines].flatMap(([key, { name, actions, before, after, fields, one, some }]) =>
+          waysOf(some).map(({ kinds, isOwner }) => ({
+            key: `${key} ${kinds.join()}`,
+            cells: [
+              <bdi key="who">{name}</bdi>,
+              one ? null : <>{calledKinds(kinds)}{isOwner !== undefined && <Small>{t(isOwner ? 'review.owner' : 'review.non-owner')}</Small>}</>,
+              <>{actions}{before === after && fields !== '' && <Small>{t('review.fields', { fields })}</Small>}</>,
+              answer(before),
+              <>{answer(after)}{before === after && after !== 'allowed' && <Small>{t('review.conditions')}</Small>}{before !== after && fields !== '' && <Small>{t('review.only-fields', { fields })}</Small>}</>,
+            ],
+          })))}
+      />
       {!all.some((row) => row['who'] === 'others') && <p>{t(isNamed ? 'review.no-others' : 'review.nobody-signed')}</p>}
     </>
+  )
+}
+const Small = ({ children }: { children: ReactNode }) => <span className="block text-xs text-muted-foreground">{children}</span>
+
+/** The flows, or the modules, whose step has another answer. */
+function Affected({ rows, part }: { rows: readonly object[]; part: string }) {
+  const distinct = new Map(rows.map((row) => [JSON.stringify(row), row]))
+  if (distinct.size === 0) return null
+  return (
+    <StackedTable
+      label={t(part === 'flows' ? 'review.flows' : 'review.modules')}
+      heads={[t(part === 'flows' ? 'review.flow-one' : 'review.module-one'), t('review.step'), t('cell.does'), t('rule.now'), t('rule.after')]}
+      rows={[...distinct].map(([key, row]) => {
+        const [id, name, before, after] = [textOf(row, wire.version_id), textOf(row, wire.name), textOf(row, wire.before), textOf(row, wire.after)]
+        return {
+          key,
+          cells: [
+            <>
+              {id !== '' ? <Link className={linkStyle} to={`/flow_versions/${id}`}>{name}</Link> : name}
+              {member(row, 'older') === true && <Small>{t('review.older')}</Small>}
+              {(before === 'unknown' || after === 'unknown') && <Small>{t(`review.unchecked-${part}`)}</Small>}
+            </>,
+            phaseOf(textOf(row, wire.phase)) || null,
+            textOf(row, wire.operation) === '' ? null : capital(actionNames([textOf(row, wire.operation)])[0] ?? ''),
+            afterOf(before),
+            afterOf(after),
+          ],
+        }
+      })}
+    />
   )
 }
 
@@ -250,19 +262,7 @@ export function Replacement({ version, resource }: { version: Doc; /** What its 
       <Touched report={report} resource={resource} />
       {dependencies.map((part) => {
         if (!Array.isArray(member(report, part))) return <p key={part}>{t(`review.unchecked-${part}`)}</p>
-        const rows = items(report, part).filter(isObject)
-        const distinct = new Map(rows.map((row) => [JSON.stringify(row), row]))
-        return [...distinct].map(([key, row]) => {
-          const id = textOf(row, wire.version_id)
-          return (
-            <p key={key}>
-              {id !== '' ? <Link className={linkStyle} to={`/flow_versions/${id}`}>{textOf(row, wire.name)}</Link> : textOf(row, wire.name)}
-              {row['older'] === true && t('review.older')}
-              {(row['before'] === 'unknown' || row['after'] === 'unknown') && <> · {t(`review.unchecked-${part}`)}</>}
-              {' · '}{[phaseOf(textOf(row, wire.phase)), spaced(textOf(row, wire.operation)), verdictOf(textOf(row, wire.before)), t('review.after', { verdict: afterOf(textOf(row, wire.after)) })].filter(Boolean).join(' · ')}
-            </p>
-          )
-        })
+        return <Affected key={part} part={part} rows={items(report, part).filter(isObject)} />
       })}
     </section>
   )

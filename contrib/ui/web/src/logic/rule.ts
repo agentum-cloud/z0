@@ -1,17 +1,16 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What is different between two versions of a rule, line by line: the exact list of what changes (exact.ts), each part of it under the line it is of, beside the
-// words of that line. A row is known by its key, so one that is moved is the same row, and a row changes when an input it reads is another one.
+// What is different between two versions of a rule, line by line: the exact list of what changes (exact.ts), each part of it under the line it is of, beside
+// that line as it is drawn. A row is known by its key, so one that is moved is the same row, and a row changes when an input it reads is another one.
 import { t } from '../i18n'
 import { type Doc, canonicalJson } from '../sdk'
 import type { Names } from './actors'
 import { isTold, member, textOf } from './fields'
 import { type Cells, CELLS, cellsOf, saidOf, spelled } from './cells'
 import { type Leaf, exactly } from './exact'
-import { reveal } from './looks'
 import { type Pair, sideOf } from './shown'
-import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, isObject, outputsOf, placeIn, rowsIn, tableWords } from './words'
+import { type Drawn, type IdPart, type Note, type RowWords, type TableWords, type Terms, type Words, inputNamed, inputsIn, inputsOf, isObject, outputsOf, placeIn, raw, rowsIn, says, tableWords, wordsIn } from './words'
 
 export interface Changed {
   readonly key: string
@@ -26,11 +25,11 @@ export interface Changed {
   readonly leaves: readonly Leaf[]
 }
 
-/** What else is another: the order of the rows where it matters, how one is chosen, what a row can give, what there is when none fits, the inputs that no row reads, and what no words were found for. */
+/** What else is another: the order of the rows where it matters, how one is chosen, what a row can give, what there is when none fits, the inputs that no row reads, and what has no place of its own. */
 interface Rest {
   readonly what: 'order' | 'hit' | 'outputs' | 'default' | 'unread' | 'other'
-  readonly before: Phrase
-  readonly after: Phrase
+  readonly before: Drawn | undefined
+  readonly after: Drawn | undefined
   readonly leaves: readonly Leaf[]
 }
 
@@ -44,10 +43,9 @@ export interface TableChange {
 }
 
 const partOf = (table: unknown, name: string): unknown => (typeof table === 'object' && table !== null ? member(table, name) : undefined)
+const asWritten = (value: unknown): Drawn | undefined => (value === undefined ? undefined : says(...raw(value)))
 const isOther = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) !== canonicalJson(b ?? null)
-const NONE: Phrase = []
 const NONE_OF: readonly Leaf[] = []
-const raw = (value: unknown): Phrase => (value === undefined ? NONE : [{ kind: 'raw', text: reveal(JSON.stringify(value)) }])
 
 /** What there is before the first version of a rule: a permission refuses everything, and a table of values has nothing. */
 const BARE = { hit: 'PRIORITY', inputs: [], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [] }
@@ -72,7 +70,7 @@ export function placesIn(was: readonly string[], will: readonly string[], nameOf
   }
 }
 /** Rows in their order, by their names. */
-export const inOrder = (all: readonly RowWords[]): Phrase => all.flatMap((one, i): Phrase => [`${i === 0 ? '' : ', '}${String(i + 1)}. `, { kind: 'value', text: one.name }])
+export const inOrder = (all: readonly RowWords[]): Drawn => says(...all.flatMap((one, i): Words => [`${i === 0 ? '' : ', '}${String(i + 1)}. `, { kind: 'value', text: one.name }]))
 
 export function changeOf(now: unknown, then: unknown, resource: string | undefined, terms: Terms): TableChange {
   const [before, after] = [withInputs(now), withInputs(then)]
@@ -99,20 +97,21 @@ export function changeOf(now: unknown, then: unknown, resource: string | undefin
   // in a permission a refusal wins, wherever it stands; in a table of values the first of the rows that fit gives the answer, or the first of those that rank alike
   const matters = resource === undefined && before !== undefined
   const placeOf = placesIn([...was.keys()], [...will.keys()], (key) => row(words.after, key)?.name ?? key)
-  const unread = (table: unknown): Phrase => {
+  const unread = (table: unknown): Drawn | undefined => {
     const [inputs, read] = [inputsIn(table), new Set([...readsOf(table).values()].flat())]
-    return [...inputs.keys()].filter((name) => !read.has(name)).flatMap((name, i): Phrase => [...(i === 0 ? [] : ['; ']), ...inputNamed(inputs, name, resource, terms)])
+    const of = [...inputs.keys()].filter((name) => !read.has(name)).map((name) => inputNamed(inputs, name, resource, terms))
+    return of.length === 0 ? undefined : { kind: 'list', of }
   }
   const isOrder = (of: string) => ({ at, order: is }: Leaf) => is === true && at.length === 1 && at[0] === of
-  const differ = (what: Rest['what'], mine: readonly Leaf[], a: Phrase, b: Phrase): Rest[] => (mine.length === 0 ? [] : [{ what, before: a, after: b, leaves: mine }])
-  const of = (name: 'hit' | 'outputs' | 'default', say: (table: unknown) => Phrase) => differ(name, take(({ at }) => at[0] === name), first === EMPTY ? NONE : say(first), say(after))
+  const differ = (what: Rest['what'], mine: readonly Leaf[], a: Drawn | undefined, b: Drawn | undefined): Rest[] => (mine.length === 0 ? [] : [{ what, before: a, after: b, leaves: mine }])
+  const of = (name: 'hit' | 'outputs' | 'default', say: (table: unknown) => Drawn | undefined) => differ(name, take(({ at }) => at[0] === name), first === EMPTY ? undefined : say(first), say(after))
   const moved = matters ? take(isOrder('rows')) : NONE_OF
   const turned = take((leaf) => isOrder('inputs')(leaf) || (!matters && isOrder('rows')(leaf)))
   const rest = [
     ...differ('order', moved, inOrder(words.before.rows), inOrder(words.after.rows)),
-    ...of('hit', (table) => tableWords(table, resource, terms).pick ?? raw(partOf(table, 'hit'))),
+    ...of('hit', (table) => tableWords(table, resource, terms).pick ?? asWritten(partOf(table, 'hit'))),
     ...of('outputs', outputsOf),
-    ...of('default', (table) => tableWords(table, resource, terms).otherwise ?? raw(partOf(table, 'default'))),
+    ...of('default', (table) => tableWords(table, resource, terms).otherwise ?? asWritten(partOf(table, 'default'))),
     ...differ('unread', take((leaf) => leaf.at[0] === 'inputs' && typeof leaf.at[1] === 'string' && !told.has(leaf)), unread(first), unread(after)),
   ]
   const other = leaves.filter((leaf) => !told.has(leaf))
@@ -120,17 +119,17 @@ export function changeOf(now: unknown, then: unknown, resource: string | undefin
     rows: changed.map(({ key, leaves: mine }) => ({ key, before: row(words.before, key), after: row(words.after, key), ...(resource === undefined ? {} : { cells: { before: cells(first, key), after: cells(after, key) } }), place: matters ? placeOf(key) : undefined, leaves: mine })),
     // (rows that have no key each cannot be told apart, and what changes in them is among the rest)
     same: other.some(({ at }) => at[0] === 'rows') ? 0 : keys.length - changed.length,
-    rest: [...rest, ...differ('other', other, NONE, NONE)],
+    rest: [...rest, ...differ('other', other, undefined, undefined)],
     turned,
   }
 }
 
-/** Whether a line that was there before has another title, which is then said on each side beside its sentence. */
+/** Whether a line that was there before has another title, which is then said on each side. */
 export const isRenamed = (before: RowWords | undefined, after: RowWords | undefined): boolean => before !== undefined && after !== undefined && before.title !== after.title
 
 /** The cells of a line that do not say the same on both sides, as they are drawn. */
 export const changedCells = ({ cells }: Changed, names: Names): ReadonlySet<string> => {
-  const text = (of: Cells, cell: (typeof CELLS)[number]) => sideOf(saidOf(of[cell], names).map(spelled), names).text
+  const text = (of: Cells, cell: (typeof CELLS)[number]) => sideOf(saidOf(of[cell], names).map((tag) => wordsIn(spelled(tag))), names).text
   const { before, after } = cells ?? {}
   return new Set(before === undefined || after === undefined ? [] : CELLS.filter((cell) => text(before, cell) !== text(after, cell)))
 }
@@ -138,12 +137,12 @@ export const changedCells = ({ cells }: Changed, names: Names): ReadonlySet<stri
 /** What a line that changes says, side by side, for the one place that knows whether a person has been shown it (shown.ts): the row, and what each input in it is. */
 export function pairOf({ before, after, cells, place, leaves }: Changed, names: Names): Pair {
   const titled = isRenamed(before, after)
-  const said = (row: RowWords, of: Cells | undefined): readonly Phrase[] => (of === undefined ? [row.words] : CELLS.flatMap((cell) => saidOf(of[cell], names).map(spelled)))
-  const side = (row: RowWords | undefined, of: Cells | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], ...(titled ? [[row.title ?? '']] : []), ...said(row, of), ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
+  const said = (row: RowWords, of: Cells | undefined): readonly Words[] => (of === undefined ? [wordsIn(row.gives), wordsIn(row.when)] : CELLS.flatMap((cell) => saidOf(of[cell], names).map((tag) => wordsIn(spelled(tag)))))
+  const side = (row: RowWords | undefined, of: Cells | undefined, more: readonly Words[] = []) => (row === undefined ? undefined : sideOf([[row.effect], ...(titled ? [[row.title ?? '']] : []), ...said(row, of), ...more, ...row.notes.map((note) => [note.said, ': ', ...wordsIn(note.drawn)])], names))
   return { now: side(before, cells?.before), after: side(after, cells?.after, place === undefined ? [] : [[place]]), leaves }
 }
 /** The same of one of the rest. */
-export const pairOfRest = ({ before, after, leaves }: Rest, names: Names): Pair => ({ now: sideOf([before], names), after: sideOf([after], names), leaves })
+export const pairOfRest = ({ before, after, leaves }: Rest, names: Names): Pair => ({ now: sideOf([wordsIn(before)], names), after: sideOf([wordsIn(after)], names), leaves })
 
 /** The inputs that both sides call by their name and that are not the same in them. */
 function differing(before: RowWords | undefined, after: RowWords | undefined): readonly (readonly [Note, Note])[] {
@@ -174,13 +173,13 @@ export function once(rows: readonly (readonly Note[])[]): readonly (readonly Not
   )
 }
 
-/** The ids that these sentences name. */
-const idsIn = (phrases: readonly Phrase[]): readonly IdPart[] => phrases.flat().flatMap((part) => (typeof part !== 'string' && (part.kind === 'who' || part.kind === 'record') ? [part] : []))
-const phrasesOf = (row: RowWords | undefined): readonly Phrase[] => (row === undefined ? [] : [row.words, ...row.notes.map((note) => note.words)])
+/** The ids in what is drawn. */
+export const idsIn = (...drawn: readonly (Drawn | undefined)[]): readonly IdPart[] => drawn.flatMap(wordsIn).flatMap((part) => (typeof part !== 'string' && (part.kind === 'who' || part.kind === 'record') ? [part] : []))
+const drawnIn = (row: RowWords | undefined): readonly (Drawn | undefined)[] => (row === undefined ? [] : [row.gives, row.when, ...row.notes.map((note) => note.drawn)])
 
-export const idsOfNotes = (notes: readonly Note[]): readonly IdPart[] => idsIn(notes.map(({ words }) => words))
-export const idsOfTable = ({ rows }: TableWords): readonly IdPart[] => idsIn(rows.flatMap(phrasesOf))
-export const idsOfChange = ({ rows, rest }: TableChange): readonly IdPart[] => idsIn([...rows.flatMap(({ before, after }) => [...phrasesOf(before), ...phrasesOf(after)]), ...rest.flatMap(({ before, after }) => [before, after])])
+export const idsOfNotes = (notes: readonly Note[]): readonly IdPart[] => idsIn(...notes.map(({ drawn }) => drawn))
+export const idsOfTable = ({ rows, otherwise }: TableWords): readonly IdPart[] => idsIn(...rows.flatMap(drawnIn), otherwise)
+export const idsOfChange = ({ rows, rest }: TableChange): readonly IdPart[] => idsIn(...rows.flatMap(({ before, after }) => [...drawnIn(before), ...drawnIn(after)]), ...rest.flatMap(({ before, after }) => [before, after]))
 
 /** A version of a rule, and which one it is. */
 export interface Version {

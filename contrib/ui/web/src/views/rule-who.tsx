@@ -7,15 +7,16 @@ import { use, useState } from 'react'
 import { useNamed } from '../components/actor'
 import { Choices, Several } from '../components/choices'
 import { FLOWS, WhoList } from '../components/rule-value'
-import { Line, Notes } from '../components/sentence'
+import { Draw, Notes } from '../components/drawn'
 import { t } from '../i18n'
 import { MeContext, who as whoIs } from '../logic/actors'
-import { type Subject, capital, comesIn, leftOutBy, listIn, namedBy, openPiece, peopleIn, piecesOf, withHow, withLeftOut, withSubject } from '../logic/cells'
+import { type Subject, comesIn, leftOutBy, listIn, namedBy, openPiece, peopleIn, piecesOf, readsHow, withHow, withLeftOut, withSubject } from '../logic/cells'
+import { capital } from '../logic/fields'
 import { countOf } from '../logic/questions'
 import { refusesAI } from '../logic/rule-also'
 import { literalAt, ofLine, rowAt, saysWho, waitsIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
-import { type Place, notesOf, sentence } from '../logic/words'
+import { type Place, notesOf, treeOf } from '../logic/words'
 import { ListOfPeople } from './rule-choice'
 import { Advanced, Part, type PartProps, Small, doing } from './rule-parts'
 
@@ -89,12 +90,12 @@ export function WhoPart({ line, place, ...props }: PartProps & { line: string; p
       {opened === 'flow' && <WhoList isOfFlows ids={kind === 'flow' ? ids : []} label={t('line.who-flow')} onChoose={(next) => { choose({ ids: next, isFlow: true }, next.length > 0) }} />}
       {opened === 'list' && view !== undefined && <ListOfPeople resource={view} picked={list === undefined ? undefined : peopleIn(list)} onPick={(people, empty) => { choose(people === undefined ? { ids: [] } : { count: countOf({ ...people, empty }) }) }} />}
       {isOpen && <p>{t('line.needs-who')}</p>}
-      {list !== undefined && subject !== undefined && <div className="leading-7 text-muted-foreground"><Line of={sentence(place, subject.node)} /><Notes of={notesOf(place, sentence(place, subject.node))} /></div>}
+      {list !== undefined && subject !== undefined && <div className="flex flex-col gap-2 leading-7"><div><Draw of={treeOf(place, subject.node)} /></div><Notes of={notesOf(place, treeOf(place, subject.node))} /></div>}
       <Everybody table={table} i={i} />
       {isAllow && !asked.unknown && !isOpen && !ofFlow && how !== 'other' && (
         <>
           <Choices label={t('line.how')} value={how === 'any' ? undefined : how} onPick={(next) => { if (next !== undefined) onLine(withHow(table, i, next === 'alone'), line, false, true) }} choices={['alone', 'also'].map((value) => ({ value, label: t(`line.${value}`) }))} />
-          <Small>{refusing.length === 0 ? t(`line.${how}-what`) : refusing.map(({ key, names: refused }) => t('line.also-refused', { name: nameOf(key), action: doing(refused) })).join(' ')}</Small>
+          {(how !== 'any' || !readsHow(pieces)) && <Small>{refusing.length === 0 ? t(`line.${how}-what`) : refusing.map(({ key, names: refused }) => t('line.also-refused', { name: nameOf(key), action: doing(refused) })).join(' ')}</Small>}
         </>
       )}
       {!isOpen && (kind === 'all' || kind === 'owners' || kind === 'list' || kind === undefined || out.length > 0) && (

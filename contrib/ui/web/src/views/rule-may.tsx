@@ -7,7 +7,7 @@ import { Check } from 'lucide-react'
 import { use, useState } from 'react'
 import { Choices, Several } from '../components/choices'
 import { ChangingContext } from '../components/rule-value'
-import { Line, Notes } from '../components/sentence'
+import { Draw, Notes } from '../components/drawn'
 import { Input } from '../components/ui/input'
 import { t } from '../i18n'
 import { calledAction, piecesOf, withMay } from '../logic/cells'
@@ -15,7 +15,7 @@ import { ONE_YES, type Yes, idsOf, throughYes, votersIn, waitingFor, yesIn } fro
 import { undoneIn } from '../logic/rule-also'
 import { UNSAID, isBlank, literalAt, partsOfLine, rowAt, waitsIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
-import { type Place, notesOf, plain, sentence } from '../logic/words'
+import { type Place, calledDrawn, notesOf, treeOf } from '../logic/words'
 import { Asked, ListOfPeople, Option } from './rule-choice'
 import { Advanced, Makes, Missing, Part, type PartProps, Small, doing } from './rule-parts'
 import { WhoElse, operationsOf } from './rule-yes'
@@ -102,13 +102,13 @@ function TheYes({ place, line, ...props }: Omit<MayProps, 'isFlow'>) {
   const does = acts?.names ?? []
   const changing = use(ChangingContext)
   const yes = yesIn(table, i)
-  const said = piecesOf(table, i).filter(({ is }) => is === 'yes').map(({ node }) => sentence(place, node))
+  const said = piecesOf(table, i).filter(({ is }) => is === 'yes').map(({ node }) => treeOf(place, node))
   return (
     <>
       <p>{t('yes.what')}</p>
       {/* (how many it takes is said below, where the page has a box for it) */}
       <ChangingContext value={yes === undefined ? changing : undefined}>
-        {said.map((of) => <div key={plain(of)} className="leading-7 text-muted-foreground"><Line of={of} /><Notes of={notesOf(place, of)} /></div>)}
+        {said.map((of) => <div key={calledDrawn(of)} className="flex flex-col gap-2 leading-7"><Draw of={of} /><Notes of={notesOf(place, of)} /></div>)}
       </ChangingContext>
       {yes !== undefined && <Whose {...props} yes={yes} />}
       <Small>{t('yes.no-stops-nothing')}</Small>

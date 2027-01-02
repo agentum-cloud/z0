@@ -215,7 +215,7 @@ describe('a rule of what the application calls by a name of its own', () => {
     await waitFor(() => { expect(screen.getByRole('list', { name: '1 thing is not open yet' }).textContent).toBe('RequestsWho may ask, and who says yes · A newer version is not in force') })
   })
 
-  it('counts them in quotation marks, whatever the words are, and one of the system is called as the menu has it', async () => {
+  it('has the number that a line reads behind its press, and one of the system is called as the menu has it', async () => {
     const some = deny('one-at-a-time', { all: [asks('create'), { field: '$input.open', gte: 1 }] })
     const two = deny('two', { all: [asks('list'), { field: '$input.open', gte: 2 }] })
     const table = { ...tableOf(some, two, reads), inputs: [{ name: 'open', value: { count: { resource: 'quote', where: { field: 'status', eq: 'submitted' } } } }] }
@@ -224,7 +224,7 @@ describe('a rule of what the application calls by a name of its own', () => {
     })
     await heading('Approvals')
     expect((await tableNow()).map(([, , , , when]) => when)).toEqual(['Advanced', 'Advanced', 'Always'])
-    for (const name of ['Advanced: there is at least one request whose status is Submitted', 'Advanced: there are at least 2 “Requests” whose status is Submitted']) expect(screen.getByRole('button', { name })).toBeTruthy()
+    for (const name of ['Advanced: open ≥ 1', 'Advanced: open ≥ 2']) expect(screen.getByRole('button', { name })).toBeTruthy()
   })
 })
 
@@ -247,8 +247,8 @@ describe('a rule', () => {
     const lacks = (key: string, pct: number, n: number) => deny(key, { all: [asks('approve'), { field: 'discount_pct', gt: pct }, { field: '$input.votes', lt: n }] })
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, { ...tableOf(lacks('over-20', 20, 2), lacks('over-10', 10, 1), reads), inputs: [votes] }, { warnings: [{ field: '/rows/0/when', detail: 'null_unguarded: look' }] })] })
     expect((await tableNow()).map(([name, , ...rest]) => [name, ...rest])).toEqual([['Over 20', 'Needs a yes | 2 yeses', 'Approve', 'Discount pct > 20'], ['Over 10', 'Needs a yes | 1 yes', 'Approve', 'Discount pct > 10'], ['Staff reads', 'Allowed', 'See', 'Always']])
-    fireEvent.click(screen.getByRole('button', { name: '2 yeses: there are fewer than 2 votes' }))
-    expect((await screen.findByRole('dialog', { name: '2 yeses' })).textContent).toContain('votes: approvals by people who did not ask for it')
+    fireEvent.click(screen.getByRole('button', { name: '2 yeses: votes < 2' }))
+    expect((await screen.findByRole('dialog', { name: '2 yeses' })).textContent).toContain('votesWorks outCountListapprovalOnly thoseAll of theseApproval request: The request for approval that is citedVerdict: “approve”By author: no')
     expect(main()).toContain('It works as it is written, and nothing has to be done. For the next version there is a note.')
     expect(main()).not.toContain('null_unguarded')
     fireEvent.click(screen.getByRole('button', { name: 'Notes for whoever writes the next version' }))
@@ -260,8 +260,6 @@ describe('a rule', () => {
     const of = tableOf(allow('bob', { all: [asks('approve'), { field: '$actor.id', eq: BOB }] }), allow('both', { all: [asks('approve'), { field: '$actor.id', in: [BOB, STRANGER] }] }), allow('everybody', asks('get')))
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, of)], answers: (a) => (a.path === '/users' ? collectionOf('/users', [{ name: 'name', type: 'string', title: true }], people) : undefined) })
     await waitFor(async () => { expect((await tableNow()).map(([, who]) => who)).toEqual(['bob@example.test | Also through an AI or a program', 'bob@example.test or somebody you may not see | Also through an AI or a program', 'Everybody | Also through an AI or a program']) })
-    // (the capital is drawn by the style, so that the text stays what it is)
-    expect([...document.querySelectorAll('[data-cell="who"] .font-medium > p')].map((one) => one.classList.contains('first-letter:uppercase'))).toEqual([false, false, true])
   })
 
   it('shows a part it has no words for as it is written, beside the words of the rest', async () => {
@@ -400,24 +398,27 @@ describe('a version', () => {
     await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('Not done: Delete Quote, version 3') })
   })
 
-  /** What the section on access says of this answer, line by line. */
+  /** The rows of the section on access, each cell by itself, and what stands below them. */
+  const toldIn = (section: HTMLElement) => [...[...section.querySelectorAll('tbody tr')].map((one) => [...one.querySelectorAll('td > div')].map((cell_) => [...cell_.childNodes].map((node) => node.textContent).join(' / ')).join(' | ')), ...[...section.querySelectorAll(':scope > p')].slice(1).map((line) => line.textContent)]
+  /** What it says of this answer. */
   const lines = async (replacement: object, more: Partial<Service> = {}) => {
     const path = `/decision_versions/${THIRD}`
     open(path, { rule: rule(), versions: VERSIONS, ...more, answers: (a) => more.answers?.(a) ?? (a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { visitors: false, flows: [], handlers: [], ...replacement } } } : undefined) })
     const section = await part('Who this change could affect')
     await waitFor(() => { expect(section.textContent).not.toContain('Loading') })
-    return () => [...section.querySelectorAll('p')].slice(1).map((line) => line.textContent)
+    return () => toldIn(section)
   }
   const cell = (more: object) => ({ who: 'others', owner: false, kind: 'person', actions: ['get'], before: 'denied', after: 'allowed', fields: [], ...more })
   const everyKind = (more: object) => [false, true].flatMap((owner) => ['person', 'agent', 'service', 'unknown'].map((kind) => cell({ ...more, owner, kind })))
 
   // (the answer of the app itself, which TestOneMoreRowForBob of contrib/ui keeps)
-  it('says in three lines what one row more for Bob does beside “Each their own”', async () => {
+  it('says in three rows what one line more for Bob does beside “Each their own”', async () => {
     const told = await lines(oneMoreRow)
     await waitFor(() => {
       expect(told()).toEqual([
-        'Bob in person, not an owner: approve. Before: never. Now: maybe. The same for read through a program, not an owner.',
-        'Bob in person or through an AI, not an owner: read. Maybe, before and now, on other conditions.',
+        'Bob | In person / Not an owner | Approve | Never | Maybe',
+        'Bob | In person or through an AI / Not an owner | Read | Maybe | Maybe / On other conditions',
+        'Bob | Through a program / Not an owner | Read | Never | Maybe',
         'Nobody else who signs in is touched.',
       ])
     })
@@ -429,25 +430,25 @@ describe('a version', () => {
     const visitor = cell({ who: 'visitor', kind: 'unknown' })
     expect((await lines({ touched: [visitor] }))()).toEqual(['This changes what visitors may do, and this app takes none.'])
     cleanup()
-    expect((await lines({ touched: [visitor], visitors: true }))()).toEqual(['Visitors: open. Before: never. Now: always.', 'Nobody who signs in is touched.'])
+    expect((await lines({ touched: [visitor], visitors: true }))()).toEqual(['Visitors |  | Open | Never | Always', 'Nobody who signs in is touched.'])
     cleanup()
-    expect((await lines({ touched: everyKind({ actions: ['patch', 'mark_sent'] }) }))()).toEqual(['Everybody who signs in: edit, mark sent. Before: never. Now: always.'])
+    expect((await lines({ touched: everyKind({ actions: ['patch', 'mark_sent'] }) }))()).toEqual(['Everybody who signs in | In any way | Edit, Mark sent | Never | Always'])
     cleanup()
     const told = await lines({ touched: [...everyKind({ who: 'named', actor: BOB, after: 'unknown' }), ...everyKind({}).filter(({ owner }) => owner), cell({ kind: 'agent' })] })
-    await waitFor(() => { expect(told()).toEqual(['Bob: open. Before: never. Now: maybe.', 'Everybody else who signs in, through an AI, not an owner; an owner: open. Before: never. Now: always.']) })
+    await waitFor(() => { expect(told()).toEqual(['Bob | In any way | Open | Never | Maybe', 'Everybody else who signs in | Through an AI / Not an owner | Open | Never | Always', 'Everybody else who signs in | In any way / An owner | Open | Never | Always']) })
   })
 
   it('names a field by its label, and takes a flow for a program', async () => {
     const [FLOW, fields] = [uuid(61), ['created_by', 'discount_pct', 'customer_id']]
     const told = await lines({ touched: everyKind({ before: 'allowed', fields }) })
-    await waitFor(() => { expect(told()).toEqual(['Everybody who signs in: open. Always, before and now. The answer may differ for these fields: maker, discount pct, customer.']) })
+    await waitFor(() => { expect(told()).toEqual(['Everybody who signs in | In any way | Open / Fields that may have another answer: Maker, Discount pct, Customer | Always | Always']) })
     cleanup()
     const some = await lines({ touched: everyKind({ actions: ['get', 'list'], before: 'unknown', fields: ['customer_id'] }).filter(({ owner }) => !owner) })
-    await waitFor(() => { expect(some()).toEqual(['Everybody who signs in, not an owner: read. Before: maybe. Now: always, but only these fields: customer.']) })
+    await waitFor(() => { expect(some()).toEqual(['Everybody who signs in | In any way / Not an owner | Read | Maybe | Always / Only these fields: Customer']) })
     cleanup()
     // (a sign-in that does not say what comes, where its answer is that of nobody else)
     const own = await lines({ touched: [cell({ actions: ['patch', 'update'], kind: 'unknown' }), cell({ actions: ['get'], kind: 'person' })] })
-    await waitFor(() => { expect(own()).toEqual(['Everybody who signs in, through a sign-in that does not say who comes, not an owner: change. Before: never. Now: always. The same for open in person, not an owner.']) })
+    await waitFor(() => { expect(own()).toEqual(['Everybody who signs in | Through a sign-in that does not say who comes / Not an owner | Change | Never | Always', 'Everybody who signs in | In person / Not an owner | Open | Never | Always']) })
     cleanup()
     const catalogue = { ...CATALOGUE, resources: [...CATALOGUE.resources, { name: 'flow', actor: true }], operations: [...CATALOGUE.operations, { id: 'list_flows', name: 'list', resource: 'flow', path: '/flows' }] }
     const app: UIConfig = { ...config, lists: [...(config.lists ?? []), { path: '/flows', label: 'Flows', one: 'flow' }] }
@@ -458,7 +459,8 @@ describe('a version', () => {
         : a.path === '/catalogue.json' ? { body: { ...catalogue, operations: catalogue.operations.filter(({ resource }) => [null, resource].includes(a.query.get('resource'))) } }
           : a.path === '/flows' ? collectionOf('/flows', [{ name: 'name', type: 'string', title: true }], [{ id: FLOW, name: 'nightly' }]) : undefined),
     }, false, app)
-    await screen.findByText(/^The flow .*nightly.*: open\. Before: never\. Now: always\.$/i)
+    const section = await part('Who this change could affect')
+    await waitFor(() => { expect(toldIn(section)[0]).toMatch(/^The flow .*nightly.* \| {2}\| Open \| Never \| Always$/i) })
   })
 
   it('shows a line that opens nothing in the open, with the lines that are why', async () => {
@@ -468,11 +470,11 @@ describe('a version', () => {
     open(path, { rule: rule(), versions: [version(THIRD, NOW, table, { warnings: [idle(1, 'a-person-decides'), idle(3, 'a-person-decides', 'all'), idle(4), { code: 'null_unguarded', field: '/rows/0/when', detail: 'look' }] }), ...VERSIONS.slice(1)] })
     const box = (await screen.findByText('3 lines that open nothing')).closest<HTMLElement>('[role="note"]') ?? document.body
     expect(within(box).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      '“Small” opens nothing: “A person decides” refuses it.',
-      '“Again” opens nothing: “A person decides” refuses it, or “All” already allows it.',
-      '“Nobody” opens nothing: nobody can meet its conditions.',
+      'SmallRefused by A person decides',
+      'AgainRefused by A person decidesAllowed already by All',
+      'NobodyNobody can meet its conditions.',
     ])
-    expect(within(box).getAllByRole('link', { name: '“A person decides”' })[0]?.getAttribute('href')).toBe('#row-a-person-decides')
+    expect(within(box).getAllByRole('link', { name: 'A person decides' })[0]?.getAttribute('href')).toBe('#row-a-person-decides')
     expect(main()).toContain('For the next version there is a note.')
   })
 
@@ -483,11 +485,19 @@ describe('a version', () => {
       rule: rule(), versions: VERSIONS,
       answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched, visitors, handlers: [], flows: null } } } : undefined,
     })
-    await screen.findByText('A module acting by itself: list. Before: always. Now: never.')
-    expect(screen.getByText('Everybody who signs in, through a sign-in that does not say who comes, not an owner: list. Before: always. Now: never.')).toBeTruthy()
-    expect(screen.queryByText(/Visitors: list/) !== null).toBe(visitors)
+    const section = await part('Who this change could affect')
+    await waitFor(() => { expect(toldIn(section)).toContain('A module acting by itself |  | List | Always | Never') })
+    expect(toldIn(section)).toContain('Everybody who signs in | Through a sign-in that does not say who comes / Not an owner | List | Always | Never')
+    expect(toldIn(section).includes('Visitors |  | List | Always | Never')).toBe(visitors)
     expect(screen.queryByText('Nobody else who signs in is touched.')).toBeNull()
     expect(screen.getByText('The effect on flows could not be checked.')).toBeTruthy()
+  })
+
+  it('has a row for each step of a flow that the change touches, by its words', async () => {
+    const step = (more: object) => ({ version_id: uuid(62), name: 'night-order', phase: 'step', operation: 'get', before: 'allowed', after: 'unknown', ...more })
+    const section = await lines({ touched: [], flows: [step({}), step({ older: true, operation: 'mark_sent', after: 'denied' })] })
+    expect(section()).toEqual(['night-order / The effect on flows could not be checked. | During the run | Open | Allowed | Needs review', 'night-order / Earlier version still in use | During the run | Mark sent | Allowed | Denied', 'Nobody’s access changes.'])
+    expect(screen.getByRole('table', { name: 'Flows' })).toBeTruthy()
   })
 
   it('makes no claim about other people when access could not be checked', async () => {
@@ -507,7 +517,8 @@ describe('a version', () => {
       rule: rule({ _controls: { activate } }), versions: VERSIONS,
       answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: [{ who: 'named', actor: 'Bob', owner: false, kind: 'person', actions: [revision], before: 'denied', after: 'unknown', fields: [] }], handlers: null, flows: [] } } } : undefined,
     })
-    await screen.findByText(/original\. Before: never\. Now: maybe/)
+    const row = (actions: string) => screen.findByRole('row', { name: new RegExp(`${actions}.*Never.*Maybe`) })
+    await row('Original')
     expect(screen.getByText('Nobody else who signs in is touched.')).toBeTruthy()
     expect(screen.getByText('The effect on modules could not be checked.')).toBeTruthy()
     await pressOnceReady('Put in force…')
@@ -517,7 +528,7 @@ describe('a version', () => {
     const review = await screen.findByRole('alertdialog')
     expect(review.textContent).toContain('The review changed')
     fireEvent.click(within(review).getByRole('button', { name: 'Review again' }))
-    await screen.findByText(/changed\. Before: never\. Now: maybe/)
+    await row('Changed')
     expect(writes()).toEqual([])
   })
 
@@ -530,6 +541,21 @@ describe('a version', () => {
     await agree('Put in force')
     expect((await screen.findByText('Quote, version 3 is in force')).textContent).toBeTruthy()
     expect(writes().map(({ path, body, headers }) => [path, body, headers.get('If-Match')])).toEqual([[`/decisions/${RULE}/activate`, { active_version_id: THIRD }, '"7"']])
+  })
+
+  it('that takes out somebody who is gone is put in force, and so is one that names them: the question has their id, and says that no name is found', async () => {
+    const gone = uuid(77)
+    const named = tableOf(deny('line', { all: [asks('approve'), { field: '$actor.id', eq: gone }] }), reads)
+    for (const [now, next, press] of [[named, tableOf(reads), 'Put in force'], [tableOf(reads), named, 'Put in force']] as const) {
+      const { writes } = open(`/decision_versions/${THIRD}`, { rule: rule({ _controls: { activate } }), versions: [version(THIRD, '2026-12-03T10:00:00Z', next), version(SECOND, '2026-12-02T10:00:00Z', now)] })
+      await pressOnceReady(`${press}…`)
+      const box = await screen.findByRole('alertdialog')
+      expect(await within(box).findByText(/^One of these has a name that cannot be found/)).toBeTruthy()
+      expect(box.textContent).toContain(gone)
+      await agree(press)
+      await waitFor(() => { expect(writes().map(({ body }) => body)).toEqual([{ active_version_id: THIRD }]) })
+      cleanup()
+    }
   })
 
   it('that is older than the one in force is gone back to', async () => {
@@ -608,6 +634,24 @@ describe('what waits for a second person', () => {
     expect(writes()[0]?.body['input']).toEqual({ note: 'as we said' })
   })
 
+  it('is asked with why, which whoever asks may leave out: it stands beside what is sent, and never in it, though the step takes a reason of its own', async () => {
+    const answers = (a: Asked) => (a.path === '/approval_requests' && a.init.method === 'GET' ? collectionOf('/approval_requests', [{ name: 'reason', type: 'text', maxLength: 500 }], [], undefined, mayAsk) : undefined)
+    const step = [{ ...waiting[0], fields: [{ name: 'reason', type: 'string' }] }]
+    for (const [asked, given] of [[waiting, {}], [step, { reason: 'Lost the vase' }]] as const) {
+      for (const text of ['They wait for the lights', '']) {
+        const { writes } = open(`/quotes/${QUOTE}`, { quote: quote({ _approvable: asked }), answers })
+        fireEvent.click(await screen.findByRole('button', { name: 'Ask for approval…' }))
+        const box = await screen.findByRole('dialog')
+        if ('reason' in given) fireEvent.change(within(box).getByLabelText(/^Reason/), { target: { value: given.reason } })
+        fireEvent.change(within(box).getByLabelText(/^Why you ask/), { target: { value: text } })
+        await agree('Ask for approval', 'dialog')
+        await waitFor(() => { expect(writes()).toHaveLength(1) })
+        expect(writes()[0]?.body).toEqual({ operation: 'approve_quote', record_id: QUOTE, input: given, expires_at: expect.any(String) as string, ...(text === '' ? {} : { reason: text }) })
+        cleanup()
+      }
+    }
+  })
+
   it('says that it was asked, and offers the action once the record gives it to whoever cites the request', async () => {
     const asked = { quote: quote({ _approvable: waiting }), ask: mayAsk, requests: [mine()] }
     open(`/quotes/${QUOTE}`, asked)
@@ -670,6 +714,43 @@ describe('a request', () => {
       ['/approvals', { approval_request_id: REQUEST, verdict: 'approve' }],
       ['/approvals', { approval_request_id: REQUEST, verdict: 'reject', reason: 'too much' }],
     ])
+  })
+
+  it('has beside it why it is asked and why the version was made, each with who wrote it, and a yes may say why too', async () => {
+    const helper = uuid(48)
+    const { writes } = open(`/approval_requests/${REQUEST}`, {
+      rule: rule(), versions: VERSIONS, requests: [ofRule({ reason: 'The spring sale begins', created_via: helper, created_kind: 'agent' })], vote: { create: { ...mayVote.create, fields: VOTE_FIELDS } },
+      votes: [{ id: uuid(50), approval_request_id: REQUEST, verdict: 'approve', reason: 'Fine with the shop', by_author: false, created_at: NOW, created_by: BOB }],
+    })
+    await heading(/^Put/)
+    const wrote = () => [...document.querySelectorAll('[data-wrote]')].map((one) => one.textContent)
+    await waitFor(() => { expect(wrote()).toEqual(['Why it is asked · Bob, through an agent“The spring sale begins”', 'Why the version was made · Bob“Small discounts”']) })
+    expect((await part('Votes')).textContent).toContain('“Fine with the shop”')
+    // (what would change is drawn from the two versions, whatever the words say)
+    expect((await part(/^What changes/)).textContent).toContain('Discount pct > 15')
+    fireEvent.change(await screen.findByLabelText('Why, if you want to say it with your yes'), { target: { value: ' Bob told me ' } })
+    await pressOnceReady('Approve')
+    await waitFor(() => { expect(writes().map(({ body }) => body)).toEqual([{ approval_request_id: REQUEST, verdict: 'approve', reason: 'Bob told me' }]) })
+  })
+
+  it('begins a no with nothing of whoever asked, and with what was typed for a yes', async () => {
+    for (const typed of ['', 'Not this month']) {
+      open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ reason: 'The spring sale begins' })], vote: { create: { ...mayVote.create, fields: VOTE_FIELDS } } })
+      fireEvent.change(await screen.findByLabelText('Why, if you want to say it with your yes'), { target: { value: typed } })
+      fireEvent.click(screen.getByRole('button', { name: 'Reject…' }))
+      expect((within(await screen.findByRole('dialog')).getByLabelText<HTMLTextAreaElement>(/^Reason/)).value).toBe(typed)
+      cleanup()
+    }
+  })
+
+  it('says that a reason may be one they are not told, where that is so', async () => {
+    const told = (...fields: string[]) => request({ fields, _controls: { patch: { method: 'PATCH', href: `/approval_requests/${REQUEST}`, writable: fields } } })
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [told('status')] })
+    expect(await screen.findByText('No reason is shown: none was given, or you may not see it.')).toBeTruthy()
+    cleanup()
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [told('reason')] })
+    await heading(/^Approve/)
+    expect(screen.queryByText('No reason is shown: none was given, or you may not see it.')).toBeNull()
   })
 
   it('takes a no with no reason too', async () => {
@@ -798,7 +879,8 @@ async function shows(before: object, after: object, more: object = {}) {
 }
 
 describe('nobody approves what they were not shown', () => {
-  const UNSEEN = 'This names somebody or something you may not see, so the page cannot show you what would change, and you cannot approve it here.'
+  /** A name that is not found is said so, over the list that has the id whole. */
+  const UNFOUND = /^One of these has a name that cannot be found/
   /** Nothing is said where there is a yes. */
   const YES = ''
   const untold = (field: string) => `It would change or take away what these fields hold, and you may not see what that is, or whether they hold anything: “${field}”. So you cannot approve it here.`
@@ -811,15 +893,17 @@ describe('nobody approves what they were not shown', () => {
     expect(one.approve).toBe(true)
   })
 
-  it.each<[string, object, object, string]>([
-    ['another customer they may not see', of(customer(HIDDEN)), of(customer(HIDDEN_TOO)), UNSEEN],
-    ['a customer they may not see in place of one they may', of(customer(ACME)), of(customer(HIDDEN)), UNSEEN],
-    ['another person they may not see', of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO }), UNSEEN],
-    ['such a person and, beside them, something they see', of({ field: '$actor.id', eq: STRANGER }, { field: 'discount_pct', gt: 1 }), of({ field: '$actor.id', eq: STRANGER_TOO }, { field: 'discount_pct', gt: 2 }), UNSEEN],
-    ['a line for somebody they may not see', tableOf(reads), of({ field: '$actor.id', eq: STRANGER }), UNSEEN],
-  ])('has no yes for %s, and says why; a no can be given', async (_, before, after, why) => {
+  it.each<[string, object, object]>([
+    ['another customer they may not see', of(customer(HIDDEN)), of(customer(HIDDEN_TOO))],
+    ['a customer they may not see in place of one they may', of(customer(ACME)), of(customer(HIDDEN))],
+    ['another person they may not see', of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO })],
+    ['such a person and, beside them, something they see', of({ field: '$actor.id', eq: STRANGER }, { field: 'discount_pct', gt: 1 }), of({ field: '$actor.id', eq: STRANGER_TOO }, { field: 'discount_pct', gt: 2 })],
+    ['a line for somebody they may not see', tableOf(reads), of({ field: '$actor.id', eq: STRANGER })],
+  ])('has a yes for %s: the list is open with each id whole, and says that no name is found', async (_, before, after) => {
     const page = await shows(before, after)
-    expect([page.approve, page.why]).toEqual([false, why])
+    expect([page.approve, page.why]).toEqual([true, YES])
+    expect(screen.getByText(UNFOUND)).toBeTruthy()
+    for (const id of [HIDDEN, HIDDEN_TOO, STRANGER, STRANGER_TOO]) if (JSON.stringify([before, after]).includes(id)) expect(exact().join()).toContain(id)
   })
 
   it.each<[string, object, object, readonly string[]]>([
@@ -852,10 +936,11 @@ describe('nobody approves what they were not shown', () => {
     expect(exact()).toEqual(['{"key": "discount-over", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["approve"]}, {"field": "discount_pct", "gt": 10}]}}'])
   })
 
-  it('has no yes for two they may not see who change places in one line, though it names the same two', async () => {
+  it('has the list open for two they may not see who change places in one line, though it names the same two', async () => {
     const either = (...ids: readonly [string, string]) => of({ any: [{ all: [{ field: '$actor.id', eq: ids[0] }, { field: 'discount_pct', gt: 1 }] }, { all: [{ field: '$actor.id', eq: ids[1] }, { field: 'discount_pct', gt: 2 }] }] })
     const page = await shows(either(STRANGER, STRANGER_TOO), either(STRANGER_TOO, STRANGER))
-    expect([page.approve, page.why, exact().length]).toEqual([false, UNSEEN, 2])
+    expect([page.approve, page.why, exact().length]).toEqual([true, YES, 2])
+    expect(screen.getByText(UNFOUND)).toBeTruthy()
   })
 
   it('two people they may not see are not one', async () => {
@@ -886,7 +971,7 @@ describe('nobody approves what they were not shown', () => {
   })
 
   it.each<[string, object, Json, string, readonly string[]]>([
-    ['a customer they may not see', { customer_id: HIDDEN }, { customer_id: HIDDEN_TOO }, UNSEEN, [`customer_id: "${HIDDEN}" → "${HIDDEN_TOO}"`]],
+    ['a customer they may not see', { customer_id: HIDDEN }, { customer_id: HIDDEN_TOO }, YES, [`customer_id: "${HIDDEN}" → "${HIDDEN_TOO}"`]],
     ['two of one name', { customer_id: ACME }, { customer_id: ACME_TOO }, YES, [`customer_id: "${ACME}" → "${ACME_TOO}"`]],
     ['an instant that is not another one to the second', { due_at: '2026-12-25T07:00:00Z' }, { due_at: '2026-12-25T08:00:00+01:00' }, YES, ['due_at: "2026-12-25T07:00:00Z" → "2026-12-25T08:00:00+01:00"']],
     ['a value nobody may see again beside one of the same look', { due_at: '2026-12-25T07:00:00Z' }, { code: true, due_at: '2026-12-25T07:00:00.0Z' }, YES, ['code: a new value, not shown', 'due_at: "2026-12-25T07:00:00Z" → "2026-12-25T07:00:00.0Z"']],
@@ -979,8 +1064,8 @@ describe('nobody approves what they were not shown', () => {
     expect(exact()).toHaveLength(1)
   })
 
-  it('holds for any two versions: every one that is not the same has its list, and what takes the yes away is a name they may not see', { timeout: 60_000 }, async () => {
-    const yes = { given: 0, taken: 0 }
+  it('holds for any two versions: every one that is not the same has its list and a yes, and what has a name that is not found has the list open', { timeout: 60_000 }, async () => {
+    const all = { found: 0, not: 0 }
     for (let seed = 1; seed <= 90; seed++) {
       const made = generator(seed, more)
       const when = made.condition(2)
@@ -989,12 +1074,14 @@ describe('nobody approves what they were not shown', () => {
       const page = await shows(table(when), table(near))
       const said = `${JSON.stringify(when)} and ${JSON.stringify(near)}`
       expect(screen.queryByRole('button', { name: /^Exactly: \d+ values? changes?$/ }), said).not.toBeNull()
-      if (!page.approve) expect(page.why, said).toBe(UNSEEN)
+      expect(page.approve, said).toBe(true)
+      const isUnfound = screen.queryByText(UNFOUND) !== null
+      if (isUnfound) expect(exact().length, said).toBeGreaterThan(0)
       if (page.after === page.now) expect(exact().length, said).toBeGreaterThan(0)
-      yes[page.approve ? 'given' : 'taken']++
+      all[isUnfound ? 'not' : 'found']++
     }
-    expect(yes.given).toBeGreaterThan(15)
-    expect(yes.taken).toBeGreaterThan(3)
+    expect(all.found).toBeGreaterThan(15)
+    expect(all.not).toBeGreaterThan(3)
   })
 })
 
@@ -1469,6 +1556,19 @@ describe('editing one result of a FIRST table', () => {
   const source = (revision: string) =>
     rule({ resource: undefined, _controls: { evaluate: post(`/decisions/${RULE}/evaluate`, { expression: { ...expression, revision } }) } })
   const versions = [version(SECOND, NOW, result)]
+  it('is saved with the reason that somebody typed, and with none where nobody typed one', async () => {
+    for (const reason of ['', 'The new price list']) {
+      const { writes } = open(`/decisions/${RULE}`, { versions, rule: source('1'), answers: (a) => (a.path === '/decision_versions' && a.init.method === 'GET' ? collectionOf(a.path, [], versions, undefined, make) : undefined) })
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Number 2' }), { target: { value: '3' } })
+      await screen.findByText('4', { selector: 'output' })
+      fireEvent.click(screen.getByRole('button', { name: 'Apply to draft' }))
+      fireEvent.change(await screen.findByLabelText('What did you change, and why?'), { target: { value: reason } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save new version' }))
+      await waitFor(() => { expect(writes()).toHaveLength(1) })
+      expect(writes()[0]?.body['reason']).toBe(reason === '' ? undefined : reason)
+      cleanup()
+    }
+  })
   it('does not save a local edit when the capability is gone', async () => {
     let revision = '1'
     const { writes } = open(`/decisions/${RULE}`, {

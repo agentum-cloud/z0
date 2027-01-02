@@ -29,3 +29,10 @@ export function createTranslator(messages: Readonly<Record<string, string>>, loc
 }
 
 export const t: Translate = createTranslator(en, 'en')
+
+/** (the catalogue writes no comma before the "and" of a list) */
+const LISTS = { and: new Intl.ListFormat('en-GB', { type: 'conjunction' }), or: new Intl.ListFormat('en-GB', { type: 'disjunction' }) }
+/** Names as a list of them is written. */
+export const listText = (names: readonly string[], how: keyof typeof LISTS = 'and'): string => LISTS[how].format(names)
+/** What a list of so many things is made of: each of them by its number, and the texts between them. */
+export const listParts = (count: number, how: keyof typeof LISTS): readonly (number | string)[] => LISTS[how].formatToParts(Array.from({ length: count }, (_, i) => String(i))).map(({ type, value }) => (type === 'element' ? Number(value) : value))

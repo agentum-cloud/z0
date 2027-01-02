@@ -1536,6 +1536,8 @@ export interface components {
             input?: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation?: string;
+            /** @description Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed. */
+            reason?: string;
             /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /**
@@ -1584,6 +1586,8 @@ export interface components {
             input: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation: string;
+            /** @description Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed. */
+            reason?: string;
             /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /**
@@ -1619,6 +1623,8 @@ export interface components {
             input?: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation?: string | null;
+            /** @description Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed. */
+            reason?: string | null;
             /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string | null;
             /**
@@ -1658,6 +1664,8 @@ export interface components {
             input: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation: string;
+            /** @description Why the requester asks, in their own words, for whoever votes. It is no part of the input: core judges, matches and runs a request without it. An erase of a record that the request names takes it away. Immutable: set on create, never changed. */
+            reason?: string;
             /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /**
@@ -6728,10 +6736,13 @@ export interface operations {
                                 /** Format: date-time */
                                 next?: string;
                                 requirements: {
+                                    field?: string;
                                     fields: string[];
+                                    from?: string[];
                                     operation?: string;
                                     phase: string;
-                                    reason: string;
+                                    /** @enum {string} */
+                                    reason: "every_record" | "field_changes" | "field_from" | "refused" | "each_record" | "unseen";
                                     resource?: string;
                                     rule_version_id?: string;
                                     /** @enum {string} */
@@ -13420,10 +13431,13 @@ export interface operations {
                         /** Format: date-time */
                         next?: string;
                         requirements: {
+                            field?: string;
                             fields: string[];
+                            from?: string[];
                             operation?: string;
                             phase: string;
-                            reason: string;
+                            /** @enum {string} */
+                            reason: "every_record" | "field_changes" | "field_from" | "refused" | "each_record" | "unseen";
                             resource?: string;
                             rule_version_id?: string;
                             /** @enum {string} */

@@ -80,12 +80,12 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   const small = { key: 'small', when: { all: [{ field: '$actor.id', eq: bob }, { field: '$request.action', in: ['get', 'list', 'approve'] }, { field: 'amount', lte: 100 }] }, then: { effect: 'allow' } }
   const draft = `/decision_versions/${String((await call(page, 'POST', '/decision_versions', { decision_id, table: { ...table, rows: [...table.rows, small] } })).body['id'])}`
   await go(page, 'lan', draft)
-  await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) }).getByRole('paragraph')).toHaveText([
-    /^Each answer is for one action\./,
-    'Bob in person, not an owner: approve. Before: never. Now: maybe. The same for read through a program, not an owner.',
-    'Bob in person or through an AI, not an owner: read. Maybe, before and now, on other conditions.',
-    'Nobody else who signs in is touched.',
+  await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) }).locator('tbody tr')).toHaveText([
+    /^.*Bob.*In person.*Not an owner.*Approve.*Never.*Maybe$/,
+    /^.*Bob.*In person or through an AI.*Not an owner.*Read.*Maybe.*Maybe.*On other conditions$/,
+    /^.*Bob.*Through a program.*Not an owner.*Read.*Never.*Maybe$/,
   ])
+  await expect(main(page)).toContainText('Nobody else who signs in is touched.')
   await looksRight(page)
   expect((await call(page, 'DELETE', draft, undefined, 1)).status).toBe(204)
   await go(page, 'lan', `/decision_versions/${version}`)
@@ -174,7 +174,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(main(page)).toContainText('Not in force')
     await expect(main(page)).toContainText('“Bob may approve more”')
     await expect(main(page)).toContainText(/Now.*Amount ≤ 100.*After.*Amount ≤ 200/)
-    await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) })).toContainText('Bob in person')
+    await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) })).toContainText(/Bob.*In person/)
     await looksRight(page)
     const asks = main(page).getByRole('button', { name: 'Put in force…' })
     await expect(asks).toBeEnabled()
@@ -242,7 +242,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     if ((await wrote.count()) > 0) await wrote.getByRole('button', { name: 'No' }).press('Enter')
     const [now, changed] = [answer.getByRole('region', { name: 'In force' }), answer.getByRole('region', { name: 'Your change' })]
     await expect(now).toContainText('Refused')
-    await expect(now).toContainText(/The line that comes nearest: Small invoices.*amount is 100 or less/i)
+    await expect(now).toContainText(/The line that comes nearest: Small invoices.*Amount ≤ 100/)
     await expect(changed).toContainText('Allowed')
     await expect(changed).toContainText('By the line Small invoices')
     await looksRight(page)
@@ -516,6 +516,7 @@ test.describe('Invoices due', () => {
     await page.goto('/app/decision_versions/new') // (a line is new, so the whole table is given)
     await main(page).getByRole('combobox').click()
     await page.getByRole('option', { name: /invoices/i }).click()
+    await expect(main(page).getByRole('combobox')).toHaveText(/invoices/i) // (the form takes the choice in, and what is typed before that goes with it)
     const table = parent['table'] as { rows: { key: string; when: object }[] }
     // Keep the limits on payment and on finished records. The daily check
     // alone may mark an invoice overdue without a person at the keyboard.
